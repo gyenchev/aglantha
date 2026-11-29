@@ -1250,7 +1250,7 @@ static void job_stream(NetWorker *w, NetJob *j)
     int stream_seek_ms = 0;
     int playlist_start = 0;
     uint32_t stream_ms = 0;
-    int deep = 0, read_idx = 0, playlist_done = 0;
+    int deep = 0, read_idx = 0, playlist_done = 0, cache_write_failed = 0;
     long long pending_ticks = 0;
     int pending_seek_ms = 0, pending_req = 0;
 
@@ -1488,6 +1488,20 @@ static void job_stream(NetWorker *w, NetJob *j)
                 buffered = (int)pf_vstream_buffered_ms(stream);
             }
             if (w->cache_seek_req) continue;
+            if (cache_write_failed && read_idx >= cache->count) {
+                /* The card cannot take more (full or I/O error).  Everything
+                 * downloaded so far has been fed, so continue from the network
+                 * at the next segment. */
+                pf_logf("cache: writes failed; continuing from the network");
+                pf_cache_close(cache, 1);
+                cache = NULL;
+                deep = 0;
+                lock(w);
+                w->cache_active = 0;
+                w->cache_seek_req = 0;
+                unlock(w);
+                continue;
+            }
             if (buffered > NW_STREAM_TARGET_MS) buffered = NW_STREAM_TARGET_MS;
             stream_stage(w, 1, buffered, "");
 
@@ -1496,7 +1510,7 @@ static void job_stream(NetWorker *w, NetJob *j)
 
             /* Keep downloading ahead.  When the file is full, drop only the
              * segments behind the reader, so the card holds a rolling window. */
-            if (!playlist_done) {
+            if (!playlist_done && !cache_write_failed) {
                 while (read_idx > 0 &&
                        (cache->count >= PF_PBC_SEGMENTS ||
                         pf_cache_room(cache) < NW_SEG_CAP)) {
@@ -1595,7 +1609,10 @@ static void job_stream(NetWorker *w, NetJob *j)
                                                                : 3000;
                             if (!pf_cache_add(cache, w->seg, len, stream_ms,
                                               seg_dur, seg)) {
-                                pf_logf("cache: add failed at segment %d", seg);
+                                pf_logf("cache: cannot write segment %d; "
+                                        "feeding the rest and falling back",
+                                        seg);
+                                cache_write_failed = 1;
                                 port_sleep_ms(20);
                                 continue;
                             }
