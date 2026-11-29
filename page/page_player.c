@@ -1033,10 +1033,6 @@ void page_player_draw(App *a)
             text_draw(130, 142, "H.264/AAC copy at 480x272.", 1, t->text_dim);
         }
     } else if (a->video_state == 1) {
-        int pct = a->video_target > 0
-                  ? (int)((long)a->video_ms * 100 / a->video_target) : 0;
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
         if (a->subtitle_pending) {
             ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
             text_draw(130, 112, "Loading subtitles...", 1, t->accent);
@@ -1044,15 +1040,12 @@ void page_player_draw(App *a)
                       t->text_dim);
             text_draw(130, 142, "Playback starts next.", 1, t->text_dim);
         } else {
-            ui_panel(t, 118, 106, 348, 74, t->panel, t->accent);
+            ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
             text_draw(130, 112, "Buffering video...", 1, t->accent);
-            snprintf(line, sizeof(line), "%d%%  (%d s of %d s)",
-                     pct, a->video_ms / 1000, a->video_target / 1000);
-            text_draw(130, 130, line, 1, t->text);
-            port_rect(130, 150, 324, 8, t->panel_hi);
-            port_rect(130, 150, 324 * pct / 100, 8, t->accent);
-            text_draw(130, 164, "Segment fetch + stream buffer while you wait.",
-                      1, t->text_dim);
+            text_draw(130, 128, "Fetching the first stream segments.", 1,
+                      t->text_dim);
+            text_draw(130, 142, "Playback starts as soon as they arrive.", 1,
+                      t->text_dim);
         }
     } else if (a->playback_state == LOADED && a->video_state == 0) {
         ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
