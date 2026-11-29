@@ -437,6 +437,30 @@ static void enqueue(NetWorker *w, const NetJob *job)
     port_sema_post(w->wake);
 }
 
+static int take_pending_subtitle(NetWorker *w, NetJob *out)
+{
+    int i, kept = 0, found = 0;
+    lock(w);
+    for (i = 0; i < w->job_count; i++) {
+        int src = (w->job_head + i) % NW_JOB_MAX;
+        if (w->jobs[src].kind == NJ_SUBTITLE) {
+            /* Subtitle changes supersede earlier selections; enqueue puts the
+             * newest request first. */
+            if (!found) {
+                *out = w->jobs[src];
+                found = 1;
+            }
+            continue;
+        }
+        if (kept != i)
+            w->jobs[(w->job_head + kept) % NW_JOB_MAX] = w->jobs[src];
+        kept++;
+    }
+    if (found) w->job_count = kept;
+    unlock(w);
+    return found;
+}
+
 void nw_set_config(NetWorker *w, const Settings *s, int clear_auth)
 {
     if (!w || !s) return;
@@ -1540,6 +1564,15 @@ static void job_stream(NetWorker *w, NetJob *j)
         long long seek_ticks = 0;
         int seek_req_id = 0;
         if (w->stop || w->stream_abort) break;
+        {
+            NetJob subjob;
+            if (take_pending_subtitle(w, &subjob)) {
+                job_subtitle(w, &subjob);
+                lock(w);
+                w->jobs_done++;
+                unlock(w);
+            }
+        }
         drain_reports(w);
 
         if (w->cache_seek_req) {
