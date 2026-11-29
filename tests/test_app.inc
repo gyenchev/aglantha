@@ -316,7 +316,7 @@ static void test_player_osd(void)
     }
     page_player_input(&a, PFK_CIRCLE);
 
-    /* Quality changes are staged; Apply & restart is the first focus. */
+    /* Quality changes are staged for automatic restart when the panel closes. */
     a.video_osd_sel = PF_OSD_VIDEO;
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_VIDEO);
@@ -327,6 +327,9 @@ static void test_player_osd(void)
         CHECK(a.cfg.bitrate_kbps != rate0);
         CHECK_INT(app_player_pending(&a), 1);
     }
+    page_player_input(&a, PFK_CIRCLE);
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_panel_focus, 0);   /* no separate Apply & restart row */
     page_player_input(&a, PFK_CIRCLE);
     page_player_input(&a, PFK_TRIANGLE);
     CHECK_INT(a.video_osd, 0);
