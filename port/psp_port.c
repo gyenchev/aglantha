@@ -1187,8 +1187,10 @@ int port_tcp_connect(const char *host, int portnum, int timeout_ms,
     {
         int zero = 0;
         /* SO_RCVTIMEO/SO_SNDTIMEO on the PSP is a 4-byte microsecond value,
-         * not a timeval.  A timeval's seconds field would be read as 8 us. */
-        int timeout_us = 8000000;
+         * not a timeval.  A timeval's seconds field would be read as 8 us.
+         * Keep the socket wait short: the callers poll with their own
+         * deadline, so a dead link after sleep must not hold them for 8 s. */
+        int timeout_us = 200000;
         sceNetInetSetsockopt(fd, SOL_SOCKET, SO_NONBLOCK, &zero, sizeof(zero));
         sceNetInetSetsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout_us,
                              sizeof(timeout_us));
