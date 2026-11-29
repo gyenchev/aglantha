@@ -1181,7 +1181,7 @@ static int app_player_fetch_sub(App *a, int index)
     return 1;
 }
 
-/* 0 = applied to the live stream, 1 = staged for an Apply & restart. */
+/* 0 = applied live, 1 = staged for restart when the settings panel closes. */
 int app_player_pick_sub(App *a, int index)
 {
     const Track *t;

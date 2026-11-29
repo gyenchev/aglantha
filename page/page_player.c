@@ -42,7 +42,6 @@ enum {
     VROW_CACHE,
     VROW_SEEK,
     VROW_INFO,
-    VROW_APPLY,
     VROW_COUNT
 };
 
@@ -502,18 +501,6 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
         value[0] = 0;
         *kind = 1;
         break;
-    default:
-        pf_strlcpy(label, "Apply & restart", lcap);
-        if (app_player_pending(a)) {
-            char at[24];
-            clock_text(at, sizeof(at), app_video_position_ticks(a));
-            snprintf(value, vcap, "at %s", at);
-        } else {
-            pf_strlcpy(value, "No pending changes", vcap);
-            *enabled = 0;
-        }
-        *kind = 1;
-        break;
     }
 }
 
@@ -792,14 +779,6 @@ static void panel_activate(App *a, int row)
     if (row == VROW_INFO) {
         a->video_osd_panel = PF_OSD_PANEL_INFO;
         a->video_panel_focus = 0;
-        return;
-    }
-    if (row == VROW_APPLY) {
-        if (app_player_pending(a)) {
-            a->video_osd_panel = PF_OSD_PANEL_NONE;
-            a->video_osd = 0;
-            app_player_apply_pending(a, 1);
-        }
         return;
     }
     panel_change(a, row, 1);
@@ -1193,8 +1172,7 @@ void page_player_input(App *a, PfKey key)
                     break;
                 case PF_OSD_VIDEO:
                     a->video_osd_panel = PF_OSD_PANEL_VIDEO;
-                    a->video_panel_focus = app_player_pending(a)
-                                         ? VROW_APPLY : VROW_QUALITY;
+                    a->video_panel_focus = VROW_QUALITY;
                     break;
                 default:
                     break;
