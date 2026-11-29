@@ -1723,6 +1723,15 @@ static void job_stream(NetWorker *w, NetJob *j)
                         {
                             uint32_t seg_dur = win.ms[win_pos] ? win.ms[win_pos]
                                                                : 3000;
+                            /* The retry wait hook may consume the cache while
+                             * this fetch is blocked, so make room again now. */
+                            while (read_idx > 0 &&
+                                   (cache->count >= PF_PBC_SEGMENTS ||
+                                    pf_cache_room(cache) < len)) {
+                                pf_cache_drop(cache, 1);
+                                read_idx--;
+                                cache_publish(w, cache, w->cache_base_ticks);
+                            }
                             if (!pf_cache_add(cache, w->seg, len, stream_ms,
                                               seg_dur, seg)) {
                                 pf_logf("cache: cannot write segment %d; "

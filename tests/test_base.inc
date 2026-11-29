@@ -416,6 +416,7 @@ static void test_playback_cache(void)
      * until the oldest ones are dropped, then wraps around the data area. */
     {
         char s1[10], s2[8], s3[4];
+        int read_idx;
         memset(s1, '1', sizeof(s1));
         memset(s2, '2', sizeof(s2));
         memset(s3, '3', sizeof(s3));
@@ -424,9 +425,16 @@ static void test_playback_cache(void)
         CHECK_INT(pf_cache_add(&c, s2, sizeof(s2), 3000, 3000, 1), 1);
         CHECK_INT(pf_cache_room(&c), 2);
         CHECK_INT(pf_cache_add(&c, s3, sizeof(s3), 6000, 3000, 2), 0);
-        pf_cache_drop(&c, 1);
+        /* A network fetch can block while playback consumes the cache.
+         * Evict consumed segments after the fetch before appending. */
+        read_idx = c.count;
+        while (read_idx > 0 && pf_cache_room(&c) < sizeof(s3)) {
+            pf_cache_drop(&c, 1);
+            read_idx--;
+        }
         CHECK_INT(pf_cache_room(&c), 12);
         CHECK_INT(pf_cache_add(&c, s3, sizeof(s3), 6000, 3000, 2), 1);
+        CHECK_INT(read_idx, 1);
         CHECK_INT(c.count, 2);
         CHECK_INT(pf_cache_start_ms(&c), 3000);
         CHECK_INT(pf_cache_end_ms(&c), 9000);
