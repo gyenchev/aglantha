@@ -126,6 +126,7 @@ struct NetWorker {
     uint32_t psmf_cap, psmf_len;
     long long stream_start_ticks;
     uint8_t *seg;
+    uint8_t *fseg;          /* feeder scratch, separate from the network one */
     uint8_t *text;
     uint8_t *plist;
     size_t   plist_cap;
@@ -1260,6 +1261,88 @@ static void cache_publish(NetWorker *w, PfPlaybackCache *c, long long base)
     unlock(w);
 }
 
+/* Feeds one cached segment into the decoder ring.  Called from the main
+ * stream loop and, through the port wait hook, from inside a blocked
+ * connect/handshake/receive so the card keeps playing while the network is
+ * stalled. */
+typedef struct StreamFeedCtx {
+    NetWorker *w;
+    PfPlaybackCache *cache;
+    PfVideoStream *stream;
+    PfAudioStream *astream;
+    int video_id, audio_id;
+    int *read_idx;
+    int *started;
+    long long *pend_ticks;
+    int *pend_seek_ms;
+    int *pend_req;
+} StreamFeedCtx;
+
+static int stream_feed_one(StreamFeedCtx *c)
+{
+    size_t len = 0;
+    NetWorker *w;
+    if (!c || !c->cache || !c->stream) return 0;
+    w = c->w;
+    if (!w->fseg) return 0;
+    if (*c->read_idx >= c->cache->count) return 0;
+    if (pf_vstream_buffered_ms(c->stream) >= NW_STREAM_TARGET_MS) return 0;
+    if (!pf_cache_read(c->cache, *c->read_idx, w->fseg, NW_SEG_CAP, &len)) {
+        static uint32_t last_fail;
+        uint32_t now = port_now_ms();
+        if (!last_fail || (uint32_t)(now - last_fail) >= 2000) {
+            const PfPlaybackCacheSegment *cs =
+                pf_cache_at(c->cache, *c->read_idx);
+            uint32_t freeb = 0;
+            port_memory_info(&freeb, NULL);
+            last_fail = now;
+            pf_logf("cache: read failed at %d (size %u, free %u KB)",
+                    *c->read_idx, cs ? cs->size : 0,
+                    (unsigned)(freeb / 1024));
+        }
+        return 0;
+    }
+    if (pf_vstream_room(c->stream) < len + 65536u) return 0;
+    if (c->astream &&
+        (pf_astream_buffered_ms(c->astream) >= NW_STREAM_TARGET_MS ||
+         pf_astream_room(c->astream) < 192u * 1024u))
+        return 0;
+    append_segment(w, c->stream, c->astream, c->video_id, c->audio_id,
+                   w->fseg, len);
+    if (w->cache_seek_req) return 0;
+    if (!*c->started && c->stream->write_samples > 0) {
+        lock(w);
+        memset(&w->video, 0, sizeof(w->video));
+        w->video.req = *c->pend_req;
+        w->video.ok = 1;
+        w->video.data = c->stream;
+        w->video.audio = c->astream;
+        w->video.len = w->psmf_cap;
+        w->video.width = c->stream->width;
+        w->video.height = c->stream->height;
+        w->video.frames = (int)c->stream->write_samples;
+        w->video.start_ticks = *c->pend_ticks;
+        w->video.seek_ms = *c->pend_seek_ms;
+        w->video.from_cache = 1;
+        w->video_ready = 1;
+        unlock(w);
+        *c->started = 1;
+        pf_logf("stream: started from card at %lld ticks (+%d ms)",
+                *c->pend_ticks, *c->pend_seek_ms);
+        pf_log_flush();
+    }
+    (*c->read_idx)++;
+    return 1;
+}
+
+static void stream_wait_feed(void *arg)
+{
+    StreamFeedCtx *c = (StreamFeedCtx *)arg;
+    int i;
+    for (i = 0; i < 4 && stream_feed_one(c); i++)
+        ;
+}
+
 static void job_stream(NetWorker *w, NetJob *j)
 {
     char err[API_ERR_MAX] = "";
@@ -1281,6 +1364,7 @@ static void job_stream(NetWorker *w, NetJob *j)
     int playlist_start = 0;
     uint32_t stream_ms = 0;
     int deep = 0, read_idx = 0, playlist_done = 0, cache_write_failed = 0;
+    StreamFeedCtx feedctx;
     long long pending_ticks = 0;
     int pending_seek_ms = 0, pending_req = 0;
 
@@ -1421,10 +1505,37 @@ static void job_stream(NetWorker *w, NetJob *j)
     }
 
     deep = cache != NULL;
-    if (deep) pf_http_set_timeout(2000);
     pending_ticks = stream_start_ticks;
     pending_seek_ms = stream_seek_ms;
     pending_req = j->req;
+    if (deep) {
+        pf_http_set_timeout(2000);
+        if (!w->fseg) w->fseg = (uint8_t *)pf_mem_alloc(NW_SEG_CAP);
+        if (!w->fseg) {
+            pf_logf("stream: no memory for the feed buffer; using RAM");
+            pf_cache_close(cache, 1);
+            cache = NULL;
+            deep = 0;
+            pf_http_set_timeout(0);
+            lock(w);
+            w->cache_active = 0;
+            unlock(w);
+        } else {
+            memset(&feedctx, 0, sizeof(feedctx));
+            feedctx.w = w;
+            feedctx.cache = cache;
+            feedctx.stream = stream;
+            feedctx.astream = astream;
+            feedctx.video_id = video.track_id;
+            feedctx.audio_id = audio.track_id;
+            feedctx.read_idx = &read_idx;
+            feedctx.started = &started;
+            feedctx.pend_ticks = &pending_ticks;
+            feedctx.pend_seek_ms = &pending_seek_ms;
+            feedctx.pend_req = &pending_req;
+            port_set_wait_hook(stream_wait_feed, &feedctx);
+        }
+    }
 
     for (;;) {
         int buffered;
@@ -1472,6 +1583,8 @@ static void job_stream(NetWorker *w, NetJob *j)
                     if (audio.track_id && audio.asc_len > 0 && w->abuf)
                         astream = pf_astream_init(w->abuf, w->abuf_cap, &audio);
                     if (!stream) break;
+                    feedctx.stream = stream;
+                    feedctx.astream = astream;
                     read_idx = ci;
                     pending_ticks = w->cache_base_ticks +
                         (long long)cs->start_ms * 10000LL;
@@ -1489,54 +1602,16 @@ static void job_stream(NetWorker *w, NetJob *j)
 
             /* Feed the decoder's 30 s ring from the card, then use the rest
              * of the loop for downloading ahead. */
+            while (stream_feed_one(&feedctx))
+                ;
             buffered = (int)pf_vstream_buffered_ms(stream);
-            while (read_idx < cache->count &&
-                   buffered < NW_STREAM_TARGET_MS) {
-                if (!pf_cache_read(cache, read_idx, w->seg, NW_SEG_CAP, &len)) {
-                    pf_logf("cache: read failed at %d", read_idx);
-                    break;
-                }
-                /* Do not block on a full ring: leave the rest of the loop to
-                 * the downloader and come back once the decoder has drained
-                 * enough.  The segment is still on the card. */
-                if (pf_vstream_room(stream) < len + 65536u) break;
-                if (astream &&
-                    (pf_astream_buffered_ms(astream) >= NW_STREAM_TARGET_MS ||
-                     pf_astream_room(astream) < 192u * 1024u))
-                    break;
-                append_segment(w, stream, astream, video.track_id,
-                               audio.track_id, w->seg, len);
-                if (w->cache_seek_req) break;
-                if (!started && stream->write_samples > 0) {
-                    lock(w);
-                    memset(&w->video, 0, sizeof(w->video));
-                    w->video.req = pending_req;
-                    w->video.ok = 1;
-                    w->video.data = stream;
-                    w->video.audio = astream;
-                    w->video.len = w->psmf_cap;
-                    w->video.width = stream->width;
-                    w->video.height = stream->height;
-                    w->video.frames = (int)stream->write_samples;
-                    w->video.start_ticks = pending_ticks;
-                    w->video.seek_ms = pending_seek_ms;
-                    w->video.from_cache = 1;
-                    w->video_ready = 1;
-                    unlock(w);
-                    started = 1;
-                    pf_logf("stream: started from card at %lld ticks (+%d ms)",
-                            pending_ticks, pending_seek_ms);
-                    pf_log_flush();
-                }
-                read_idx++;
-                buffered = (int)pf_vstream_buffered_ms(stream);
-            }
             if (w->cache_seek_req) continue;
             if (cache_write_failed && read_idx >= cache->count) {
                 /* The card cannot take more (full or I/O error).  Everything
                  * downloaded so far has been fed, so continue from the network
                  * at the next segment. */
                 pf_logf("cache: writes failed; continuing from the network");
+                port_set_wait_hook(NULL, NULL);
                 pf_cache_close(cache, 1);
                 cache = NULL;
                 deep = 0;
@@ -1779,6 +1854,7 @@ static void job_stream(NetWorker *w, NetJob *j)
         pf_log_flush();
     }
 
+    port_set_wait_hook(NULL, NULL);
     pf_http_set_timeout(0);
     if (cache) {
         pf_cache_close(cache, 1);
@@ -2213,6 +2289,7 @@ fail:
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
+    pf_mem_free(w->fseg);
     port_mem_free_large(w->psmf);
     pf_mem_free(w);
     return NULL;
@@ -2246,6 +2323,7 @@ void nw_stop(NetWorker *w)
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
+    pf_mem_free(w->fseg);
     port_mem_free_large(w->psmf);
     pf_mem_free(w);
 }

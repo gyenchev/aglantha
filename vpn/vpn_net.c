@@ -504,6 +504,7 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
                (uint32_t)(port_now_ms() - hs_start) < (uint32_t)wait_ms) {
             vpn_service();
             port_sleep_ms(10);
+            port_wait_hook();
         }
         vpn_refresh_stats();
         pf_strlcpy(g_state, wg_state(g_wg), sizeof(g_state));
@@ -647,6 +648,7 @@ int vpn_tcp_recv(int idx, void *buf, size_t len, int timeout_ms)
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
             return PF_E_TIMEOUT;
         port_sleep_ms(2);
+        port_wait_hook();
     }
 }
 
