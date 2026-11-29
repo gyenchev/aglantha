@@ -63,6 +63,13 @@ make sim         # host simulator: build/aglantha-sim
 make psp         # PSP build: psp/EBOOT.PBP
 ```
 
+## Releases
+
+[Releases](https://github.com/gyenchev/aglantha/releases) are produced by the
+daily GitHub Actions workflow: when `main` has new commits it bumps the minor
+version, builds `EBOOT.PBP`, tags the commit and publishes the release with the
+EBOOT attached.
+
 ## Documentation
 
 | Document | Contents |
