@@ -208,6 +208,10 @@ void nw_set_browse(NetWorker *w, int browsing);
 int  nw_cache_range(NetWorker *w, long long *start_ticks, long long *end_ticks);
 /* Absolute ticks currently buffered (SD cache, else the live RAM ring). */
 int  nw_buffer_range(NetWorker *w, long long *start_ticks, long long *end_ticks);
+/* Seconds queued in the decoder's RAM ring. */
+int  nw_ram_buffer_ms(NetWorker *w);
+/* Live bytes in the SD playback cache and the configured cap. */
+int  nw_cache_usage(NetWorker *w, uint32_t *used, uint32_t *cap);
 void nw_request_cache_seek(NetWorker *w, int req, long long ticks);
 void nw_request_clear_cache(NetWorker *w);
 void nw_request_vpn(NetWorker *w);

@@ -92,6 +92,7 @@ struct NetWorker {
     long long cache_base_ticks;
     long long cache_start_ticks;
     long long cache_end_ticks;
+    uint32_t cache_used_bytes;
     volatile int cache_seek_req;
     int cache_seek_req_id;
     long long cache_seek_ticks;
@@ -616,6 +617,34 @@ int nw_cache_range(NetWorker *w, long long *start_ticks, long long *end_ticks)
     if (ok) {
         if (start_ticks) *start_ticks = w->cache_start_ticks;
         if (end_ticks) *end_ticks = w->cache_end_ticks;
+    }
+    unlock(w);
+    return ok;
+}
+
+int nw_ram_buffer_ms(NetWorker *w)
+{
+    int ms = 0;
+    if (!w) return 0;
+    lock(w);
+    if (w->psmf) {
+        PfVideoStream *s = (PfVideoStream *)w->psmf;
+        if (s->magic == PF_VSTREAM_MAGIC)
+            ms = (int)pf_vstream_buffered_ms(s);
+    }
+    unlock(w);
+    return ms;
+}
+
+int nw_cache_usage(NetWorker *w, uint32_t *used, uint32_t *cap)
+{
+    int ok;
+    if (!w) return 0;
+    lock(w);
+    ok = w->cache_active && w->cache_store.cap_bytes > 0;
+    if (ok) {
+        if (used) *used = w->cache_used_bytes;
+        if (cap) *cap = w->cache_store.cap_bytes;
     }
     unlock(w);
     return ok;
@@ -1223,6 +1252,7 @@ static void cache_publish(NetWorker *w, PfPlaybackCache *c, long long base)
     }
     lock(w);
     w->cache_active = active;
+    w->cache_used_bytes = active ? c->bytes_ahead : 0;
     if (active) {
         w->cache_start_ticks = start;
         w->cache_end_ticks = end;

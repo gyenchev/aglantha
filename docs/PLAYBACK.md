@@ -74,7 +74,8 @@ panel (Circle, Triangle, Start or Select) applies them automatically at the
 current position, preserving pause. Square inside the panel discards pending
 changes; the **Apply & restart at MM:SS** row applies without closing. Seek
 repeat applies live. Playback info shows stream mode, resolution, bitrate,
-buffer-ahead, audio/subtitle mode, FPS/frame count and Wi-Fi/VPN state.
+the RAM ring and SD buffer (time ahead and card usage), audio/subtitle mode,
+FPS/frame count and Wi-Fi/VPN state.
 
 **Volume boost** (Off, +3, +6, +9, +12, +15, +18 dB) is the one audio change
 that can be made without touching the stream: the PSP output already runs at

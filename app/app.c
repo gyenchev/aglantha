@@ -2433,6 +2433,11 @@ void app_frame(App *a, const PortInput *in)
     a->buffer_valid = a->worker &&
         nw_buffer_range(a->worker, &a->buffer_start_ticks,
                         &a->buffer_end_ticks);
+    a->ram_buffer_ms = a->worker ? nw_ram_buffer_ms(a->worker) : 0;
+    a->cache_used_bytes = 0;
+    a->cache_cap_bytes = 0;
+    if (a->worker)
+        nw_cache_usage(a->worker, &a->cache_used_bytes, &a->cache_cap_bytes);
     app_report_tick(a);
     app_suspend_check(a);
     app_net_poll(a);

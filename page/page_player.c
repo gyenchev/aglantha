@@ -559,18 +559,39 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         panel_line(t, x, y + PANEL_ROW_H * 2, w, "Subtitles", value,
                    cur == -1 ? t->text_dim : t->text, 0);
     }
-    if (a->buffer_valid) {
-        snprintf(value, sizeof(value), "%lld s ahead", ahead);
+    if (a->ram_buffer_ms > 0) {
+        snprintf(value, sizeof(value), "%d s",
+                 (a->ram_buffer_ms + 999) / 1000);
     } else {
         snprintf(value, sizeof(value), "Buffering...");
     }
-    panel_line(t, x, y + PANEL_ROW_H * 3, w, "Buffer", value, t->text, 0);
+    panel_line(t, x, y + PANEL_ROW_H * 3, w, "RAM buffer", value, t->text, 0);
+
+    if (a->cache_cap_bytes > 0) {
+        unsigned used_mb = (a->cache_used_bytes + 1048575u) / 1048576u;
+        unsigned cap_mb = (a->cache_cap_bytes + 1048575u) / 1048576u;
+        if (a->cache_used_bytes == 0) {
+            snprintf(value, sizeof(value), "Starting...");
+        } else if (ahead >= 120) {
+            snprintf(value, sizeof(value), "%lld min · %u/%u MB",
+                     ahead / 60, used_mb, cap_mb);
+        } else {
+            snprintf(value, sizeof(value), "%lld s · %u/%u MB",
+                     ahead, used_mb, cap_mb);
+        }
+        panel_line(t, x, y + PANEL_ROW_H * 4, w, "SD buffer", value,
+                   a->cache_used_bytes ? t->accent : t->text_dim, 0);
+    } else {
+        panel_line(t, x, y + PANEL_ROW_H * 4, w, "SD buffer", "Off",
+                   t->text_faint, 0);
+    }
+
     snprintf(value, sizeof(value), "%s",
              a->net_down ? "Wi-Fi lost"
                          : (a->vpn_enabled
                             ? (a->vpn_up ? "Wi-Fi · VPN up" : "Wi-Fi · VPN down")
                             : "Wi-Fi"));
-    panel_line(t, x, y + PANEL_ROW_H * 4, w, "Network", value,
+    panel_line(t, x, y + PANEL_ROW_H * 5, w, "Network", value,
                a->net_down ? t->bad : t->text, 0);
     snprintf(value, sizeof(value), "%d fps · %d frames", a->fps,
              a->video_frames);
@@ -579,7 +600,7 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         snprintf(value + n, sizeof(value) - n, " · %s",
                  settings_boost_name(a->cfg.audio_boost_db));
     }
-    panel_line(t, x, y + PANEL_ROW_H * 5, w, "Player", value, t->text_dim, 0);
+    panel_line(t, x, y + PANEL_ROW_H * 6, w, "Player", value, t->text_dim, 0);
 }
 
 static void draw_panel(App *a, const Theme *t)

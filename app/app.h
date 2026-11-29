@@ -178,6 +178,9 @@ typedef struct App {
     int  buffer_valid;
     long long buffer_start_ticks;
     long long buffer_end_ticks;
+    int  ram_buffer_ms;       /* queued in the decoder's 30 s ring */
+    uint32_t cache_used_bytes;
+    uint32_t cache_cap_bytes;
     int  play_audio_stream, play_sub_stream;
     int  server_sub_stream;   /* what PlaybackInfo asks the server to burn in */
     int  sub_local_active;    /* text track is rendered from fetched cues */
