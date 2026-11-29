@@ -2445,6 +2445,7 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
     return PF_OK;
 
 fail:
+    if (g_video == v) g_video = NULL;
     pf_logf("video: open failed: %s", v->err);
     audio_close(v);
     if (v->mpeg) sceMpegDelete(&v->mpeg);
