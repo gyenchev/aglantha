@@ -106,6 +106,9 @@ jobs:
             sleep 6
           done
           echo "merged PR #$num"
+          curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$api/git/refs/heads/$branch" >/dev/null 2>&1 || true
 
       - name: Tag and publish
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
