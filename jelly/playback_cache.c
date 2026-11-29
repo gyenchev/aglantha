@@ -66,16 +66,12 @@ int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
 
 int pf_cache_reopen(PfPlaybackCache *c)
 {
-    int64_t size;
     if (!c || !c->path[0]) return 0;
     cache_close_fd(c);
     if (!cache_open_fd(c)) {
         pf_logf("cache: reopen failed for %s", c->path);
         return 0;
     }
-    size = port_fs_seek(c->fd, 0, 2);
-    pf_logf("cache: reopened %s (%d segments, %u bytes; file %lld bytes)",
-            c->path, c->count, c->bytes_ahead, (long long)size);
     return 1;
 }
 
@@ -118,8 +114,6 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
             int64_t target = (int64_t)c->data_off + c->write_pos;
             int64_t actual = port_fs_seek(c->fd, target, 0);
             if (actual != target) {
-                pf_logf("cache: write seek failed (%lld), reopening",
-                        (long long)actual);
                 if (!pf_cache_reopen(c) ||
                     port_fs_seek(c->fd, target, 0) != target)
                     goto fail;
@@ -133,8 +127,6 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
             {
                 int64_t actual = port_fs_seek(c->fd, (int64_t)c->data_off, 0);
                 if (actual != (int64_t)c->data_off) {
-                    pf_logf("cache: wrapped write seek failed (%lld), reopening",
-                            (long long)actual);
                     if (!pf_cache_reopen(c) ||
                         port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
                             (int64_t)c->data_off)
@@ -179,15 +171,9 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
         int64_t target = (int64_t)c->data_off + s->off;
         int64_t actual = port_fs_seek(c->fd, target, 0);
         if (actual != target) {
-            pf_logf("cache: read seek failed (%lld), reopening",
-                    (long long)actual);
             if (!pf_cache_reopen(c)) return 0;
             actual = port_fs_seek(c->fd, target, 0);
-            if (actual != target) {
-                pf_logf("cache: read seek after reopen failed (%lld)",
-                        (long long)actual);
-                goto fail;
-            }
+            if (actual != target) goto fail;
         }
     }
     {
@@ -195,10 +181,6 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
         while (done < first) {
             int r = port_fs_read(c->fd, dst + done, (int)(first - done));
             if (r <= 0) {
-                int64_t end = port_fs_seek(c->fd, 0, 2);
-                pf_logf("cache: read %u at %u returned %d after %u "
-                        "(file %lld bytes)", first, s->off, r, done,
-                        (long long)end);
                 goto fail;
             }
             done += (uint32_t)r;
@@ -209,8 +191,6 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
         uint32_t done = 0;
         int64_t actual = port_fs_seek(c->fd, (int64_t)c->data_off, 0);
         if (actual != (int64_t)c->data_off) {
-            pf_logf("cache: wrapped read seek failed (%lld), reopening",
-                    (long long)actual);
             if (!pf_cache_reopen(c) ||
                 port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
                     (int64_t)c->data_off)
@@ -219,11 +199,7 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
         while (done < rest) {
             int r = port_fs_read(c->fd, dst + first + done,
                                  (int)(rest - done));
-            if (r <= 0) {
-                pf_logf("cache: wrap read %u returned %d after %u",
-                        rest, r, done);
-                goto fail;
-            }
+            if (r <= 0) goto fail;
             done += (uint32_t)r;
         }
     }

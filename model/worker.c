@@ -1284,7 +1284,6 @@ static int stream_feed_one(StreamFeedCtx *c)
 {
     size_t len = 0;
     NetWorker *w;
-    static uint32_t last_wait_log;
     if (!c || !c->cache || !c->stream) return 0;
     w = c->w;
     if (!w->fseg) return 0;
@@ -1294,38 +1293,16 @@ static int stream_feed_one(StreamFeedCtx *c)
         static uint32_t last_fail;
         uint32_t now = port_now_ms();
         if (!last_fail || (uint32_t)(now - last_fail) >= 2000) {
-            const PfPlaybackCacheSegment *cs =
-                pf_cache_at(c->cache, *c->read_idx);
-            uint32_t freeb = 0;
-            port_memory_info(&freeb, NULL);
             last_fail = now;
-            pf_logf("cache: read failed at %d (size %u, free %u KB)",
-                    *c->read_idx, cs ? cs->size : 0,
-                    (unsigned)(freeb / 1024));
+            pf_logf("cache: read failed at segment %d", *c->read_idx);
         }
         return 0;
     }
-    if (pf_vstream_room(c->stream) < len + 65536u) {
-        uint32_t now = port_now_ms();
-        if (!last_wait_log || (uint32_t)(now - last_wait_log) >= 2000) {
-            last_wait_log = now;
-            pf_logf("cache: feeder held on video room (%u bytes; segment %u)",
-                    (unsigned)pf_vstream_room(c->stream), (unsigned)len);
-        }
-        return 0;
-    }
+    if (pf_vstream_room(c->stream) < len + 65536u) return 0;
     if (c->astream &&
         (pf_astream_buffered_ms(c->astream) >= NW_STREAM_TARGET_MS ||
-         pf_astream_room(c->astream) < 192u * 1024u)) {
-        uint32_t now = port_now_ms();
-        if (!last_wait_log || (uint32_t)(now - last_wait_log) >= 2000) {
-            last_wait_log = now;
-            pf_logf("cache: feeder held on audio (queued %u ms, room %u bytes)",
-                    (unsigned)pf_astream_buffered_ms(c->astream),
-                    (unsigned)pf_astream_room(c->astream));
-        }
+         pf_astream_room(c->astream) < 192u * 1024u))
         return 0;
-    }
     append_segment(w, c->stream, c->astream, c->video_id, c->audio_id,
                    w->fseg, len);
     if (w->cache_seek_req) return 0;
@@ -1357,28 +1334,9 @@ static int stream_feed_one(StreamFeedCtx *c)
 static void stream_wait_feed(void *arg)
 {
     StreamFeedCtx *c = (StreamFeedCtx *)arg;
-    static uint32_t last_log;
-    int i, fed = 0;
-    if (!c) return;
+    int i;
     for (i = 0; i < 4 && stream_feed_one(c); i++)
-        fed++;
-    {
-        uint32_t now = port_now_ms();
-        if ((!last_log || (uint32_t)(now - last_log) >= 2000) &&
-            (fed || *c->read_idx >= c->cache->count)) {
-            last_log = now;
-            if (fed) {
-                pf_logf("cache: wait hook fed %d segment(s), read %d/%d, "
-                        "ring %u ms", fed, *c->read_idx, c->cache->count,
-                        (unsigned)pf_vstream_buffered_ms(c->stream));
-            } else {
-                pf_logf("cache: wait hook found no unread segments "
-                        "(read %d/%d, ring %u ms)", *c->read_idx,
-                        c->cache->count,
-                        (unsigned)pf_vstream_buffered_ms(c->stream));
-            }
-        }
-    }
+        ;
 }
 
 static void job_stream(NetWorker *w, NetJob *j)
@@ -1602,15 +1560,11 @@ static void job_stream(NetWorker *w, NetJob *j)
                 if (!cache_log_at ||
                     (uint32_t)(now - cache_log_at) >= 5000) {
                     cache_log_at = now;
-                    pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms "
-                            "(room %u), audio %u ms (room %u), end %u ms",
-                            cache->count,
+                    pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms, "
+                            "end %u ms", cache->count,
                             (unsigned)(cache->bytes_ahead / 1024u),
                             (unsigned)(cache->cap_bytes / 1024u), read_idx,
                             (int)pf_vstream_buffered_ms(stream),
-                            (unsigned)pf_vstream_room(stream),
-                            astream ? (unsigned)pf_astream_buffered_ms(astream) : 0,
-                            astream ? (unsigned)pf_astream_room(astream) : 0,
                             pf_cache_end_ms(cache));
                 }
             }
