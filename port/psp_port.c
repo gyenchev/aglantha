@@ -672,12 +672,17 @@ int port_fs_write(int fd, const void *buf, int bytes)
 
 int64_t port_fs_seek(int fd, int64_t offset, int whence)
 {
+    static uint32_t last_error_ms;
     SceOff r;
     if (fd < 0) return PF_E_IO;
     r = sceIoLseek(fd, (SceOff)offset, whence);
     if (r < 0) {
-        pf_logf("fs: sceIoLseek fd %d offset %lld whence %d -> 0x%08x",
-                fd, (long long)offset, whence, (unsigned)r);
+        uint32_t now = port_now_ms();
+        if (!last_error_ms || (uint32_t)(now - last_error_ms) >= 2000) {
+            last_error_ms = now;
+            pf_logf("fs: sceIoLseek fd %d offset %lld whence %d -> 0x%08x",
+                    fd, (long long)offset, whence, (unsigned)r);
+        }
         return (int64_t)PF_E_IO;
     }
     return (int64_t)r;
