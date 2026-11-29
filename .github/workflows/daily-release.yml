@@ -136,9 +136,16 @@ jobs:
             echo
             echo "## Install"
             echo
-            echo "1. Copy \`EBOOT.PBP\` to \`ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP\`."
-            echo "2. Keep \`settings.txt\`, \`settings.txt.secrets\`, \`jellyfin.txt\` and \`wireguard.conf\` next to it."
-            echo "3. Start **Game -> Memory Stick -> Aglantha**."
+            echo "**First install**"
+            echo
+            echo "1. Copy \`EBOOT.PBP\` to \`ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP\`, creating the \`AGLANTHA\` folder if needed."
+            echo "2. Start **Game -> Memory Stick -> Aglantha** and sign in on the Connect screen."
+            echo
+            echo "No config files are needed: \`settings.txt\` is created on first run and \`settings.txt.secrets\` once you sign in. \`jellyfin.txt\` (skip the Connect screen) and \`wireguard.conf\` (VPN) are optional extras."
+            echo
+            echo "**Updating from an earlier version**"
+            echo
+            echo "Replace \`EBOOT.PBP\` only. \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
             echo
             echo "Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). Unofficial homebrew, not affiliated with Jellyfin or Sony."
           } > release.md
