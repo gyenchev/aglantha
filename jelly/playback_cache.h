@@ -34,6 +34,8 @@ typedef struct PfPlaybackCache {
 /* Creates/truncates path and writes the init segment after the header. */
 int  pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
                    const void *init, size_t init_len);
+/* Reopen an existing cache after PSP suspend invalidated its file handle. */
+int  pf_cache_reopen(PfPlaybackCache *c);
 void pf_cache_close(PfPlaybackCache *c, int remove_file);
 /* Appends a segment.  Returns 0 when the file is full; drop older segments
  * with pf_cache_drop() and retry. */

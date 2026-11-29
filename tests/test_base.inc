@@ -398,6 +398,9 @@ static void test_playback_cache(void)
     CHECK_INT(pf_cache_find(&c, 3000), 1);
     CHECK_INT(pf_cache_find(&c, 5999), 1);
     CHECK_INT(pf_cache_end_ms(&c), 6000);
+    port_fs_close(c.fd);
+    c.fd = -1;
+    CHECK_INT(pf_cache_reopen(&c), 1);
     memset(out, 0, sizeof(out));
     CHECK_INT(pf_cache_read(&c, 1, out, sizeof(out), &len), 1);
     CHECK_INT(len, sizeof(b) - 1);

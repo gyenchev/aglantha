@@ -96,6 +96,8 @@ struct NetWorker {
     volatile int cache_seek_req;
     int cache_seek_req_id;
     long long cache_seek_ticks;
+    volatile int cache_reopen_req;
+    uint32_t cache_reopen_retry_at;
 
     ApiCtx api;
     PfConnConfig conn;
@@ -688,6 +690,18 @@ void nw_request_cache_seek(NetWorker *w, int req, long long ticks)
     port_sema_post(w->wake);
 }
 
+void nw_request_cache_reopen(NetWorker *w)
+{
+    if (!w) return;
+    lock(w);
+    if (w->cache_active) {
+        w->cache_reopen_req = 1;
+        w->cache_reopen_retry_at = 0;
+    }
+    unlock(w);
+    port_sema_post(w->wake);
+}
+
 void nw_wait_reports(NetWorker *w, int timeout_ms)
 {
     uint32_t start;
@@ -1261,6 +1275,28 @@ static void cache_publish(NetWorker *w, PfPlaybackCache *c, long long base)
     unlock(w);
 }
 
+static int cache_reopen_if_requested(NetWorker *w, PfPlaybackCache *cache)
+{
+    uint32_t now = port_now_ms();
+    int requested;
+    if (!w || !cache) return 0;
+    lock(w);
+    requested = w->cache_reopen_req;
+    if (requested && (int32_t)(now - w->cache_reopen_retry_at) >= 0) {
+        w->cache_reopen_req = 0;
+        w->cache_reopen_retry_at = now + 500;
+    } else {
+        requested = 0;
+    }
+    unlock(w);
+    if (!requested) return cache->fd >= 0;
+    if (pf_cache_reopen(cache)) return 1;
+    lock(w);
+    w->cache_reopen_req = 1;
+    unlock(w);
+    return 0;
+}
+
 /* Feeds one cached segment into the decoder ring.  Called from the main
  * stream loop and, through the port wait hook, from inside a blocked
  * connect/handshake/receive so the card keeps playing while the network is
@@ -1285,6 +1321,7 @@ static int stream_feed_one(StreamFeedCtx *c)
     if (!c || !c->cache || !c->stream) return 0;
     w = c->w;
     if (!w->fseg) return 0;
+    if (!cache_reopen_if_requested(w, c->cache)) return 0;
     if (*c->read_idx >= c->cache->count) return 0;
     if (pf_vstream_buffered_ms(c->stream) >= NW_STREAM_TARGET_MS) return 0;
     if (!pf_cache_read(c->cache, *c->read_idx, w->fseg, NW_SEG_CAP, &len)) {
@@ -1727,6 +1764,10 @@ static void job_stream(NetWorker *w, NetJob *j)
                         {
                             uint32_t seg_dur = win.ms[win_pos] ? win.ms[win_pos]
                                                                : 3000;
+                            if (!cache_reopen_if_requested(w, cache)) {
+                                port_sleep_ms(20);
+                                continue;
+                            }
                             if (!pf_cache_add(cache, w->seg, len, stream_ms,
                                               seg_dur, seg)) {
                                 pf_logf("cache: cannot write segment %d; "

@@ -47,6 +47,25 @@ int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
     return 1;
 }
 
+int pf_cache_reopen(PfPlaybackCache *c)
+{
+    int fd;
+    if (!c || !c->path[0]) return 0;
+    if (c->fd >= 0) {
+        port_fs_close(c->fd);
+        c->fd = -1;
+    }
+    fd = port_fs_open(c->path, PORT_OPEN_READ | PORT_OPEN_WRITE, 0777);
+    if (fd < 0) {
+        pf_logf("cache: reopen failed for %s", c->path);
+        return 0;
+    }
+    c->fd = fd;
+    pf_logf("cache: reopened %s (%d segments, %u bytes)", c->path,
+            c->count, c->bytes_ahead);
+    return 1;
+}
+
 void pf_cache_close(PfPlaybackCache *c, int remove_file)
 {
     if (!c) return;
@@ -119,10 +138,14 @@ int pf_cache_read(const PfPlaybackCache *c, int index, void *out, size_t cap,
     if (s->size > cap) return 0;
     first = c->cap_bytes - s->off;
     if (first > s->size) first = s->size;
-    if (port_fs_seek(c->fd, (int64_t)(c->data_off + s->off), 0) !=
-        (int64_t)(c->data_off + s->off)) {
-        pf_logf("cache: read seek %u failed", s->off);
-        return 0;
+    {
+        int64_t target = (int64_t)c->data_off + s->off;
+        int64_t actual = port_fs_seek(c->fd, target, 0);
+        if (actual != target) {
+            pf_logf("cache: read seek fd %d to %lld failed (%lld)",
+                    c->fd, (long long)target, (long long)actual);
+            return 0;
+        }
     }
     {
         uint32_t done = 0;

@@ -675,7 +675,12 @@ int64_t port_fs_seek(int fd, int64_t offset, int whence)
     SceOff r;
     if (fd < 0) return PF_E_IO;
     r = sceIoLseek(fd, (SceOff)offset, whence);
-    return r < 0 ? (int64_t)PF_E_IO : (int64_t)r;
+    if (r < 0) {
+        pf_logf("fs: sceIoLseek fd %d offset %lld whence %d -> 0x%08x",
+                fd, (long long)offset, whence, (unsigned)r);
+        return (int64_t)PF_E_IO;
+    }
+    return (int64_t)r;
 }
 
 int port_fs_close(int fd)
