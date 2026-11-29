@@ -121,6 +121,14 @@ void pf_astream_abort(PfAudioStream *s)
     s->end = 1;
 }
 
+size_t pf_astream_room(const PfAudioStream *s)
+{
+    uint32_t used;
+    if (!s || s->magic != PF_ASTREAM_MAGIC) return 0;
+    used = s->write_bytes - s->read_bytes;
+    return used < s->data_cap ? s->data_cap - used : 0;
+}
+
 uint32_t pf_astream_buffered_ms(const PfAudioStream *s)
 {
     if (!s || s->magic != PF_ASTREAM_MAGIC) return 0;

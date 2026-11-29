@@ -55,6 +55,8 @@ static volatile int g_quit;
 static volatile int g_exit_saved;
 static volatile int g_exit_forced;
 static int  g_resumed;
+static PortWaitHook g_wait_hook;
+static void *g_wait_ctx;
 static SceUID g_power_cb = -1;
 static int  g_orig_cpu = 222;
 static int  g_cpu = 222;
@@ -437,6 +439,17 @@ void port_input_poll(PortInput *in)
         g_resumed = 1;
     }
     g_last_input_ms = now;
+}
+
+void port_set_wait_hook(PortWaitHook fn, void *ctx)
+{
+    g_wait_hook = fn;
+    g_wait_ctx = ctx;
+}
+
+void port_wait_hook(void)
+{
+    if (g_wait_hook) g_wait_hook(g_wait_ctx);
 }
 
 void port_input_rumble(int strength) { (void)strength; }
@@ -1019,6 +1032,7 @@ PfResult port_net_ensure(int timeout_ms)
             return PF_OK;
         }
         port_sleep_ms(100);
+        port_wait_hook();
         waited += 100;
     }
     pf_log_flush();
@@ -1187,8 +1201,10 @@ int port_tcp_connect(const char *host, int portnum, int timeout_ms,
     {
         int zero = 0;
         /* SO_RCVTIMEO/SO_SNDTIMEO on the PSP is a 4-byte microsecond value,
-         * not a timeval.  A timeval's seconds field would be read as 8 us. */
-        int timeout_us = 8000000;
+         * not a timeval.  A timeval's seconds field would be read as 8 us.
+         * Keep the socket wait short: the callers poll with their own
+         * deadline, so a dead link after sleep must not hold them for 8 s. */
+        int timeout_us = 200000;
         sceNetInetSetsockopt(fd, SOL_SOCKET, SO_NONBLOCK, &zero, sizeof(zero));
         sceNetInetSetsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout_us,
                              sizeof(timeout_us));
@@ -1213,6 +1229,7 @@ int port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms)
             int e = sceNetInetGetErrno();
             if (e == EAGAIN || e == EWOULDBLOCK) {
                 port_sleep_ms(5);
+                port_wait_hook();
                 continue;
             }
             return PF_E_NET;
@@ -1233,6 +1250,7 @@ int port_tcp_recv(int fd, void *buf, size_t len, int timeout_ms)
                 if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
                     return PF_E_TIMEOUT;
                 port_sleep_ms(5);
+                port_wait_hook();
                 continue;
             }
             return PF_E_NET;
@@ -1831,7 +1849,7 @@ void port_mem_free_large(void *ptr)
 #define VID_VRAM_OFF    (2 * FB_SIZE)
 #define VID_VRAM_PTR(n) ((void *)(uintptr_t)(0x04000000u + VID_VRAM_OFF + \
                          (size_t)(n) * VID_SURF_BYTES))
-#define VID_DEC_BYTES   (4u * 1024u * 1024u)
+#define VID_DEC_BYTES   (2u * 1024u * 1024u)
 #define VID_AU_OFF      0x100000u
 
 /* The access-unit description sceMpegGetAvcNalAu takes.  It is not in the
@@ -2387,6 +2405,9 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
                    sizeof(v->err));
         goto fail;
     }
+    pf_logf("video: decoder block %u KB, free %u KB",
+            (unsigned)(VID_DEC_BYTES / 1024u),
+            (unsigned)(sceKernelTotalFreeMemSize() / 1024));
     if (sceMpegInit() < 0) {
         sceMpegFinish();
         if (sceMpegInit() < 0) {
@@ -2405,6 +2426,8 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
                    sizeof(v->err));
         goto fail;
     }
+    pf_logf("video: ME work %d KB, free %u KB", mpeg_size / 1024,
+            (unsigned)(sceKernelTotalFreeMemSize() / 1024));
     if (sceMpegCreate(&v->mpeg, v->work, mpeg_size, &v->ring, VID_STRIDE, 1,
                       (SceInt32)(uintptr_t)v->dec_block) < 0) {
         pf_strlcpy(v->err, "sceMpegCreate failed", sizeof(v->err));
@@ -2443,6 +2466,7 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
     return PF_OK;
 
 fail:
+    if (g_video == v) g_video = NULL;
     pf_logf("video: open failed: %s", v->err);
     audio_close(v);
     if (v->mpeg) sceMpegDelete(&v->mpeg);

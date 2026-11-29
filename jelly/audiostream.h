@@ -46,5 +46,6 @@ int pf_astream_take(PfAudioStream *s, uint8_t *scratch, size_t scratch_cap,
 void pf_astream_end(PfAudioStream *s);
 void pf_astream_abort(PfAudioStream *s);
 uint32_t pf_astream_buffered_ms(const PfAudioStream *s);
+size_t   pf_astream_room(const PfAudioStream *s);
 
 #endif

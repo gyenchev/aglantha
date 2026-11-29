@@ -135,6 +135,11 @@ PfResult     port_net_init(void);
 void         port_net_shutdown(void);
 PortNetState port_net_state(void);
 PfResult     port_net_ensure(int timeout_ms);   /* may open APCTL dialog? no */
+/* Called from the network wait loops so a player can keep feeding its ring
+ * from the card while a connect/handshake/receive is stalled. */
+typedef void (*PortWaitHook)(void *ctx);
+void         port_set_wait_hook(PortWaitHook fn, void *ctx);
+void         port_wait_hook(void);
 void         port_net_set_preferred_profile(int id);
 int          port_net_preferred_profile(void);
 /* Maps the active PSP connection to its stored infrastructure profile

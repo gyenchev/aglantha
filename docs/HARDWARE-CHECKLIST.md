@@ -183,6 +183,8 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] Settings → Playback → Seek repeat changes the held-button seek rate
 - [ ] Settings → Playback → Playback buffer = RAM uses the server seek path
 - [ ] Playback buffer = SD caches segments and a short rewind stays local
+- [ ] SD buffer grows past 30 s while the film plays (fill rate vs. network)
+- [ ] A full SD cache rolls: playback continues and the window keeps moving
 - [ ] A local SD seek lands on the requested position with audio in sync
 - [ ] A seek outside the SD cache range falls back to Jellyfin playback info
 - [ ] Subtitle render = Server burns the selected text track into the picture

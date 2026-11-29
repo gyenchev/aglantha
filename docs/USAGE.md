@@ -18,7 +18,7 @@ wireguard.conf        optional WireGuard config (see WIREGUARD.md)
 aglantha.log            only while logging is enabled in Settings
 capture.flag          development aid: dump capture.ppm after ~900 frames
 cache/posters.pak     poster cache (one file, 4–128 MB, 2048 entries)
-cache/playback.pak    SD playback cache while a stream is buffering
+cache/playback.pak    SD read-ahead buffer and seek cache for the current film
 vpn.state.a/b         persisted WireGuard TAI64N ceiling (do not edit)
 ```
 

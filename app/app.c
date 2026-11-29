@@ -2111,6 +2111,13 @@ static void app_net_poll(App *a)
             a->net_down = 1;
             pf_logf("net: disconnected");
         }
+        /* Sleep and Wi-Fi drops leave APCTL idle; kick the connection again.
+         * The worker is often the only other thread and cannot do it while
+         * it is serving playback. */
+        if ((int32_t)(now - a->last_net_retry) >= 2000) {
+            a->last_net_retry = now;
+            port_net_ensure(0);
+        }
     } else if (a->net_down && port_net_state() == PORT_NET_CONNECTED) {
         a->net_down = 0;
         app_toast(a, "Network reconnected", 0);
@@ -2433,6 +2440,11 @@ void app_frame(App *a, const PortInput *in)
     a->buffer_valid = a->worker &&
         nw_buffer_range(a->worker, &a->buffer_start_ticks,
                         &a->buffer_end_ticks);
+    a->ram_buffer_ms = a->worker ? nw_ram_buffer_ms(a->worker) : 0;
+    a->cache_used_bytes = 0;
+    a->cache_cap_bytes = 0;
+    if (a->worker)
+        nw_cache_usage(a->worker, &a->cache_used_bytes, &a->cache_cap_bytes);
     app_report_tick(a);
     app_suspend_check(a);
     app_net_poll(a);

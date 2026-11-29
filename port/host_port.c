@@ -227,6 +227,18 @@ static int  g_fake_port;
 PfResult port_net_init(void) { return PF_OK; }
 void port_net_shutdown(void) {}
 PortNetState port_net_state(void) { return PORT_NET_CONNECTED; }
+static PortWaitHook g_wait_hook;
+static void *g_wait_ctx;
+void port_set_wait_hook(PortWaitHook fn, void *ctx)
+{
+    g_wait_hook = fn;
+    g_wait_ctx = ctx;
+}
+void port_wait_hook(void)
+{
+    if (g_wait_hook) g_wait_hook(g_wait_ctx);
+}
+
 PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
 void port_net_set_preferred_profile(int id) { (void)id; }
 int port_net_preferred_profile(void) { return 0; }
