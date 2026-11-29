@@ -945,7 +945,7 @@ static void draw_video(App *a, const Theme *t)
     const void *frame;
     int vw = 0, vh = 0, dw = 480, dh = 272, x, y;
 
-    port_rect(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, t->bg);
+    port_rect(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, 0x0000);
     frame = port_video_frame(&vw, &vh);
     if (frame && vw > 0 && vh > 0) {
         dh = (int)((long)PORT_SCREEN_W * vh / vw);
