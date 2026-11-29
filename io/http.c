@@ -13,6 +13,25 @@
 #define TOTAL_TIMEOUT_MS 45000
 #define IO_CHUNK 8192
 
+/* While a stream is playing from the SD buffer the worker must not sit in a
+ * dead socket for the full receive timeout: it has to get back to feeding the
+ * decoder ring.  The stream job lowers this for its own fetches. */
+static uint32_t g_fetch_timeout_ms;
+
+void pf_http_set_timeout(uint32_t ms) { g_fetch_timeout_ms = ms; }
+static uint32_t recv_timeout_ms(void)
+{
+    return g_fetch_timeout_ms ? g_fetch_timeout_ms : RECV_TIMEOUT_MS;
+}
+static uint32_t connect_timeout_ms(void)
+{
+    return g_fetch_timeout_ms ? g_fetch_timeout_ms : CONNECT_TIMEOUT_MS;
+}
+static uint32_t total_timeout_ms(void)
+{
+    return g_fetch_timeout_ms ? g_fetch_timeout_ms * 2u : TOTAL_TIMEOUT_MS;
+}
+
 static int deadline_passed(uint32_t deadline)
 {
     return (int32_t)(port_now_us() - deadline) >= 0;
@@ -70,7 +89,7 @@ static PfResult read_line(int fd, char *buf, size_t cap, uint32_t deadline)
         char c;
         int r;
         if (deadline_passed(deadline)) return PF_E_TIMEOUT;
-        r = pf_net_recv(fd, &c, 1, RECV_TIMEOUT_MS);
+        r = pf_net_recv(fd, &c, 1, recv_timeout_ms());
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         if (c == '\n') {
@@ -114,7 +133,7 @@ static PfResult read_body_n(int fd, uint8_t *out, size_t cap, size_t *len,
             *truncated = 1;
             return PF_E_MEM;
         }
-        r = pf_net_recv(fd, tmp, chunk, RECV_TIMEOUT_MS);
+        r = pf_net_recv(fd, tmp, chunk, recv_timeout_ms());
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         memcpy(out + *len + done, tmp, (size_t)r);
@@ -154,10 +173,10 @@ static PfResult read_chunked(int fd, uint8_t *out, size_t cap, size_t *len,
         if (r != PF_OK) return r;
         {
             char crlf[3];
-            int rr = pf_net_recv(fd, crlf, 1, RECV_TIMEOUT_MS);
+            int rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = pf_net_recv(fd, crlf, 1, RECV_TIMEOUT_MS);
+                rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -225,7 +244,7 @@ static PfResult read_lines_feed(int fd, size_t want, int until_close,
         } else {
             chunk = sizeof(tmp);
         }
-        n = pf_net_recv(fd, tmp, chunk, RECV_TIMEOUT_MS);
+        n = pf_net_recv(fd, tmp, chunk, recv_timeout_ms());
         if (n == PF_E_TIMEOUT) return until_close ? PF_OK : PF_E_TIMEOUT;
         if (n == 0) return until_close ? PF_OK : PF_E_NET;
         if (n < 0) return PF_E_NET;
@@ -259,10 +278,10 @@ static PfResult read_chunked_lines(int fd, uint32_t deadline, LineSink *s)
         if (s->stopped) return PF_OK;
         {
             char crlf[2];
-            int rr = pf_net_recv(fd, crlf, 1, RECV_TIMEOUT_MS);
+            int rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = pf_net_recv(fd, crlf + 1, 1, RECV_TIMEOUT_MS);
+                rr = pf_net_recv(fd, crlf + 1, 1, recv_timeout_ms());
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -290,13 +309,15 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     if (!conn || !conn->host[0] || !method || !path) return PF_E_ARG;
     /* A streamed playlist may be several megabytes; the per-receive timeout
      * still catches a dead connection. */
-    deadline = port_now_us() + (line_fn ? 240000u : TOTAL_TIMEOUT_MS) * 1000u;
+    deadline = port_now_us() +
+               (line_fn ? (g_fetch_timeout_ms ? total_timeout_ms() : 240000u)
+                        : total_timeout_ms()) * 1000u;
     if (conn->tls) {
         snprintf(err, errcap, "HTTPS is not supported; use HTTP on the LAN");
         return PF_E_UNSUPPORTED;
     }
 
-    fd = pf_net_connect(conn->host, conn->port, CONNECT_TIMEOUT_MS, err, errcap);
+    fd = pf_net_connect(conn->host, conn->port, connect_timeout_ms(), err, errcap);
     if (fd < 0) return (PfResult)fd;
 
     if (body_len > 0) {
@@ -347,7 +368,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 snprintf(err, errcap, "server timed out");
                 return PF_E_TIMEOUT;
             }
-            r = pf_net_recv(fd, &c, 1, RECV_TIMEOUT_MS);
+            r = pf_net_recv(fd, &c, 1, recv_timeout_ms());
             if (r == PF_E_TIMEOUT) {
                 pf_net_close(fd);
                 snprintf(err, errcap, "server timed out");
@@ -500,7 +521,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                     status = PF_E_TIMEOUT;
                     break;
                 }
-                n = pf_net_recv(fd, tmp, sizeof(tmp), RECV_TIMEOUT_MS);
+                n = pf_net_recv(fd, tmp, sizeof(tmp), recv_timeout_ms());
                 if (n == 0) { status = PF_OK; break; }
                 if (n == PF_E_TIMEOUT) { status = PF_OK; break; }
                 if (n < 0) { status = PF_E_NET; break; }

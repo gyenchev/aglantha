@@ -1421,6 +1421,7 @@ static void job_stream(NetWorker *w, NetJob *j)
     }
 
     deep = cache != NULL;
+    if (deep) pf_http_set_timeout(2000);
     pending_ticks = stream_start_ticks;
     pending_seek_ms = stream_seek_ms;
     pending_req = j->req;
@@ -1445,7 +1446,6 @@ static void job_stream(NetWorker *w, NetJob *j)
         }
 
         if (deep) {
-            int fed = 0;
             {
                 static uint32_t cache_log_at;
                 uint32_t now = port_now_ms();
@@ -1490,7 +1490,7 @@ static void job_stream(NetWorker *w, NetJob *j)
             /* Feed the decoder's 30 s ring from the card, then use the rest
              * of the loop for downloading ahead. */
             buffered = (int)pf_vstream_buffered_ms(stream);
-            while (read_idx < cache->count && fed < 4 &&
+            while (read_idx < cache->count &&
                    buffered < NW_STREAM_TARGET_MS) {
                 if (!pf_cache_read(cache, read_idx, w->seg, NW_SEG_CAP, &len)) {
                     pf_logf("cache: read failed at %d", read_idx);
@@ -1529,7 +1529,6 @@ static void job_stream(NetWorker *w, NetJob *j)
                     pf_log_flush();
                 }
                 read_idx++;
-                fed++;
                 buffered = (int)pf_vstream_buffered_ms(stream);
             }
             if (w->cache_seek_req) continue;
@@ -1780,6 +1779,7 @@ static void job_stream(NetWorker *w, NetJob *j)
         pf_log_flush();
     }
 
+    pf_http_set_timeout(0);
     if (cache) {
         pf_cache_close(cache, 1);
         cache = NULL;

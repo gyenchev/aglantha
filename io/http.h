@@ -52,5 +52,7 @@ PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
                            char *err, size_t errcap);
 
 const char *pf_http_status_text(int status);
+/* Caps connect/receive time for the next requests (0 restores the defaults). */
+void pf_http_set_timeout(uint32_t ms);
 
 #endif
