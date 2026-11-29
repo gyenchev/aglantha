@@ -1510,7 +1510,8 @@ static void job_stream(NetWorker *w, NetJob *j)
     pending_req = j->req;
     if (deep) {
         pf_http_set_timeout(2000);
-        if (!w->fseg) w->fseg = (uint8_t *)pf_mem_alloc(NW_SEG_CAP);
+        if (!w->fseg)
+            w->fseg = (uint8_t *)pf_mem_alloc_aligned(NW_SEG_CAP, 64);
         if (!w->fseg) {
             pf_logf("stream: no memory for the feed buffer; using RAM");
             pf_cache_close(cache, 1);
@@ -2289,7 +2290,7 @@ fail:
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
-    pf_mem_free(w->fseg);
+    pf_mem_free_aligned(w->fseg);
     port_mem_free_large(w->psmf);
     pf_mem_free(w);
     return NULL;
@@ -2323,7 +2324,7 @@ void nw_stop(NetWorker *w)
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
-    pf_mem_free(w->fseg);
+    pf_mem_free_aligned(w->fseg);
     port_mem_free_large(w->psmf);
     pf_mem_free(w);
 }

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "jelly/playback_cache.h"
+#include "base/log.h"
 #include "port/port.h"
 
 #define PF_PBC_MAGIC 0x43425050u   /* "PPBC" */
@@ -119,18 +120,40 @@ int pf_cache_read(const PfPlaybackCache *c, int index, void *out, size_t cap,
     first = c->cap_bytes - s->off;
     if (first > s->size) first = s->size;
     if (port_fs_seek(c->fd, (int64_t)(c->data_off + s->off), 0) !=
-        (int64_t)(c->data_off + s->off))
+        (int64_t)(c->data_off + s->off)) {
+        pf_logf("cache: read seek %u failed", s->off);
         return 0;
-    if (first > 0 &&
-        port_fs_read(c->fd, dst, (int)first) != (int)first)
-        return 0;
+    }
+    {
+        uint32_t done = 0;
+        while (done < first) {
+            int r = port_fs_read(c->fd, dst + done, (int)(first - done));
+            if (r <= 0) {
+                pf_logf("cache: read %u at %u returned %d after %u",
+                        first, s->off, r, done);
+                return 0;
+            }
+            done += (uint32_t)r;
+        }
+    }
     if (first < s->size) {
         uint32_t rest = s->size - first;
+        uint32_t done = 0;
         if (port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
-            (int64_t)c->data_off)
+            (int64_t)c->data_off) {
+            pf_logf("cache: wrap read seek failed");
             return 0;
-        if (port_fs_read(c->fd, dst + first, (int)rest) != (int)rest)
-            return 0;
+        }
+        while (done < rest) {
+            int r = port_fs_read(c->fd, dst + first + done,
+                                 (int)(rest - done));
+            if (r <= 0) {
+                pf_logf("cache: wrap read %u returned %d after %u",
+                        rest, r, done);
+                return 0;
+            }
+            done += (uint32_t)r;
+        }
     }
     if (out_len) *out_len = s->size;
     return 1;

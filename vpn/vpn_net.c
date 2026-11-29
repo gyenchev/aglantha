@@ -249,6 +249,7 @@ static int vpn_resolve(const char *host, ip_addr_t *out, int timeout_ms)
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
             return PF_E_TIMEOUT;
         port_sleep_ms(2);
+        port_wait_hook();
     }
     if (!wait.ok) return PF_E_NET;
     *out = wait.addr;
@@ -569,6 +570,7 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
             return PF_E_TIMEOUT;
         }
         port_sleep_ms(2);
+        port_wait_hook();
     }
     if (c->failed) {
         if (c->pcb) { tcp_abort(c->pcb); c->pcb = NULL; }
@@ -598,6 +600,7 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
             if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
                 return PF_E_TIMEOUT;
             port_sleep_ms(2);
+            port_wait_hook();
             continue;
         }
         chunk = len - done < space ? len - done : space;
@@ -612,6 +615,7 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
             if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
                 return PF_E_TIMEOUT;
             port_sleep_ms(2);
+            port_wait_hook();
             continue;
         }
         return PF_E_NET;
