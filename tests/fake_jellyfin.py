@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fake Jellyfin server for aglantha host tests.
+
+Implements just enough of the public Jellyfin API to exercise authentication,
+catalogue browsing, artwork and watched/favourite marks.  Never used against a
+real server; test-only state lives in this process.
+"""
+import argparse
+import base64
+import json
+import os
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+POSTER = base64.b64decode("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")
+POSTER2 = base64.b64decode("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")
+POSTER3 = base64.b64decode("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")
+BACKDROP = base64.b64decode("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")
+
+SERVER_NAME = "Test Jellyfin"
+SERVER_VERSION = "10.9.9"
+SUBTITLE = (b"1\n"
+            b"00:00:01,000 --> 00:00:03,000\n"
+            b"Hello from the server\n"
+            b"\n"
+            b"2\n"
+            b"00:00:04,000 --> 00:00:06,500\n"
+            b"Second line\n")
+
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.tokens = {}
+        self.next_token = 1
+        self.requests = 0
+        self.auths = 0
+        self.auth_failures = 0
+        self.marks = 0
+        self.played = {"m2": True}
+        self.favorites = {}
+        self.resume = {"m1": 1800000000, "e1": 300000000}
+        self.delay_ms = 0
+        self.mode = "normal"
+        self.playing = 0
+        self.progress = 0
+        self.stopped = 0
+        self.last_playing = {}
+        self.last_progress = {}
+        self.last_stopped = {}
+
+STATE = State()
+
+ITEMS = {
+    "lib-movies": {"Name": "Movies", "Type": "CollectionFolder", "CollectionType": "movies",
+                   "IsFolder": True, "ImageTags": {"Primary": "tag-lib-movies"}},
+    "lib-shows": {"Name": "Shows", "Type": "CollectionFolder", "CollectionType": "tvshows",
+                  "IsFolder": True, "ImageTags": {"Primary": "tag-lib-shows"}},
+    "m1": {"Name": "The Quiet Harbour", "Type": "Movie", "MediaType": "Video",
+           "ProductionYear": 2019, "RunTimeTicks": 67200000000, "OfficialRating": "PG-13",
+           "CommunityRating": 7.8, "DateCreated": "2024-02-03T10:00:00.0000000Z",
+           "Overview": "A lighthouse keeper finds a message in a bottle that changes the course of one long winter on the coast.",
+           "ImageTags": {"Primary": "tag-m1"},
+           "BackdropImageTags": ["bd-m1"], "ParentId": "lib-movies"},
+    "m2": {"Name": "Night Train", "Type": "Movie", "MediaType": "Video",
+           "ProductionYear": 2021, "RunTimeTicks": 59400000000, "OfficialRating": "R",
+           "CommunityRating": 8.4, "DateCreated": "2024-06-11T10:00:00.0000000Z",
+           "Overview": "Two strangers share the last carriage of a sleeper train and a secret they cannot leave behind.",
+           "ImageTags": {"Primary": "tag-m2"},
+           "BackdropImageTags": ["bd-m2"], "ParentId": "lib-movies"},
+    "m3": {"Name": "Paper Moons", "Type": "Movie", "MediaType": "Video",
+           "ProductionYear": 2016, "RunTimeTicks": 54000000000, "OfficialRating": "PG",
+           "CommunityRating": 6.9, "DateCreated": "2023-01-05T10:00:00.0000000Z",
+           "Overview": "A small-town cinema projects one last season of films before the projector goes dark.",
+           "ImageTags": {"Primary": "tag-m3"},
+           "BackdropImageTags": ["bd-m3"], "ParentId": "lib-movies"},
+    "s1": {"Name": "Northern Lights", "Type": "Series",
+           "ProductionYear": 2022, "CommunityRating": 8.1, "OfficialRating": "TV-14",
+           "DateCreated": "2024-09-01T10:00:00.0000000Z",
+           "Overview": "A meteorologist returns to her home island and finds the aurora hiding more than light.",
+           "ImageTags": {"Primary": "tag-s1"},
+           "BackdropImageTags": ["bd-s1"], "ParentId": "lib-shows"},
+    "se1": {"Name": "Season 1", "Type": "Season", "SeriesId": "s1", "SeriesName": "Northern Lights",
+            "ParentIndexNumber": 1, "IndexNumber": 1, "IsFolder": True,
+            "ProductionYear": 2022, "DateCreated": "2024-09-01T10:00:00.0000000Z",
+            "SeriesPrimaryImageTag": "tag-s1", "ParentId": "s1"},
+    "e1": {"Name": "First Light", "Type": "Episode", "MediaType": "Video",
+           "SeriesId": "s1", "SeasonId": "se1", "SeriesName": "Northern Lights",
+           "ParentIndexNumber": 1, "IndexNumber": 1, "RunTimeTicks": 28200000000,
+           "ProductionYear": 2022, "DateCreated": "2024-09-01T10:05:00.0000000Z",
+           "Overview": "The first storm of the season brings a visitor who knows the island better than she does.",
+           "SeriesPrimaryImageTag": "tag-s1", "ParentId": "se1",
+           "ParentBackdropItemId": "s1", "ParentBackdropImageTags": ["bd-s1"]},
+    "e2": {"Name": "Sister City", "Type": "Episode", "MediaType": "Video",
+           "SeriesId": "s1", "SeasonId": "se1", "SeriesName": "Northern Lights",
+           "ParentIndexNumber": 1, "IndexNumber": 2, "RunTimeTicks": 27600000000,
+           "ProductionYear": 2022, "DateCreated": "2024-09-08T10:05:00.0000000Z",
+           "Overview": "A sister city on the other side of the water reports the same lights, one night earlier.",
+           "SeriesPrimaryImageTag": "tag-s1", "ParentId": "se1",
+           "ParentBackdropItemId": "s1", "ParentBackdropImageTags": ["bd-s1"]},
+    "e3": {"Name": "Red Sky in the Morning", "Type": "Episode", "MediaType": "Video",
+           "SeriesId": "s1", "SeasonId": "se1", "SeriesName": "Northern Lights",
+           "ParentIndexNumber": 1, "IndexNumber": 3, "RunTimeTicks": 28800000000,
+           "ProductionYear": 2022, "DateCreated": "2024-09-15T10:05:00.0000000Z",
+           "Overview": "An early red sky sends the whole island to the harbour, and the instruments to their limits.",
+           "SeriesPrimaryImageTag": "tag-s1", "ParentId": "se1",
+           "ParentBackdropItemId": "s1", "ParentBackdropImageTags": ["bd-s1"]},
+}
+
+CHILDREN = {
+    "lib-movies": ["m1", "m2", "m3"],
+    "lib-shows": ["s1"],
+    "s1": ["se1"],
+    "se1": ["e1", "e2", "e3"],
+}
+
+def user_data(item_id):
+    return {
+        "Played": bool(STATE.played.get(item_id, False)),
+        "IsFavorite": bool(STATE.favorites.get(item_id, False)),
+        "PlaybackPositionTicks": int(STATE.resume.get(item_id, 0)),
+    }
+
+def item_json(item_id, detail=False):
+    base = dict(ITEMS[item_id])
+    base["Id"] = item_id
+    base["UserData"] = user_data(item_id)
+    base["MediaSources"] = []
+    base["ImageTags"] = dict(base.get("ImageTags", {}))
+    if detail:
+        streams = [
+            {"Type": "Video", "Index": 0, "Codec": "h264", "Width": 1920, "Height": 1080},
+            {"Type": "Audio", "Index": 1, "Codec": "aac", "Language": "eng",
+             "DisplayTitle": "English AAC stereo", "Channels": 2, "IsDefault": True},
+            {"Type": "Audio", "Index": 2, "Codec": "aac", "Language": "jpn",
+             "DisplayTitle": "Japanese AAC stereo", "Channels": 2},
+            {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng",
+             "DisplayTitle": "English (SRT)", "IsExternal": True},
+            {"Type": "Subtitle", "Index": 4, "Codec": "pgssub", "Language": "eng",
+             "DisplayTitle": "English (PGS)"},
+        ]
+        base["MediaSources"] = [{
+            "Id": item_id, "Container": "mkv", "Bitrate": 8120000,
+            "MediaStreams": streams,
+        }]
+        base["Container"] = "mkv"
+    return base
+
+def query_result(items, start=0, limit=None):
+    total = len(items)
+    if limit is not None:
+        items = items[start:start + limit]
+    return {"Items": items, "TotalRecordCount": total, "StartIndex": start}
+
+def parse_qs(path):
+    if "?" not in path:
+        return path, {}
+    p, q = path.split("?", 1)
+    return p, urllib.parse.parse_qs(q)
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, fmt, *args):
+        with open("build/test-data/fake_requests.log", "a") as f:
+            f.write((fmt % args) + "\n")
+
+    def send_json(self, obj, status=200, chunked=False):
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            # Deliberately use several chunks: catches offset bugs in the client.
+            for i in range(0, len(data), 97):
+                part = data[i:i + 97]
+                self.wfile.write(("%x\r\n" % len(part)).encode() + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        else:
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    def send_bytes(self, data, ctype="image/jpeg", status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_empty(self, status=204):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def token_ok(self):
+        import re
+        auth = self.headers.get("Authorization", "")
+        m = re.search(r'Token="([^"]+)"', auth)
+        if m:
+            with STATE.lock:
+                return m.group(1) in STATE.tokens
+        return False
+
+    def require_auth(self):
+        if self.token_ok():
+            return True
+        self.send_json({"error": "Unauthorized"}, 401)
+        return False
+
+    def authed_user(self):
+        import re
+        auth = self.headers.get("Authorization", "")
+        m = re.search(r'Token="([^"]+)"', auth)
+        if m:
+            return STATE.tokens.get(m.group(1))
+        return None
+
+    def report_playback(self, kind, body):
+        try:
+            data = json.loads(body.decode() or "{}")
+        except Exception:
+            data = {}
+        item_id = data.get("ItemId", "")
+        position = int(data.get("PositionTicks") or 0)
+        with STATE.lock:
+            if kind == "start":
+                STATE.playing += 1
+                STATE.last_playing = data
+            elif kind == "progress":
+                STATE.progress += 1
+                STATE.last_progress = data
+            else:
+                STATE.stopped += 1
+                STATE.last_stopped = data
+            runtime = ITEMS.get(item_id, {}).get("RunTimeTicks", 0)
+            if kind == "stop" and runtime > 0 and position >= runtime * 9 // 10:
+                STATE.played[item_id] = True
+                STATE.resume[item_id] = 0
+            elif kind in ("progress", "stop") and item_id:
+                STATE.resume[item_id] = position
+        self.send_empty(204)
+
+    def do_GET(self):
+        path, qs = parse_qs(self.path)
+        with open("build/test-data/fake_requests.log", "a") as f:
+            f.write("GET %s auth=%s\n" % (path, self.headers.get("Authorization", "")))
+        with STATE.lock:
+            if path not in ("/__stats", "/__delay", "/__shutdown"):
+                STATE.requests += 1
+            delay = STATE.delay_ms
+        if delay and path not in ("/__stats", "/__delay", "/__shutdown"):
+            time.sleep(delay / 1000.0)
+
+        if path == "/System/Info/Public":
+            if STATE.mode == "html":
+                self.send_bytes(b"<html><body>Not Jellyfin</body></html>", "text/html", 200)
+                return
+            self.send_json({"ServerName": SERVER_NAME, "Version": SERVER_VERSION,
+                            "ProductName": "Jellyfin Server", "Id": "test-server",
+                            "StartupWizardCompleted": True})
+            return
+        if path == "/Users/Public":
+            self.send_json([])
+            return
+        if path == "/__stats":
+            with STATE.lock:
+                self.send_json({"requests": STATE.requests, "auths": STATE.auths,
+                                "auth_failures": STATE.auth_failures,
+                                "marks": STATE.marks,
+                                "playing": STATE.playing,
+                                "progress": STATE.progress,
+                                "stopped": STATE.stopped,
+                                "last_playing": STATE.last_playing,
+                                "last_progress": STATE.last_progress,
+                                "last_stopped": STATE.last_stopped,
+                                "played": STATE.played, "favorites": STATE.favorites,
+                                "resume": STATE.resume, "tokens": len(STATE.tokens)})
+            return
+        if path == "/__delay":
+            ms = int(qs.get("ms", ["0"])[0])
+            with STATE.lock:
+                STATE.delay_ms = ms
+            self.send_json({"delay_ms": ms})
+            return
+        if path == "/__chunked":
+            self.send_json({"chunked": True, "items": [1, 2, 3]}, chunked=True)
+            return
+        if path == "/__redirect":
+            self.send_response(302)
+            self.send_header("Location", "/System/Info/Public")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/__redirect_external":
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:%d/__redirect_target" %
+                             self.server.server_port)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/__redirect_target":
+            self.send_json({
+                "authorization": self.headers.get("Authorization", ""),
+                "cookie": self.headers.get("Cookie", ""),
+                "x_test": self.headers.get("X-Test", ""),
+            })
+            return
+        if path == "/__shutdown":
+            self.send_json({"bye": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        if not path.startswith("/Items/") or "/Images/" not in path:
+            if not self.require_auth():
+                return
+
+        # images
+        if "/Images/" in path:
+            parts = path.split("/")
+            try:
+                idx = parts.index("Images")
+                item_id = parts[idx - 1]
+                kind = parts[idx + 1]
+            except (ValueError, IndexError):
+                self.send_json({"error": "bad image path"}, 404)
+                return
+            if item_id not in ITEMS:
+                self.send_json({"error": "no item"}, 404)
+                return
+            if kind == "Backdrop":
+                if "BackdropImageTags" not in ITEMS[item_id] and "ParentBackdropImageTags" not in ITEMS[item_id]:
+                    self.send_json({"error": "no backdrop"}, 404)
+                    return
+                self.send_bytes(BACKDROP)
+            else:
+                if "ImageTags" not in ITEMS[item_id] and "SeriesPrimaryImageTag" not in ITEMS[item_id]:
+                    self.send_json({"error": "no image"}, 404)
+                    return
+                h = abs(hash(item_id)) % 3
+                self.send_bytes([POSTER, POSTER2, POSTER3][h])
+            return
+
+        uid = self.authed_user()
+        if not uid:
+            self.send_json({"error": "Unauthorized"}, 401)
+            return
+
+        if path == f"/Users/{uid}/Views":
+            items = [item_json(x) for x in ("lib-movies", "lib-shows")]
+            self.send_json(query_result(items))
+            return
+        if path == "/UserItems/Resume":
+            items = [item_json(x) for x in ("m1", "e1")]
+            self.send_json(query_result(items))
+            return
+        if path == "/Shows/NextUp":
+            self.send_json(query_result([item_json("e2")]))
+            return
+        if path == "/Items/Latest":
+            self.send_json([item_json(x) for x in ("m2", "e1", "e2", "s1")])
+            return
+        if path == f"/Users/{uid}/Items":
+            parent = qs.get("ParentId", [""])[0]
+            ids = list(CHILDREN.get(parent, []))
+            types = qs.get("IncludeItemTypes", [""])[0]
+            if types:
+                allowed = set(t.strip() for t in types.split(",") if t.strip())
+                ids = [i for i in ids if ITEMS[i]["Type"] in allowed]
+            search = qs.get("SearchTerm", [""])[0].strip().lower()
+            if search:
+                ids = [i for i in ids if search in ITEMS[i]["Name"].lower()]
+            filters = qs.get("Filters", [""])[0]
+            if filters == "IsUnplayed":
+                ids = [i for i in ids if not STATE.played.get(i)]
+            elif filters == "IsFavorite":
+                ids = [i for i in ids if STATE.favorites.get(i)]
+            sort = qs.get("SortBy", ["SortName"])[0]
+            order = qs.get("SortOrder", ["Ascending"])[0]
+            if sort == "DateCreated":
+                ids.sort(key=lambda i: ITEMS[i].get("DateCreated", ""), reverse=(order == "Descending"))
+            elif sort == "CommunityRating":
+                ids.sort(key=lambda i: ITEMS[i].get("CommunityRating", 0), reverse=(order == "Descending"))
+            else:
+                ids.sort(key=lambda i: ITEMS[i]["Name"].lower(), reverse=(order == "Descending"))
+            start = int(qs.get("StartIndex", ["0"])[0])
+            limit = int(qs.get("Limit", ["48"])[0])
+            self.send_json(query_result([item_json(x) for x in ids], start, limit))
+            return
+        if path.startswith(f"/Users/{uid}/Items/"):
+            item_id = path.split("/")[-1]
+            if item_id not in ITEMS:
+                self.send_json({"error": "no item"}, 404)
+                return
+            self.send_json(item_json(item_id, detail=True))
+            return
+        if path.startswith("/Videos/") and "/Subtitles/" in path and \
+                path.endswith("/Stream.srt"):
+            self.send_bytes(SUBTITLE, "application/x-subrip")
+            return
+        self.send_json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        path, qs = parse_qs(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length) if length else b""
+        with STATE.lock:
+            STATE.requests += 1
+            delay = STATE.delay_ms
+        if delay:
+            time.sleep(delay / 1000.0)
+
+        if path == "/Users/AuthenticateByName":
+            try:
+                data = json.loads(body.decode() or "{}")
+            except Exception:
+                data = {}
+            user = data.get("Username", "")
+            pw = data.get("Pw", "")
+            with STATE.lock:
+                if user == "admin" and pw == "secret":
+                    tok = "tok%d" % STATE.next_token
+                    STATE.next_token += 1
+                    STATE.tokens[tok] = "user-1"
+                    STATE.auths += 1
+                    self.send_json({"AccessToken": tok, "ServerId": "test-server",
+                                    "User": {"Id": "user-1", "Name": "admin"}})
+                else:
+                    STATE.auth_failures += 1
+                    self.send_json({"error": "bad credentials"}, 401)
+            return
+        if not self.require_auth():
+            return
+        uid = self.authed_user()
+        if path == "/Sessions/Playing":
+            self.report_playback("start", body)
+            return
+        if path == "/Sessions/Playing/Progress":
+            self.report_playback("progress", body)
+            return
+        if path == "/Sessions/Playing/Stopped":
+            self.report_playback("stop", body)
+            return
+        if path.startswith("/Items/") and path.endswith("/PlaybackInfo"):
+            item_id = path[len("/Items/"):-len("/PlaybackInfo")]
+            self.send_json({
+                "PlaySessionId": "session-1",
+                "MediaSources": [{
+                    "Id": item_id,
+                    "Name": "Test",
+                    "Container": "mp4",
+                    "SupportsDirectPlay": False,
+                    "SupportsTranscoding": True,
+                    "TranscodingUrl": ("/videos/%s/stream.mp4?VideoCodec=h264"
+                                       "&AudioCodec=aac&VideoBitrate=1200000"
+                                       % item_id),
+                    "MediaStreams": [
+                        {"Type": "Video", "Index": 0, "Width": 1920,
+                         "Height": 1080},
+                        {"Type": "Audio", "Index": 1, "Language": "eng",
+                         "Codec": "aac", "Channels": 2, "IsDefault": True},
+                        {"Type": "Subtitle", "Index": 2, "Language": "eng",
+                         "Codec": "subrip", "DisplayTitle": "English"},
+                    ],
+                }],
+            })
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) == 4 and parts[2] in ("PlayedItems", "FavoriteItems"):
+            item_id = parts[3]
+            if item_id not in ITEMS:
+                self.send_json({"error": "no item"}, 404)
+                return
+            favorite = parts[2] == "FavoriteItems"
+            with STATE.lock:
+                STATE.marks += 1
+                if favorite:
+                    STATE.favorites[item_id] = True
+                else:
+                    STATE.played[item_id] = True
+                    STATE.resume[item_id] = 0
+            self.send_json(user_data(item_id))
+            return
+        if path == "/__reset":
+            with STATE.lock:
+                STATE.played = {"m2": True}
+                STATE.favorites = {}
+                STATE.resume = {"m1": 1800000000, "e1": 300000000}
+                STATE.marks = 0
+                STATE.auths = 0
+            self.send_json({"ok": True})
+            return
+        self.send_json({"error": "not found"}, 404)
+
+    def do_DELETE(self):
+        path, qs = parse_qs(self.path)
+        with STATE.lock:
+            STATE.requests += 1
+        if not self.require_auth():
+            return
+        uid = self.authed_user()
+        parts = path.strip("/").split("/")
+        if len(parts) == 4 and parts[2] in ("PlayedItems", "FavoriteItems"):
+            item_id = parts[3]
+            favorite = parts[2] == "FavoriteItems"
+            with STATE.lock:
+                STATE.marks += 1
+                if favorite:
+                    STATE.favorites[item_id] = False
+                else:
+                    STATE.played[item_id] = False
+            self.send_json(user_data(item_id))
+            return
+        self.send_json({"error": "not found"}, 404)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=18096)
+    ap.add_argument("--mode", default="normal")
+    args = ap.parse_args()
+    STATE.mode = args.mode
+    ThreadingHTTPServer.allow_reuse_address = True
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print("fake jellyfin on %d (%s)" % (args.port, args.mode), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+if __name__ == "__main__":
+    main()

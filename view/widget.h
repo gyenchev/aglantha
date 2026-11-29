@@ -1,0 +1,65 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef VIEW_WIDGET_H
+#define VIEW_WIDGET_H
+
+#include "view/theme.h"
+#include "view/text.h"
+
+void ui_fill(const Theme *t, int x, int y, int w, int h, uint16_t color);
+uint16_t ui_mix(uint16_t a, uint16_t b, int n, int d);
+void ui_round_rect(int x, int y, int w, int h, int r, uint16_t color);
+void ui_gradient_v(int x, int y, int w, int h, uint16_t top, uint16_t bottom);
+void ui_gradient_round(int x, int y, int w, int h, int r, uint16_t top,
+                       uint16_t bottom);
+void ui_shadow(int x, int y, int w, int h);
+int  ui_anim_pct(uint32_t start_ms, int duration_ms);
+int  ui_ease(int pct);
+/* Smooth focus glow level: base..base+span..base, no snap back to the start. */
+int  ui_focus_pulse(int base, int span);
+void ui_page_enter(void);
+void ui_background(const Theme *t, int frame);
+void ui_panel(const Theme *t, int x, int y, int w, int h, uint16_t fill,
+              uint16_t border);
+/* Header status chip: 0 hidden, 1 VPN enabled but not up, 2 VPN up. */
+void ui_status_vpn(int state);
+void ui_header(const Theme *t, const char *title, const char *right);
+void ui_footer(const Theme *t, const char *hints);
+void ui_footer2(const Theme *t, const char *left, const char *right);
+void ui_progress(const Theme *t, int x, int y, int w, int h, int pct);
+void ui_spinner(const Theme *t, int cx, int cy, int frame);
+void ui_button(const Theme *t, int x, int y, int w, int h, const char *label,
+               int focused, int enabled);
+void ui_badge(const Theme *t, int x, int y, const char *text, uint16_t fill,
+              uint16_t fg);
+/* Small tab bar used by the VPN page. */
+void ui_tabs(const Theme *t, int x, int y, int w, int h,
+             const char *const *labels, int count, int active);
+/* Label, primary value and optional secondary value. */
+void ui_stat_tile(const Theme *t, int x, int y, int w, int h,
+                  const char *label, const char *value, const char *sub,
+                  uint16_t value_color);
+/* Bar sparkline over a circular sample buffer. */
+void ui_sparkline(const Theme *t, int x, int y, int w, int h,
+                  const uint32_t *values, int count, int head,
+                  unsigned max_value, uint16_t color);
+void ui_dim(const Theme *t);
+void ui_poster(const Theme *t, int slot, int x, int y, int w, int h,
+               const char *title, int focused, int played, int favorite,
+               int progress);
+void ui_check(const Theme *t, int x, int y, int on, const char *label,
+              int focused);
+void ui_empty(const Theme *t, int x, int y, int w, int h, const char *title,
+              const char *sub);
+void ui_loading(const Theme *t, int x, int y, int w, int h, const char *label,
+                int frame);
+void ui_error(const Theme *t, int x, int y, int w, int h, const char *title,
+              const char *msg, const char *hint);
+void ui_scrollbar(const Theme *t, int x, int y, int h, int offset, int total,
+                  int visible);
+void ui_toast(const Theme *t, const char *msg, int bad);
+void ui_offline(const Theme *t);
+/* Corner glyph shown instead of the bar while a video is playing. */
+void ui_link_lost(const Theme *t);
+void ui_key_hint(const Theme *t, int x, int y, const char *key, const char *label);
+
+#endif

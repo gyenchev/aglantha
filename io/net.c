@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "io/net.h"
+#include "vpn/vpn.h"
+#include "port/port.h"
+
+#define VPN_FD_MARK 0x40000000
+static int g_vpn;
+
+void pf_net_use_vpn(int on)
+{
+    g_vpn = on ? 1 : 0;
+}
+
+int pf_net_is_vpn(void)
+{
+    return g_vpn;
+}
+
+int pf_net_connect(const char *host, int port, int timeout_ms,
+                   char *err, size_t errcap)
+{
+    if (g_vpn) {
+        int fd = vpn_tcp_connect(host, port, timeout_ms, err, errcap);
+        return fd < 0 ? fd : (fd | VPN_FD_MARK);
+    }
+    return port_tcp_connect(host, port, timeout_ms, err, errcap);
+}
+
+int pf_net_send(int fd, const void *buf, size_t len, int timeout_ms)
+{
+    if (fd & VPN_FD_MARK) return vpn_tcp_send(fd & ~VPN_FD_MARK, buf, len, timeout_ms);
+    return port_tcp_send(fd, buf, len, timeout_ms);
+}
+
+int pf_net_recv(int fd, void *buf, size_t len, int timeout_ms)
+{
+    if (fd & VPN_FD_MARK) return vpn_tcp_recv(fd & ~VPN_FD_MARK, buf, len, timeout_ms);
+    return port_tcp_recv(fd, buf, len, timeout_ms);
+}
+
+void pf_net_close(int fd)
+{
+    if (fd < 0) return;
+    if (fd & VPN_FD_MARK) vpn_tcp_close(fd & ~VPN_FD_MARK);
+    else port_tcp_close(fd);
+}

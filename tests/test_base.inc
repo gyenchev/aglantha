@@ -1,0 +1,1032 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Base-layer host tests. Included by test_main.c. */
+
+#include "base/log.h"
+#include "jelly/playback.h"
+#include "jelly/playback_cache.h"
+#include "jelly/hls.h"
+#include "jelly/videostream.h"
+#include "jelly/audiostream.h"
+#include "jelly/mp4.h"
+#include "jelly/psmf.h"
+#include "jelly/image.h"
+#include "jelly/subtitle.h"
+#include "model/poster_cache.h"
+#include "view/text.h"
+#include "view/font.h"
+
+static void test_util(void)
+{
+    char buf[64];
+    char enc[128];
+    char t[32];
+    char p[64];
+    char u[16];
+
+    pf_strlcpy(buf, "hello", sizeof(buf));
+    CHECK_STR(buf, "hello");
+    pf_strlcpy(u, "abcdef", sizeof(u));
+    CHECK_INT((long long)strlen(u), 6);
+    {
+        int wide = text_width("Small text", 1);
+        int lh = text_line_height(1);
+        text_set_scale(2, 3);
+        CHECK(text_width("Small text", 1) < wide);
+        CHECK(text_line_height(1) < lh);
+        text_set_scale(1, 1);
+    }
+    pf_strlcat(buf, " world", sizeof(buf));
+    CHECK_STR(buf, "hello world");
+
+    pf_url_encode(enc, sizeof(enc), "a b/c?d&e");
+    CHECK_STR(enc, "a%20b%2Fc%3Fd%26e");
+
+    pf_format_ticks(t, sizeof(t), 67450000000LL);
+    CHECK_STR(t, "1h 52m");
+    pf_format_ticks(t, sizeof(t), 300000000LL);
+    CHECK_STR(t, "30s");
+
+    pf_format_size(p, sizeof(p), 5 * 1024 * 1024);
+    CHECK_STR(p, "5.0 MB");
+
+    CHECK_INT(pf_elapsed_us(0xFFFFFF00u, 0x00000100u), 512u);
+    CHECK_INT(pf_elapsed_ms_at_least(0xFFFFF000u, 0x00001000u, 8), 1);
+    CHECK_INT(pf_streq_ci("JellyFin", "jellyfin"), 1);
+    CHECK_INT(pf_parse_int("8096", 0), 8096);
+    CHECK_INT(pf_parse_int("8096x", 42), 42);
+
+    /* Digital pre-amp: unity is a no-op, +6 dB doubles, rails clamp. */
+    {
+        int16_t pcm[4] = { 1000, -1000, 30000, -30000 };
+        CHECK_INT(pf_pcm_gain(pcm, 4, 256), 0);
+        CHECK_INT(pcm[0], 1000);
+        CHECK_INT(pcm[2], 30000);
+        CHECK_INT(pf_pcm_gain(NULL, 0, 512), 0);
+        CHECK_INT(pf_pcm_gain(pcm, 2, 512), 0);
+        CHECK_INT(pcm[0], 2000);
+        CHECK_INT(pcm[1], -2000);
+        CHECK_INT(pf_pcm_gain(pcm + 2, 2, 512), 2);
+        CHECK_INT(pcm[2], 32767);
+        CHECK_INT(pcm[3], -32768);
+    }
+
+    /* Wrapped text: the same count as drawn, and a scroll offset that skips
+     * the first lines without changing the line breaks. */
+    {
+        const char *long_text =
+            "A lighthouse keeper finds a message in a bottle that changes the "
+            "course of one long winter on the coast, and every ship that "
+            "passes the point hears about it before the spring.";
+        int total = text_wrap_count(160, 1, long_text);
+        CHECK(total >= 4);
+        CHECK_INT(text_wrap_count(120, 1, long_text) > total, 1);
+        CHECK_INT(text_wrap_count(160, 1, ""), 0);
+        CHECK_INT(text_draw_wrapped_from(0, 0, 160, 1, 0, long_text, 1, 2),
+                 2 * text_wrap_line_height(1));
+        CHECK_INT(text_draw_wrapped_from(0, 0, 160, 1, 0, long_text, 0, 2),
+                  2 * text_wrap_line_height(1));
+    }
+
+}
+
+static void test_log(void)
+{
+    const char *path = "build/test-data/log-test.log";
+    char ring[2048];
+    char body[4096];
+    size_t len = 0;
+    port_fs_remove(path);
+    pf_log_init(path, 0);
+    pf_logf("disabled line password=not-the-real-password token=abc");
+    pf_log_close();
+    CHECK_INT(port_fs_exists(path), 0);
+
+    pf_log_init(path, 1);
+    pf_logf("enabled line user=admin");
+    pf_log_close();
+    CHECK_INT(port_fs_exists(path), 1);
+    CHECK_INT(port_fs_read_file(path, body, sizeof(body) - 1, &len), PF_OK);
+    body[len] = 0;
+    CHECK(strstr(body, "enabled line") != NULL);
+    CHECK(strstr(body, "not-the-real-password") == NULL);
+    CHECK(strstr(body, "token=abc") == NULL);
+    CHECK(pf_log_enabled() == 1);
+    pf_log_init(path, 0);
+    pf_logf("ring only");
+    pf_log_ring(ring, sizeof(ring));
+    CHECK(strstr(ring, "ring only") != NULL);
+    pf_log_set_enabled(0);
+}
+
+static void test_hls(void)
+{
+    char uri[128];
+    char out[256];
+    int ms = 0;
+    PfHlsMedia m;
+    const char *master =
+        "#EXTM3U\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=480x204\n"
+        "video/index.m3u8\n";
+    const char *media =
+        "#EXTM3U\n"
+        "#EXT-X-MAP:URI=\"init.mp4\"\n"
+        "#EXTINF:4.000,\n"
+        "seg0.m4s\n"
+        "#EXTINF:4,\n"
+        "seg1.m4s\n";
+
+    CHECK_INT(pf_hls_variant(master, uri, sizeof(uri)), 1);
+    CHECK_STR(uri, "video/index.m3u8");
+    pf_hls_resolve("http://host:8096/videos/x/master.m3u8", uri, out, sizeof(out));
+    CHECK_STR(out, "http://host:8096/videos/x/video/index.m3u8");
+    pf_hls_resolve("http://host:8096/videos/x/master.m3u8", "/videos/x/init.mp4",
+                   out, sizeof(out));
+    CHECK_STR(out, "http://host:8096/videos/x/init.mp4");
+
+    CHECK_INT(pf_hls_media(media, &m), 1);
+    CHECK_STR(m.init_uri, "init.mp4");
+    CHECK_STR(m.segment_uri, "seg0.m4s");
+    CHECK_INT(m.segment_ms, 4000);
+    CHECK_INT(m.count, 2);
+
+    CHECK_INT(pf_hls_segment_at(media, 0, uri, sizeof(uri), &ms), 1);
+    CHECK_STR(uri, "seg0.m4s");
+    CHECK_INT(ms, 4000);
+    CHECK_INT(pf_hls_segment_at(media, 1, uri, sizeof(uri), &ms), 1);
+    CHECK_STR(uri, "seg1.m4s");
+    CHECK_INT(ms, 4000);
+    CHECK_INT(pf_hls_segment_at(media, 2, uri, sizeof(uri), &ms), 0);
+
+    pf_hls_resolve("/videos/x/master.m3u8", "main.m3u8?a=1", out, sizeof(out));
+    CHECK_STR(out, "/videos/x/main.m3u8?a=1");
+    pf_hls_resolve("/videos/x/main.m3u8", "hls1/main/0.mp4?b=2", out, sizeof(out));
+    CHECK_STR(out, "/videos/x/hls1/main/0.mp4?b=2");
+
+    {
+        char arena[4096];
+        PfHlsWindow w;
+        const char *lines[] = {
+            "#EXTM3U",
+            "#EXT-X-MAP:URI=\"init.mp4\"",
+            "#EXTINF:3.000,", "seg0.m4s",
+            "#EXTINF:3.000,", "seg1.m4s",
+            "#EXTINF:3.000,", "seg2.m4s",
+            "#EXT-X-ENDLIST"
+        };
+        size_t i;
+
+        /* Resume at 3.1s: skip seg0, keep seg1/seg2 and the end marker. */
+        pf_hls_window_init(&w, arena, sizeof(arena), -1, 3100);
+        for (i = 0; i < PF_ARRAY_LEN(lines); i++)
+            if (!pf_hls_window_line(&w, lines[i])) break;
+        CHECK_INT(w.count, 2);
+        CHECK_INT(w.first_index, 1);
+        CHECK_INT(w.start_ms, 3000);
+        CHECK_INT(w.next_index, 3);
+        CHECK_INT(w.end, 1);
+        CHECK_STR(w.init_uri, "init.mp4");
+        CHECK_STR(pf_hls_window_uri(&w, 0), "seg1.m4s");
+        CHECK_STR(pf_hls_window_uri(&w, 1), "seg2.m4s");
+        CHECK_INT(w.ms[0], 3000);
+
+        /* Index mode: skip the first two segments. */
+        pf_hls_window_init(&w, arena, sizeof(arena), 2, -1);
+        for (i = 0; i < PF_ARRAY_LEN(lines); i++)
+            if (!pf_hls_window_line(&w, lines[i])) break;
+        CHECK_INT(w.count, 1);
+        CHECK_INT(w.first_index, 2);
+        CHECK_STR(pf_hls_window_uri(&w, 0), "seg2.m4s");
+        CHECK_INT(w.end, 1);
+
+        CHECK_INT(pf_hls_has_endlist("#EXT-X-ENDLIST\n"), 1);
+        CHECK_INT(pf_hls_has_endlist("#EXTINF:3.000,\n"), 0);
+    }
+}
+
+static void test_psmf(void)
+{
+    static uint8_t out[64 * 1024];
+    static uint8_t es[1024];
+    PfPsmf m;
+    PfMp4Track t;
+    PfMp4Fragment f;
+    size_t len, n = 0, off = 0;
+    static const uint8_t nal0[] = { 0x65, 0x11, 0x22, 0x33 };
+    static const uint8_t nal1[] = { 0x41, 0x44, 0x55 };
+    static const uint8_t nl0[] = { 0, 0, 0, 4, 0x65, 0x11, 0x22, 0x33 };
+    static const uint8_t nl1[] = { 0, 0, 0, 3, 0x41, 0x44, 0x55 };
+    static const uint8_t sps[] = { 0x67, 0x64, 0x0c, 0x14 };
+    static const uint8_t pps[] = { 0x68, 0xee, 0x3c, 0x80 };
+    int sectors = 0;
+
+    memset(&t, 0, sizeof(t));
+    memset(&f, 0, sizeof(f));
+    t.track_id = 1;
+    t.timescale = 24000;
+    t.width = 64;
+    t.height = 32;
+    memcpy(t.sps, sps, sizeof(sps));
+    t.sps_len = sizeof(sps);
+    memcpy(t.pps, pps, sizeof(pps));
+    t.pps_len = sizeof(pps);
+    f.track_id = 1;
+    f.sample_count = 2;
+    f.samples[0].data = nl0;
+    f.samples[0].size = sizeof(nl0);
+    f.samples[0].duration = 1001;
+    f.samples[0].keyframe = 1;
+    f.samples[1].data = nl1;
+    f.samples[1].size = sizeof(nl1);
+    f.samples[1].duration = 1001;
+    f.samples[1].keyframe = 0;
+
+    CHECK_INT(pf_psmf_begin(&m, out, sizeof(out), 64, 32, 24000), PF_OK);
+    CHECK_INT(pf_psmf_fragment(&m, &t, &f), PF_OK);
+    CHECK_INT(pf_psmf_frames(&m), 2);
+    len = pf_psmf_finish(&m);
+    CHECK_INT(len > 0, 1);
+    CHECK_STR((const char *)out, "PSMF0014");
+    CHECK_INT(out[0x800] << 8 | out[0x801], 0);          /* pack start code */
+    CHECK_INT(out[0x802], 1);
+    CHECK_INT(out[0x803], 0xba);
+    CHECK_INT(out[0x8e], 4);                              /* 64 / 16 */
+    CHECK_INT(out[0x8f], 2);                              /* 32 / 16 */
+    {
+        const uint8_t *ep = out + PF_PSMF_HEADER_SIZE + 14 + 18;
+        CHECK_INT(ep[0], 0); CHECK_INT(ep[1], 0);
+        CHECK_INT(ep[2], 1); CHECK_INT(ep[3], 0xbf);
+        CHECK_INT((ep[22] << 8) | ep[23], 2);             /* GOP entries */
+        CHECK_INT(ep[24 + 1], 0x80);                      /* not last */
+        CHECK_INT(ep[28 + 1], 0x00);                      /* last entry */
+    }
+    CHECK_INT((int)(out[12] << 24 | out[13] << 16 | out[14] << 8 | out[15]),
+              (int)(len - PF_PSMF_HEADER_SIZE));
+    CHECK_INT((len - PF_PSMF_HEADER_SIZE) % PF_PSMF_PACK_SIZE, 0);
+
+    /* Walk the program stream and rebuild the Annex B elementary stream. */
+    off = PF_PSMF_HEADER_SIZE;
+    while (off + 4 <= len) {
+        uint32_t body;
+        if (out[off] != 0 || out[off + 1] != 0 || out[off + 2] != 1) break;
+        if (out[off + 3] == 0xba) { off += 14; sectors++; continue; }
+        body = (uint32_t)(out[off + 4] << 8 | out[off + 5]);
+        if (out[off + 3] == 0xe0) {
+            size_t hdr = 3;
+            if (body >= 3) {
+                if (out[off + 7] & 0x80) hdr += 5;
+                if (out[off + 7] & 0x40) hdr += 5;
+                if (out[off + 7] & 0x01) hdr += 3;    /* PES extension */
+                memcpy(es + n, out + off + 6 + hdr, body - hdr);
+                n += body - hdr;
+            }
+        }
+        off += 6 + body;
+    }
+    CHECK_INT(sectors > 0, 1);
+    CHECK_INT((int)off, (int)len);
+    /* AUD, then the avcC SPS/PPS, then the IDR NAL; next AU = AUD + NAL. */
+    CHECK_INT((int)n, 6 + 8 + 8 + 8 + 6 + 7);
+    CHECK_INT(memcmp(es, "\0\0\0\1\x09\x10", 6), 0);
+    CHECK_INT(es[5], 0x10);                              /* I picture AUD */
+    CHECK_INT(memcmp(es + 6, "\0\0\0\1", 4), 0);
+    CHECK_INT(es[10], sps[0]);
+    CHECK_INT(memcmp(es + 14, "\0\0\0\1", 4), 0);
+    CHECK_INT(es[18], pps[0]);
+    CHECK_INT(memcmp(es + 22, "\0\0\0\1", 4), 0);
+    CHECK_INT(memcmp(es + 26, nal0, sizeof(nal0)), 0);
+    CHECK_INT(memcmp(es + 30, "\0\0\0\1\x09\x30", 6), 0);
+    CHECK_INT(memcmp(es + 36, "\0\0\0\1", 4), 0);
+    CHECK_INT(memcmp(es + 40, nal1, sizeof(nal1)), 0);
+}
+
+
+static void test_streams(void)
+{
+    static uint8_t buf[64 * 1024];
+    static uint8_t sample[1000];
+    static uint8_t scratch[2048];
+    PfMp4Track t;
+    PfMp4Sample s;
+    PfVideoStream *v;
+    PfVideoStreamSample vm;
+    PfAudioStream *a;
+    PfAudioStreamSample am;
+    const uint8_t *out;
+    size_t len;
+    int i, busy = 0;
+
+    memset(&t, 0, sizeof(t));
+    t.width = 64; t.height = 32; t.timescale = 24000; t.nal_len = 4;
+    t.sps_len = 4; memcpy(t.sps, "\x67\x42\x00\x1e", 4);
+    t.pps_len = 2; memcpy(t.pps, "\x68\xce", 2);
+    v = pf_vstream_init(buf, sizeof(buf), &t);
+    CHECK(v != NULL);
+    CHECK_INT(v->magic, PF_VSTREAM_MAGIC);
+    CHECK_INT(v->width, 64);
+    CHECK_INT(v->nal_len, 4);
+    memset(sample, 0xAB, sizeof(sample));
+    memset(&s, 0, sizeof(s));
+    s.data = sample; s.size = sizeof(sample); s.duration = 1001; s.keyframe = 1;
+    CHECK_INT(pf_vstream_add(v, &s), PF_OK);
+    CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), 1);
+    CHECK_INT(len, sizeof(sample));
+    CHECK_INT(out[0], 0xAB);
+    CHECK_INT(vm.keyframe, 1);
+    CHECK_INT(vm.pts_ms, 0);
+    /* Presentation time is exact media time.  A 1001-tick frame at 24000 Hz
+     * is 41.7 ms; rounding it to 41 ms per frame used to drift the picture
+     * away from the audio. */
+    v = pf_vstream_init(buf, sizeof(buf), &t);
+    CHECK(v != NULL);
+    s.keyframe = 0;
+    for (i = 0; i < 600; i++) {
+        CHECK_INT(pf_vstream_add(v, &s), PF_OK);
+        CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), 1);
+    }
+    CHECK_INT(vm.pts_ms, 599 * 1001 * 1000 / 24000);
+    CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), 0);
+    pf_vstream_end(v);
+    CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), -1);
+
+    /* A network failure must be distinguishable from the end of the film. */
+    v = pf_vstream_init(buf, sizeof(buf), &t);
+    CHECK(v != NULL);
+    pf_vstream_fail(v);
+    CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), -3);
+
+    /* Fill the byte ring, prove the producer is refused, then reclaim it. */
+    v = pf_vstream_init(buf, sizeof(buf), &t);
+    CHECK(v != NULL);
+    for (i = 0; i < 100; i++) {
+        if (pf_vstream_add(v, &s) != PF_OK) { busy = 1; break; }
+    }
+    CHECK_INT(busy, 1);
+    CHECK_INT(pf_vstream_take(v, scratch, sizeof(scratch), &out, &len, &vm), 1);
+    CHECK_INT(pf_vstream_add(v, &s), PF_OK);
+
+    memset(&t, 0, sizeof(t));
+    t.sample_rate = 44100; t.channels = 2; t.timescale = 44100;
+    t.asc_len = 2; t.asc[0] = 0x12; t.asc[1] = 0x10;
+    a = pf_astream_init(buf, sizeof(buf), &t);
+    CHECK(a != NULL);
+    CHECK_INT(a->magic, PF_ASTREAM_MAGIC);
+    memset(&s, 0, sizeof(s));
+    s.data = sample; s.size = 100; s.duration = 1024;
+    CHECK_INT(pf_astream_add(a, &s), PF_OK);
+    CHECK_INT(pf_astream_take(a, scratch, sizeof(scratch), &out, &len, &am), 1);
+    CHECK_INT(len, 100);
+    pf_astream_end(a);
+    CHECK_INT(pf_astream_take(a, scratch, sizeof(scratch), &out, &len, &am), -1);
+}
+
+static void test_playback_cache(void)
+{
+    PfPlaybackCache c;
+    char path[300] = "build/test-data/playback-cache-test.pak";
+    char out[64];
+    size_t len = 0;
+    const char a[] = "AAAA";
+    const char b[] = "BBBBBB";
+    port_fs_remove(path);
+    CHECK_INT(pf_cache_open(&c, path, 1024 * 1024, "init", 4), 1);
+    CHECK_INT(pf_cache_add(&c, a, sizeof(a) - 1, 0, 3000, 0), 1);
+    CHECK_INT(pf_cache_add(&c, b, sizeof(b) - 1, 3000, 3000, 1), 1);
+    CHECK_INT(c.count, 2);
+    CHECK_INT(pf_cache_find(&c, 0), 0);
+    CHECK_INT(pf_cache_find(&c, 2999), 0);
+    CHECK_INT(pf_cache_find(&c, 3000), 1);
+    CHECK_INT(pf_cache_find(&c, 5999), 1);
+    CHECK_INT(pf_cache_end_ms(&c), 6000);
+    memset(out, 0, sizeof(out));
+    CHECK_INT(pf_cache_read(&c, 1, out, sizeof(out), &len), 1);
+    CHECK_INT(len, sizeof(b) - 1);
+    CHECK(memcmp(out, b, sizeof(b) - 1) == 0);
+    pf_cache_close(&c, 1);
+    CHECK_INT(port_fs_exists(path), 0);
+    CHECK_STR(settings_buffer_name(PF_BUFFER_RAM), "RAM");
+    CHECK_STR(settings_buffer_name(PF_BUFFER_SD), "SD card");
+}
+
+static void test_settings(void)
+{
+    Settings s, t;
+    const char *path = "build/test-data/settings-test.txt";
+    settings_defaults(&s);
+    settings_ensure_device_id(&s);
+    CHECK(strlen(s.device_id) > 0);
+    pf_strlcpy(s.conn.host, "10.0.0.5", sizeof(s.conn.host));
+    s.conn.port = 8097;
+    pf_strlcpy(s.token, "secret-token", sizeof(s.token));
+    s.remember_password = 0;
+    pf_strlcpy(s.conn.password, "hunter2", sizeof(s.conn.password));
+    s.theme = PF_THEME_CONTRAST;
+    s.ui_size = 1;
+    s.library_titles = 0;
+    s.library_view = 1;
+    s.logging = 1;
+    s.home_nextup = 0;
+    s.bitrate_kbps = 1500;
+    s.video_buffer = PF_BUFFER_SD;
+    s.video_cache_mb = 1024;
+    s.seek_repeat_ms = 150;
+    s.sub_render = PF_SUB_RENDER_LOCAL;
+    s.sub_size = PF_SUB_SIZE_HUGE;
+    s.sub_position = PF_SUB_POS_TOP;
+    s.sub_outline = 0;
+    s.sub_background = 1;
+    s.sub_delay_ms = -500;
+    s.audio_boost_db = 18;
+    s.network_profile = 3;
+    CHECK_INT(settings_save(&s, path), PF_OK);
+    settings_defaults(&t);
+    CHECK_INT(settings_load(&t, path), PF_OK);
+    CHECK_STR(t.conn.host, "10.0.0.5");
+    CHECK_INT(t.conn.port, 8097);
+    CHECK_STR(t.token, "secret-token");
+    CHECK_STR(t.conn.password, "");
+    CHECK_INT(t.remember_password, 0);
+    CHECK_INT(t.theme, PF_THEME_CONTRAST);
+    CHECK_INT(t.ui_size, 1);
+    CHECK_INT(t.library_titles, 0);
+    CHECK_INT(t.library_view, 1);
+    CHECK_INT(t.logging, 1);
+    CHECK_INT(t.home_nextup, 0);
+    CHECK_INT(t.bitrate_kbps, 1500);
+    CHECK_INT(t.video_buffer, PF_BUFFER_SD);
+    CHECK_INT(t.video_cache_mb, 1024);
+    CHECK_INT(t.seek_repeat_ms, 150);
+    CHECK_INT(t.sub_render, PF_SUB_RENDER_LOCAL);
+    CHECK_INT(t.sub_size, PF_SUB_SIZE_HUGE);
+    CHECK_INT(t.sub_position, PF_SUB_POS_TOP);
+    CHECK_INT(t.sub_outline, 0);
+    CHECK_INT(t.sub_background, 1);
+    CHECK_INT(t.sub_delay_ms, -500);
+    CHECK_INT(t.audio_boost_db, 18);
+    CHECK_INT(t.network_profile, 3);
+    CHECK_STR(t.device_id, s.device_id);
+
+    s.remember_password = 1;
+    pf_strlcpy(s.conn.password, "hunter2", sizeof(s.conn.password));
+    CHECK_INT(settings_save(&s, path), PF_OK);
+    CHECK_INT(settings_load(&t, path), PF_OK);
+    CHECK_STR(t.conn.password, "hunter2");
+    CHECK_STR(settings_theme_name(PF_THEME_MIDNIGHT), "Midnight");
+    CHECK_STR(settings_sort_name(PF_SORT_DATE), "Date added");
+    CHECK_STR(settings_filter_name(PF_FILTER_FAVORITES), "Favourites");
+    CHECK_STR(settings_sub_render_name(PF_SUB_RENDER_LOCAL), "Local render");
+    CHECK_STR(settings_sub_size_name(PF_SUB_SIZE_HUGE), "Huge");
+    CHECK_STR(settings_sub_pos_name(PF_SUB_POS_TOP), "Top");
+    CHECK_STR(settings_boost_name(0), "Off");
+    CHECK_STR(settings_boost_name(6), "+6 dB");
+    CHECK_STR(settings_boost_name(18), "+18 dB");
+}
+
+static void test_subtitles(void)
+{    PfSubtitle st;
+    const char *srt =
+        "1\r\n"
+        "00:00:01,000 --> 00:00:03,500\r\n"
+        "Hello <i>world</i>\r\n"
+        "\r\n"
+        "2\r\n"
+        "00:00:04,000 --> 00:00:06,000\r\n"
+        "Second \\Nline\r\n"
+        " with {\\an8}style\r\n"
+        "\r\n";
+    const char *vtt =
+        "WEBVTT\n\n"
+        "intro\n"
+        "00:01.000 --> 00:02.500\n"
+        "Hi &amp; bye\n\n";
+    ItemDetail d;
+    int text = 0;
+
+    pf_subtitle_init(&st);
+    CHECK_INT(pf_subtitle_parse(&st, srt, strlen(srt)), PF_OK);
+    CHECK_INT(st.count, 2);
+    CHECK_STR(pf_subtitle_active(&st, 2000, 0), "Hello world");
+    CHECK(pf_subtitle_active(&st, 500, 0) == NULL);
+    CHECK(pf_subtitle_active(&st, 3500, 0) == NULL);
+    CHECK_STR(pf_subtitle_active(&st, 4500, 0), "Second \nline\nwith style");
+    /* Positive delay shows the cue later, negative earlier. */
+    CHECK(pf_subtitle_active(&st, 1000, 500) == NULL);
+    CHECK_STR(pf_subtitle_active(&st, 1500, 500), "Hello world");
+    CHECK_STR(pf_subtitle_active(&st, 900, -200), "Hello world");
+    pf_subtitle_free(&st);
+    CHECK_INT(st.count, 0);
+
+    CHECK_INT(pf_subtitle_parse(&st, vtt, strlen(vtt)), PF_OK);
+    CHECK_INT(st.count, 1);
+    CHECK_STR(pf_subtitle_active(&st, 1500, 0), "Hi & bye");
+    pf_subtitle_free(&st);
+
+    CHECK_INT(pf_subtitle_parse(&st, "no cues here", 12), PF_E_PARSE);
+    CHECK_INT(st.count, 0);
+    pf_subtitle_free(&st);
+
+    memset(&d, 0, sizeof(d));
+    d.track_count = 2;
+    d.tracks[0].type = 1;
+    d.tracks[0].index = 2;
+    pf_strlcpy(d.tracks[0].codec, "pgssub", sizeof(d.tracks[0].codec));
+    d.tracks[1].type = 1;
+    d.tracks[1].index = 3;
+    d.tracks[1].language[0] = 'e';
+    d.tracks[1].language[1] = 'n';
+    d.tracks[1].language[2] = 'g';
+    pf_strlcpy(d.tracks[1].codec, "subrip", sizeof(d.tracks[1].codec));
+    CHECK_INT(detail_sub_stream_index(&d, "", &text), 3);
+    CHECK_INT(text, 1);
+    text = 0;
+    CHECK_INT(detail_sub_stream_index(&d, "eng", &text), 3);
+    CHECK_INT(text, 1);
+    CHECK_INT(detail_sub_stream_index(&d, "off", &text), -1);
+    CHECK_INT(track_is_text_subtitle(&d.tracks[0]), 0);
+    CHECK_INT(track_is_text_subtitle(&d.tracks[1]), 1);
+}
+
+static void test_cyrillic(void)
+{
+    /* "Привет" in UTF-8. */
+    const char *privet = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";
+    CHECK(text_width(privet, 1) > 0);
+    CHECK(text_width(privet, 2) > text_width(privet, 1));
+    CHECK(font_cyr_glyphs[0x10].advance > 0);   /* U+0410 А */
+    CHECK(font_cyr_glyphs[0x40].advance > 0);   /* U+0440 р */
+    CHECK_INT(font_cell(0x2605), 9);            /* star still maps to extras */
+    CHECK_INT(font_cell(0x2603), '?');          /* missing glyph fallback */
+}
+
+static void test_json(void)
+{
+    static uint8_t mem[8192];
+    PfArena a;
+    PfJson *root = NULL;
+    const char *src =
+        "{\"Items\":[{\"Name\":\"Caf\\u00e9 \\\"One\\\"\",\"N\":3,\"F\":true,"
+        "\"U\":null}],\"Total\":2}";
+    pf_arena_init(&a, mem, sizeof(mem));
+    CHECK_INT(pf_json_parse(src, strlen(src), &a, &root), 0);
+    CHECK(root != NULL);
+    CHECK_STR(pf_json_str(pf_json_get(pf_json_at(pf_json_get(root, "Items"), 0), "Name"), ""),
+              "Café \"One\"");
+    CHECK_INT(pf_json_int(pf_json_get(pf_json_at(pf_json_get(root, "Items"), 0), "N"), 0), 3);
+    CHECK_INT(pf_json_bool(pf_json_get(pf_json_at(pf_json_get(root, "Items"), 0), "F"), 0), 1);
+    CHECK_INT(pf_json_count(pf_json_get(root, "Items")), 1);
+    CHECK_INT(pf_json_int(pf_json_get(root, "Total"), 0), 2);
+
+    {
+        const char *bad = "{\"a\":1} extra";
+        CHECK(pf_json_parse(bad, strlen(bad), &a, &root) == PF_E_PARSE);
+        bad = "{\"a\":[1,2}";
+        CHECK(pf_json_parse(bad, strlen(bad), &a, &root) == PF_E_PARSE);
+        bad = "\"unterminated";
+        CHECK(pf_json_parse(bad, strlen(bad), &a, &root) == PF_E_PARSE);
+    }
+    {
+        static uint8_t tiny[64];
+        PfArena ta;
+        const char *big = "\"0123456789012345678901234567890123456789\"";
+        pf_arena_init(&ta, tiny, sizeof(tiny));
+        CHECK(pf_json_parse(big, strlen(big), &ta, &root) == PF_E_MEM);
+        CHECK(ta.failed);
+    }
+    {
+        const char *uni = "\"\\ud83d\\ude00\"";
+        PfArena ua;
+        static uint8_t umem[128];
+        pf_arena_init(&ua, umem, sizeof(umem));
+        CHECK(pf_json_parse(uni, strlen(uni), &ua, &root) == PF_OK);
+        CHECK_INT((long long)strlen(pf_json_str(root, "")), 4);
+    }
+}
+
+static void test_prefs(void)
+{
+    PfPrefs p, q;
+    const char *path = "build/test-data/prefs-test.txt";
+    pf_prefs_clear(&p);
+    pf_prefs_set(&p, "alpha", "one");
+    pf_prefs_set(&p, "beta", "two = with equals");
+    pf_prefs_set_int(&p, "gamma", 42);
+    CHECK_INT(pf_prefs_save(&p, path), PF_OK);
+    pf_prefs_clear(&q);
+    CHECK_INT(pf_prefs_load(&q, path), PF_OK);
+    CHECK_STR(pf_prefs_get(&q, "alpha", ""), "one");
+    CHECK_STR(pf_prefs_get(&q, "beta", ""), "two = with equals");
+    CHECK_INT(pf_prefs_get_int(&q, "gamma", 0), 42);
+    CHECK_STR(pf_prefs_get(&q, "missing", "default"), "default");
+    CHECK_INT(pf_prefs_save(&q, "build/test-data/no/such/dir/x.txt"), PF_E_IO);
+
+    {
+        PfPrefs z;
+        const char *text = "# comment\n  key = \"quoted\"  \nother=1\nnoequals\n";
+        pf_prefs_clear(&z);
+        pf_prefs_parse(&z, text, strlen(text));
+        CHECK_STR(pf_prefs_get(&z, "key", ""), "quoted");
+        CHECK_STR(pf_prefs_get(&z, "other", ""), "1");
+        CHECK_INT(pf_prefs_get_int(&z, "other", 0), 1);
+    }
+}
+
+static void test_config(void)
+{
+    PfConnConfig c;
+    pf_conn_defaults(&c);
+    CHECK_INT(pf_conn_set_url(&c, "http://192.168.1.5:8096/jelly/"), PF_OK);
+    CHECK_STR(c.host, "192.168.1.5");
+    CHECK_INT(c.port, 8096);
+    CHECK_STR(c.base_path, "/jelly");
+    CHECK_INT(c.tls, 0);
+
+    pf_conn_defaults(&c);
+    CHECK_INT(pf_conn_set_url(&c, "192.168.0.9"), PF_OK);
+    CHECK_INT(c.port, 8096);
+    CHECK_STR(c.base_path, "");
+
+    CHECK_INT(pf_conn_set_url(&c, "host.local:9000"), PF_OK);
+    CHECK_INT(c.port, 9000);
+    CHECK_STR(c.host, "host.local");
+
+    pf_conn_defaults(&c);
+    CHECK_INT(pf_conn_set_url(&c, "https://secure.example"), PF_E_UNSUPPORTED);
+    CHECK_INT(c.tls, 1);
+
+    pf_conn_defaults(&c);
+    CHECK_INT(pf_conn_set_url(&c, "http://[::1]:9001"), PF_OK);
+    CHECK_STR(c.host, "::1");
+    CHECK_INT(c.port, 9001);
+
+    CHECK(pf_conn_set_url(&c, "http://host:99999") == PF_E_PARSE);
+    CHECK(pf_conn_set_url(&c, "") == PF_E_ARG);
+
+    {
+        char base[128], path[128];
+        pf_conn_defaults(&c);
+        pf_conn_set_url(&c, "http://media:8096/jf");
+        pf_conn_base_url(&c, base, sizeof(base));
+        CHECK_STR(base, "http://media:8096/jf");
+        pf_conn_path(&c, "/Users/x/Views", path, sizeof(path));
+        CHECK_STR(path, "/jf/Users/x/Views");
+    }
+}
+
+static void test_connfile(void)
+{
+    PfConnConfig c;
+    const char *path = "build/test-data/jellyfin-test.txt";
+    const char *text =
+        "# test\n"
+        "host=192.168.7.7\n"
+        "port=8097\n"
+        "user=alice\n"
+        "password=s3cret\n"
+        "device_name=Test PSP\n";
+    int found = 0;
+    CHECK_INT(port_fs_write_file_atomic(path, text, strlen(text)), 0);
+    CHECK_INT(pf_conn_load_file(&c, path, &found), PF_OK);
+    CHECK_INT(found, 1);
+    CHECK_STR(c.host, "192.168.7.7");
+    CHECK_INT(c.port, 8097);
+    CHECK_STR(c.user, "alice");
+    CHECK_STR(c.password, "s3cret");
+    CHECK_STR(c.device_name, "Test PSP");
+    CHECK_INT(pf_conn_load_file(&c, "build/test-data/missing.txt", &found), PF_E_NOTFOUND);
+    CHECK_INT(found, 0);
+
+    {
+        PfPrefs p;
+        pf_prefs_clear(&p);
+        pf_conn_defaults(&c);
+        pf_strlcpy(c.host, "h", sizeof(c.host));
+        pf_strlcpy(c.password, "pw", sizeof(c.password));
+        c.port = 9000;
+        pf_conn_to_prefs(&c, &p, 0);
+        CHECK_STR(pf_prefs_get(&p, "password", "x"), "");
+        pf_conn_to_prefs(&c, &p, 1);
+        CHECK_STR(pf_prefs_get(&p, "password", ""), "pw");
+    }
+}
+
+static void test_profile(void)
+{
+    Settings s;
+    PfDeviceProfile p;
+    char json[4096];
+    PfArena a;
+    static uint8_t mem[8192];
+    PfJson *root = NULL;
+    PfJson *tp, *cp, *cond;
+    settings_defaults(&s);
+    s.bitrate_kbps = 2000;
+    pf_device_profile_default(&p, &s);
+    CHECK_INT(p.max_width, 480);
+    CHECK_INT(p.max_height, 272);
+    CHECK_INT(p.max_bitrate, 2000000);
+    CHECK_INT(p.audio_rate, 44100);
+    CHECK_INT(p.audio_channels, 2);
+    CHECK_INT(pf_device_profile_json(&p, json, sizeof(json)) > 100, 1);
+    pf_arena_init(&a, mem, sizeof(mem));
+    CHECK_INT(pf_json_parse(json, strlen(json), &a, &root), PF_OK);
+    CHECK_INT(pf_json_int(pf_json_get(root, "MaxStreamingBitrate"), 0), 2000000);
+    tp = pf_json_at(pf_json_get(root, "TranscodingProfiles"), 0);
+    CHECK_STR(pf_json_str(pf_json_get(tp, "Protocol"), ""), "hls");
+    CHECK_STR(pf_json_str(pf_json_get(tp, "Container"), ""), "mp4");
+    CHECK_STR(pf_json_str(pf_json_get(tp, "VideoCodec"), ""), "h264");
+    CHECK_STR(pf_json_str(pf_json_get(tp, "AudioCodec"), ""), "aac");
+    cp = pf_json_at(pf_json_get(root, "CodecProfiles"), 0);
+    cond = pf_json_at(pf_json_get(cp, "Conditions"), 0);
+    CHECK(strstr(pf_json_str(pf_json_get(cond, "Value"), ""), "baseline") != NULL);
+    /* The PSP decoder cannot play HE-AAC; keep Jellyfin from stream-copying it. */
+    cp = pf_json_at(pf_json_get(root, "CodecProfiles"), 1);
+    CHECK_STR(pf_json_str(pf_json_get(cp, "Type"), ""), "VideoAudio");
+    cond = pf_json_at(pf_json_get(cp, "Conditions"), 0);
+    CHECK_STR(pf_json_str(pf_json_get(cond, "Property"), ""), "AudioProfile");
+    CHECK_STR(pf_json_str(pf_json_get(cond, "Condition"), ""), "NotEquals");
+    CHECK_STR(pf_json_str(pf_json_get(cond, "Value"), ""), "HE-AAC");
+    CHECK_INT(pf_json_count(pf_json_get(root, "SubtitleProfiles")), 4);
+    CHECK(strstr(json, "pgssub") == NULL);
+    CHECK(strstr(json, "44100") != NULL);
+    CHECK_INT(PF_PLAYBACK_AVAILABLE, 1);
+
+    {
+        ApiCtx ctx;
+        Item it;
+        PfPlaybackReport rep;
+        char path[300], body[5000];
+        memset(&ctx, 0, sizeof(ctx));
+        pf_conn_defaults(&ctx.conn);
+        pf_conn_set_url(&ctx.conn, "http://h:8096");
+        pf_strlcpy(ctx.user_id, "u1", sizeof(ctx.user_id));
+        memset(&it, 0, sizeof(it));
+        pf_strlcpy(it.id, "abc", sizeof(it.id));
+        pf_playback_info_path(&ctx, "abc", path, sizeof(path));
+        CHECK_STR(path, "/Items/abc/PlaybackInfo");
+        pf_playback_report_path(&ctx, 0, path, sizeof(path));
+        CHECK_STR(path, "/Sessions/Playing");
+        pf_playback_report_path(&ctx, 2, path, sizeof(path));
+        CHECK_STR(path, "/Sessions/Playing/Stopped");
+        pf_active_encoding_path(&ctx, "ps1", path, sizeof(path));
+        CHECK(strstr(path, "/Videos/ActiveEncodings") != NULL);
+        CHECK(strstr(path, "playSessionId=ps1") != NULL);
+        CHECK(pf_playback_info_body(&p, &ctx, &it, "src", "ps1", 123, -2, -2, body, sizeof(body)) > 0);
+        CHECK(strstr(body, "\"DeviceProfile\"") != NULL);
+        CHECK(strstr(body, "\"StartTimeTicks\":123") != NULL);
+        CHECK(strstr(body, "\"AllowAudioStreamCopy\":false") != NULL);
+
+        memset(&rep, 0, sizeof(rep));
+        rep.kind = 1;
+        pf_strlcpy(rep.item_id, "abc", sizeof(rep.item_id));
+        pf_strlcpy(rep.media_source_id, "src", sizeof(rep.media_source_id));
+        pf_strlcpy(rep.play_session_id, "ps1", sizeof(rep.play_session_id));
+        rep.position_ticks = 456;
+        rep.start_time_ticks = 1230000000;
+        rep.audio_stream = 1;
+        rep.sub_stream = -1;
+        CHECK(pf_playback_report_body(&rep, body, sizeof(body)) > 0);
+        CHECK(strstr(body, "\"ItemId\":\"abc\"") != NULL);
+        CHECK(strstr(body, "\"MediaSourceId\":\"src\"") != NULL);
+        CHECK(strstr(body, "\"PlaySessionId\":\"ps1\"") != NULL);
+        CHECK(strstr(body, "\"PositionTicks\":456") != NULL);
+        CHECK(strstr(body, "\"PlaybackStartTimeTicks\":1230000000") != NULL);
+        CHECK(strstr(body, "\"PlayMethod\":\"Transcode\"") != NULL);
+        CHECK(strstr(body, "\"AudioStreamIndex\":1") != NULL);
+        CHECK(strstr(body, "\"SubtitleStreamIndex\":-1") != NULL);
+        CHECK(strstr(body, "\"Failed\"") == NULL);
+
+        rep.kind = 2;
+        rep.failed = 1;
+        rep.direct = 1;
+        CHECK(pf_playback_report_body(&rep, body, sizeof(body)) > 0);
+        CHECK(strstr(body, "\"PlayMethod\":\"DirectPlay\"") != NULL);
+        CHECK(strstr(body, "\"Failed\":true") != NULL);
+    }
+}
+
+static void test_cache(void)
+{
+    const char *path = "build/test-data/cache-test.pak";
+    PosterCache *c;
+    static uint16_t pix[128 * 192];
+    static uint16_t out[128 * 192];
+    int i;
+    char key[PF_CACHE_KEY_MAX];
+    port_fs_remove(path);
+    c = poster_cache_open(path, 4 * 1024 * 1024);
+    CHECK(c != NULL);
+    for (i = 0; i < 128 * 192; i++) pix[i] = (uint16_t)(i * 7);
+    poster_cache_key(key, sizeof(key), "item-1", "tag-a", 0);
+    CHECK_INT(poster_cache_put(c, key, pix, 128, 192), 1);
+    memset(out, 0, sizeof(out));
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 1);
+    CHECK_INT(memcmp(pix, out, sizeof(pix)), 0);
+    CHECK_INT(poster_cache_get(c, key, out, 128, 256), 0);
+    poster_cache_flush(c);
+    /* Reading or re-putting identical pixels must not dirty the pack: an
+     * otherwise idle app should not rewrite the index on the Memory Stick. */
+    CHECK_INT(c->dirty, 0);
+    memset(out, 0, sizeof(out));
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 1);
+    CHECK_INT(c->dirty, 0);
+    CHECK_INT(poster_cache_put(c, key, pix, 128, 192), 1);
+    CHECK_INT(c->dirty, 0);
+    poster_cache_close(c);
+
+    c = poster_cache_open(path, 4 * 1024 * 1024);
+    CHECK(c != NULL);
+    memset(out, 0, sizeof(out));
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 1);
+    CHECK_INT(memcmp(pix, out, sizeof(pix)), 0);
+    poster_cache_close(c);
+    c = poster_cache_open(path, 2 * 1024 * 1024);
+    CHECK(c != NULL);
+    memset(out, 0, sizeof(out));
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 1);
+    CHECK_INT(memcmp(pix, out, sizeof(pix)), 0);
+    {
+        int fd = port_fs_open(path, PORT_OPEN_WRITE, 0644);
+        uint8_t junk = 0xAA;
+        CHECK(fd >= 0);
+        if (fd >= 0) {
+            port_fs_seek(fd, PF_CACHE_DATA_START + 100, 0);
+            port_fs_write(fd, &junk, 1);
+            port_fs_close(fd);
+        }
+    }
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 0);
+    poster_cache_clear(c);
+    CHECK_INT(poster_cache_get(c, key, out, 128, 192), 0);
+    {
+        int entries = 0, hits = 0, misses = 0;
+        unsigned bytes = 0, maxb = 0;
+        poster_cache_stats(c, &entries, &bytes, &maxb, &hits, &misses);
+        CHECK_INT(entries, 0);
+        CHECK_INT(maxb, 2u * 1024u * 1024u);
+    }
+    /* A smaller configured cap must not erase the existing cache. */
+    CHECK_INT(c->max_bytes, 2u * 1024u * 1024u);
+    /* Compaction reclaims replaced payloads, keeping every live key. */
+    {
+        int n;
+        int entries = 0;
+        char k[PF_CACHE_KEY_MAX];
+        poster_cache_close(c);
+        port_fs_remove(path);
+        c = poster_cache_open(path, 2 * 1024 * 1024);
+        CHECK(c != NULL);
+        for (n = 0; n < 37; n++) {
+            int x;
+            for (x = 0; x < 128 * 192; x++) pix[x] = (uint16_t)(x + n * 13);
+            poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
+            snprintf(k + strlen(k), sizeof(k) - strlen(k), "%d", n);
+            CHECK_INT(poster_cache_put(c, k, pix, 128, 192), 1);
+            if (n == 10) {
+                for (x = 0; x < 128 * 192; x++) pix[x] ^= 0x1234;
+                CHECK_INT(poster_cache_put(c, k, pix, 128, 192), 1);
+            }
+        }
+        poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
+        pf_strlcpy(k + strlen(k), "last", sizeof(k) - strlen(k));
+        CHECK_INT(poster_cache_put(c, k, pix, 128, 192), 1);
+        poster_cache_stats(c, &entries, NULL, NULL, NULL, NULL);
+        CHECK_INT(entries, 38);
+        poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "10");
+        CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
+        CHECK_INT(out[0], (uint16_t)(0x1234 ^ 10 * 13));
+        poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "30");
+        CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
+        CHECK_INT(out[0], (uint16_t)(30 * 13));
+        poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
+        pf_strlcpy(k + strlen(k), "last", sizeof(k) - strlen(k));
+        CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
+    }
+    /* A compaction setup failure must leave the original offsets usable. */
+    {
+        const char *fail_path = "build/test-data/cache-compact-fail.pak";
+        char backup[96];
+        char k[PF_CACHE_KEY_MAX];
+        int n;
+        PosterCache *fc;
+        snprintf(backup, sizeof(backup), "%s.bak", fail_path);
+        port_fs_remove(fail_path);
+        port_fs_remove(backup);
+        fc = poster_cache_open(fail_path, 2 * 1024 * 1024);
+        CHECK(fc != NULL);
+        for (n = 0; n < 37; n++) {
+            int x;
+            for (x = 0; x < 128 * 192; x++) pix[x] = (uint16_t)(x + n * 13);
+            poster_cache_key(k, sizeof(k), "fail", NULL, 0);
+            snprintf(k + strlen(k), sizeof(k) - strlen(k), "%d", n);
+            CHECK_INT(poster_cache_put(fc, k, pix, 128, 192), 1);
+            if (n == 10) {
+                for (x = 0; x < 128 * 192; x++) pix[x] ^= 0x4321;
+                CHECK_INT(poster_cache_put(fc, k, pix, 128, 192), 1);
+            }
+        }
+        CHECK_INT(port_fs_mkdir(backup), 0);
+        poster_cache_key(k, sizeof(k), "fail", NULL, 0);
+        pf_strlcpy(k + strlen(k), "last", sizeof(k) - strlen(k));
+        CHECK_INT(poster_cache_put(fc, k, pix, 128, 192), 0);
+        poster_cache_key(k, sizeof(k), "fail", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "30");
+        CHECK_INT(poster_cache_get(fc, k, out, 128, 192), 1);
+        CHECK_INT(out[0], (uint16_t)(30 * 13));
+        CHECK_INT(port_fs_remove(backup), 0);
+        poster_cache_key(k, sizeof(k), "fail", NULL, 0);
+        pf_strlcpy(k + strlen(k), "last", sizeof(k) - strlen(k));
+        CHECK_INT(poster_cache_put(fc, k, pix, 128, 192), 1);
+        poster_cache_close(fc);
+        CHECK_INT(port_fs_rename(fail_path, backup), 0);
+        fc = poster_cache_open(fail_path, 2 * 1024 * 1024);
+        CHECK(fc != NULL);
+        poster_cache_key(k, sizeof(k), "fail", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "30");
+        CHECK_INT(poster_cache_get(fc, k, out, 128, 192), 1);
+        CHECK_INT(out[0], (uint16_t)(30 * 13));
+        poster_cache_close(fc);
+        port_fs_remove(fail_path);
+    }
+    /* A full cache stops accepting new entries rather than evicting old ones. */
+    {
+        const char *cap_path = "build/test-data/cache-cap-test.pak";
+        char k[PF_CACHE_KEY_MAX];
+        int n;
+        int inserted = 0;
+        int entries = 0;
+        poster_cache_close(c);
+        port_fs_remove(cap_path);
+        c = poster_cache_open(cap_path, 2 * 1024 * 1024);
+        CHECK(c != NULL);
+        for (n = 0; n < 50; n++) {
+            int x;
+            int put;
+            for (x = 0; x < 128 * 192; x++) pix[x] = (uint16_t)(x + n * 13);
+            poster_cache_key(k, sizeof(k), "bulk", NULL, 0);
+            snprintf(k + strlen(k), sizeof(k) - strlen(k), "%d", n);
+            put = poster_cache_put(c, k, pix, 128, 192);
+            if (put) inserted++;
+            else break;
+        }
+        CHECK(n < 50);
+        poster_cache_key(k, sizeof(k), "bulk", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "0");
+        CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
+        poster_cache_stats(c, &entries, NULL, NULL, NULL, NULL);
+        CHECK_INT(entries, inserted);
+        CHECK(entries < 50);
+        poster_cache_flush(c);
+        poster_cache_close(c);
+        c = poster_cache_open(cap_path, 2 * 1024 * 1024);
+        CHECK(c != NULL);
+        CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
+    }
+    /* More index entries than the old 384-entry limit. */
+    {
+        int n;
+        int entries = 0;
+        uint16_t one = 0x1234;
+        char k[PF_CACHE_KEY_MAX];
+        poster_cache_clear(c);
+        for (n = 0; n < 400; n++) {
+            poster_cache_key(k, sizeof(k), "idx", NULL, 0);
+            snprintf(k + strlen(k), sizeof(k) - strlen(k), "%d", n);
+            CHECK_INT(poster_cache_put(c, k, &one, 1, 1), 1);
+        }
+        poster_cache_stats(c, &entries, NULL, NULL, NULL, NULL);
+        CHECK_INT(entries, 400);
+        poster_cache_key(k, sizeof(k), "idx", NULL, 0);
+        snprintf(k + strlen(k), sizeof(k) - strlen(k), "399");
+        CHECK_INT(poster_cache_get(c, k, &one, 1, 1), 1);
+    }
+    poster_cache_close(c);
+    /* A malformed pack is preserved for diagnosis until the user clears it. */
+    {
+        const char *bad_path = "build/test-data/cache-corrupt-header.pak";
+        uint32_t before = 0, after = 0;
+        int fd;
+        port_fs_remove(bad_path);
+        c = poster_cache_open(bad_path, 2 * 1024 * 1024);
+        CHECK(c != NULL);
+        poster_cache_close(c);
+        fd = port_fs_open(bad_path, PORT_OPEN_WRITE, 0644);
+        CHECK(fd >= 0);
+        if (fd >= 0) {
+            uint8_t junk = 0;
+            port_fs_seek(fd, 0, 0);
+            port_fs_write(fd, &junk, 1);
+            port_fs_close(fd);
+        }
+        CHECK_INT(port_fs_stat(bad_path, &before, NULL), PF_OK);
+        c = poster_cache_open(bad_path, 2 * 1024 * 1024);
+        CHECK(c != NULL);
+        CHECK_INT(c->fd, -1);
+        CHECK_INT(port_fs_stat(bad_path, &after, NULL), PF_OK);
+        CHECK_INT(after, before);
+        poster_cache_clear(c);
+        CHECK(c->fd >= 0);
+        poster_cache_close(c);
+    }
+}

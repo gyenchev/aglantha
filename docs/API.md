@@ -1,0 +1,139 @@
+# Jellyfin API used
+
+All calls use `Authorization: MediaBrowser Token="…", Client="Aglantha",
+Device="<name>", DeviceId="<stable id>", Version="1.0.0"`. The sign-in call
+omits `Token`. Responses are parsed by a small DOM parser; unknown fields are
+ignored so 10.9+ and newer servers work.
+
+## Validation and auth
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/System/Info/Public` | product/name/version, detect non-Jellyfin |
+| GET | `/Users/Public` | best-effort public user discovery when the username is empty |
+| POST | `/Users/AuthenticateByName` | body `{"Username":…,"Pw":…}` → `AccessToken`, `User.Id` |
+
+On HTTP 401/403 one re-authentication is attempted with the saved credentials,
+then the request is retried once. A second failure becomes a clear UI error and
+returns to the connect screen.
+
+## Home
+
+| Method | Path |
+|---|---|
+| GET | `/Users/{userId}/Views?EnableTotalRecordCount=false` |
+| GET | `/UserItems/Resume?userId=…&Limit=16&MediaTypes=Video&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary&EnableTotalRecordCount=false` |
+| GET | `/Shows/NextUp?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary&EnableTotalRecordCount=false` |
+| GET | `/Items/Latest?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary` |
+
+`/Items/Latest` returns a bare array. Live TV, music, books, photos and
+recordings libraries are filtered out in the client.
+
+## Library / seasons / episodes
+
+```
+GET /Users/{userId}/Items
+    ?ParentId={id}
+    &Recursive=true|false
+    &IncludeItemTypes=Movie|Series|Season|Episode|BoxSet|…
+    &Fields=Overview,DateCreated,PrimaryImageAspectRatio
+    &ImageTypeLimit=1&EnableImageTypes=Primary&EnableUserData=true
+    &EnableTotalRecordCount=true
+    &StartIndex=N&Limit=96
+    &SortBy=SortName|DateCreated|CommunityRating
+    &SortOrder=Ascending|Descending
+    [&Filters=IsUnplayed|IsFavorite]
+    [&SearchTerm=text]
+```
+
+The client fetches a 96-item window and shows 12, 16 or 27 items at a time
+(24 in Extra small with poster titles), or 8/9/10 rows in list mode. The
+viewport scrolls inside the window and `StartIndex` advances by a window slice
+that still covers the visible rows when more items are prefetched. `SearchTerm`
+filters the current library and is sent when the user opens the search keyboard
+with Start. Series detail opens a non-recursive list of seasons; season detail
+opens episodes.
+
+## Detail
+
+```
+GET /Users/{userId}/Items/{itemId}
+    ?Fields=Overview,MediaSources,MediaStreams,Chapters
+```
+
+The first media source supplies container, bitrate, video size and audio/text
+track metadata. Track languages are persisted as playback preferences and the
+player OSD can change them without reloading the detail page.
+
+## Artwork
+
+```
+GET /Items/{id}/Images/Primary?maxWidth=128&maxHeight=192&quality=85&format=jpg&tag=…
+GET /Items/{id}/Images/Backdrop/0?maxWidth=480&maxHeight=256&quality=80&format=jpg&tag=…
+```
+
+Episodes use the series primary image for portrait posters. Image requests ask
+Jellyfin for `maxWidth=128&maxHeight=192&quality=85` (posters) or
+`maxWidth=480&maxHeight=256&quality=80` (backdrops), not originals. The decoded
+image is cached at that resolution in RGB565 in `cache/posters.pak` (up to
+2048 entries, keyed by id + tag + kind, CRC
+checked). A missing image shows a placeholder and retries after 15 s.
+
+## Marks
+
+| Method | Path |
+|---|---|
+| POST/DELETE | `/Users/{userId}/PlayedItems/{itemId}` |
+| POST/DELETE | `/Users/{userId}/FavoriteItems/{itemId}` |
+
+Marks are sent from the detail page (and from the series/season list rows).
+Playback itself does not send a single mark request: it reports progress and a
+stop, and Jellyfin updates the resume point and the played state from those.
+
+## Playback reporting
+
+`jelly/playback.c` builds `POST /Items/{id}/PlaybackInfo` with the PSP profile.
+The player reports playback through the same endpoints official Jellyfin
+clients use:
+
+| Event | Endpoint | When |
+|---|---|---|
+| Start | `POST /Sessions/Playing` | Once, when the stream starts |
+| Progress | `POST /Sessions/Playing/Progress` | Every 10 s, and on pause / unpause / seek |
+| Stop | `POST /Sessions/Playing/Stopped` | On exit, natural finish, or failure |
+
+Reports carry `ItemId`, `MediaSourceId`, `PlaySessionId`, `PositionTicks`,
+`PlaybackStartTimeTicks`, `IsPaused`, `CanSeek`, `PlayMethod`
+(`DirectPlay` / `Transcode`) and the audio/subtitle stream indices. The stop
+report adds `Failed` when playback could not continue. Jellyfin uses these to
+show “Now Playing”, update the resume point, mark finished items played, and
+stop the server transcode job. Reports are best-effort: they never raise a UI
+error and are skipped while the network is down.
+
+## Subtitles
+
+The server profile still advertises SRT/ASS/VTT as `Encode` so burn-in works.
+Settings → Playback → **Subtitle render → Local** asks for the transcode with
+`SubtitleStreamIndex=-1` and fetches the selected text track with:
+
+`GET /Videos/{itemId}/{mediaSourceId}/Subtitles/{index}/Stream.srt`
+
+Jellyfin converts text subtitle formats to SRT for this endpoint. Aglantha
+parses the cues and draws them over the decoded picture. The playback reports
+keep the real subtitle index even though the server transcode has none, so the
+Jellyfin dashboard still shows the selected track.
+
+Device profile: H.264 baseline (required), ≤480×272, bitrate from the Playback
+setting (300–3500 kbps, default 2800), AAC stereo 44.1 kHz without HE-AAC,
+HLS fMP4, one-segment minimum, keyframe-aligned, text subtitles burned in or
+rendered locally, no PGS decode. Video and audio sample rings are separate; the
+decoder is the PSP Media Engine (`sceMpeg` for AVC, `sceAudiocodec` for AAC).
+
+## Error handling
+
+- no route / connect refused → `network error`, retry offered
+- timeout → `network timeout`, retry offered
+- 401/403 after re-auth → session error → connect screen
+- 5xx → `Jellyfin server error (N)`
+- HTML or non-Jellyfin JSON → `Server is not a Jellyfin server`
+- empty credentials on a server with no anonymous users → clear sign-in error

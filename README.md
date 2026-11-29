@@ -1,0 +1,102 @@
+# Aglantha
+
+A Jellyfin client for the PlayStation Portable, written from scratch in C99.
+
+Aglantha browses a Jellyfin library and plays H.264/AAC streams on the PSP's
+Media Engine, and it can reach a remote server through its own built-in
+WireGuard VPN client:
+
+- home rails, a library grid/list with search, filters and sorting
+- series, season and episode pages, watched/favourite marks
+- a player with a transport deck, seeking, live subtitles and a volume boost
+- **WireGuard VPN support** — a userspace client with lwIP, carrying the app's
+  own traffic without a system-wide VPN
+- a poster cache on the Memory Stick and a 60 FPS interface
+
+License: **GPL-3.0-or-later**. Third-party notices are at the end of this file.
+
+## Disclaimer
+
+Aglantha is a spare-time homebrew project. It is **not affiliated with,
+endorsed by, sponsored by or approved by** Jellyfin, Inc., the Jellyfin project,
+Sony Interactive Entertainment Inc., Sony Corporation, or any other rights
+holder. "Jellyfin" is a trademark of Jellyfin, Inc. "PlayStation", "PSP" and
+"PlayStation Portable" are trademarks of Sony Interactive Entertainment Inc.
+All other trademarks belong to their respective owners. Aglantha uses
+Jellyfin's public HTTP API and contains no code from Jellyfin or Sony.
+
+## Status
+
+Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
+PPSSPP can browse and sign in, but it does not implement the AVC path the player
+uses, so video playback needs real hardware.
+
+`make test` reports **25 groups, 2507 checks, 0 failures**.
+
+## Install
+
+1. Download `EBOOT.PBP` from a release, or build it yourself (below).
+2. Connect the PSP over USB (Settings → USB Connection) or use a card reader.
+3. Copy the file to `ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP`, creating the `AGLANTHA`
+   folder if needed.
+4. On the PSP: **Game → Memory Stick → Aglantha**.
+5. On first run, enter the server address, user and password and press Square
+   to sign in — or drop a `jellyfin.txt` next to the EBOOT first (see
+   [`docs/USAGE.md`](docs/USAGE.md)).
+
+Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). An optional
+`wireguard.conf` in the same folder enables remote access
+([`docs/WIREGUARD.md`](docs/WIREGUARD.md)). `settings.txt`, its sealed
+`settings.txt.secrets` and the poster cache also live there, so replacing only
+the EBOOT keeps them.
+
+## Building instructions
+
+- PSP-1000/2000/3000 with custom firmware; WPA2 needs ARK-4 or newer.
+- [pspdev](https://github.com/pspdev/pspdev) with `psp-config` on `PATH`.
+- A C99 compiler and `make` for the host tests; Python 3 for the fake server.
+  On macOS, Homebrew `jpeg` lets the host simulator show real posters.
+
+```sh
+make test        # host unit + fake-server tests (real-server part is optional)
+make sim         # host simulator: build/aglantha-sim
+make psp         # PSP build: psp/EBOOT.PBP
+```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/USAGE.md`](docs/USAGE.md) | controls, connection file, on-card files, credentials |
+| [`docs/WIREGUARD.md`](docs/WIREGUARD.md) | VPN setup, keys, network profile |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | layers, threads, UI metrics, memory |
+| [`docs/PLAYBACK.md`](docs/PLAYBACK.md) | stream pipeline, buffering, subtitles, OSD |
+| [`docs/API.md`](docs/API.md) | Jellyfin endpoints and device profile |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | host simulator, fake server, PSPLink, releases |
+| [`docs/VALIDATION.md`](docs/VALIDATION.md) | measured results and known gaps |
+| [`docs/HARDWARE-CHECKLIST.md`](docs/HARDWARE-CHECKLIST.md) | device checklist |
+
+## Known limitations
+
+- HTTP only, no TLS; use a trusted LAN or a proxy you understand.
+- The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
+- The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
+  must transcode other sources.
+- No music, live TV, DVR, downloads or sync play.
+- The saved password and token are sealed to the console's WLAN MAC. That stops
+  a Memory Stick being read on a PC, not a determined owner of the console. See
+  [`docs/USAGE.md`](docs/USAGE.md#credentials).
+
+## Third-party notices
+
+- **lwIP** — BSD-3-Clause, see `third_party/lwip/COPYING`. The in-tunnel
+  TCP/IP stack.
+- **Monocypher** — BSD-2-Clause, see `third_party/monocypher/LICENCE.md`.
+  X25519, ChaCha20-Poly1305 and BLAKE2b.
+- **DejaVu Sans** — Bitstream Vera / DejaVu license, see
+  `third_party/fonts/DejaVu-LICENSE.txt`. `view/font_data.c` and
+  `view/font_cyr_data.c` are baked from it.
+- **pspdev / PSPSDK** — BSD-licensed toolchain, build-time dependency.
+- **libjpeg** — host simulator only; not part of the EBOOT.
+- **Jellyfin** is a separate project; this client only uses its public HTTP API
+  and contains no client source from Jellyfin or other Jellyfin clients.

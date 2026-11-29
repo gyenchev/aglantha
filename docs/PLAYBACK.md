@@ -1,0 +1,178 @@
+# Playback
+
+Status: **implemented and validated on a PSP-3000.** Video decodes on the Media
+Engine through `sceMpeg`; audio decodes with `sceAudiocodec` and plays through
+`sceAudio`.
+
+## Pipeline
+
+```
+PlaybackInfo -> HLS transcode URL
+      |
+network worker: playlist, init segment, media segments (fMP4)
+      |-- jelly/mp4.c      box parser: trex/trun sample lists, codec config
+      |-- jelly/psmf.c     muxes AVC samples into a PSMF decode window
+      |-- jelly/videostream.c   bounded sample ring -> video thread
+      '-- jelly/audiostream.c   bounded AAC ring -> audio thread
+                              |
+              port/psp_port.c video thread: sceMpegGetAvcNalAu + sceMpegAvcDecode
+                             audio thread: sceAudiocodec + sceAudio
+```
+
+The decoder runs on its own thread and publishes finished frames; the UI keeps
+drawing at 60 FPS while the Media Engine decodes at the stream frame rate.
+Seeking restarts the decoder at the nearest keyframe and the worker continues
+from the network.
+
+## Stream setup and reporting
+
+- `api_playback_info()` posts to `/Items/{id}/PlaybackInfo` with the PSP device
+  profile (`jelly/playback.c`): H.264 baseline, max 480×272, AAC stereo 44.1 kHz,
+  the bitrate from Settings → Playback, and the current resume position.
+- The response's `TranscodingUrl` or a `static=true` direct-stream URL,
+  `PlaySessionId` and `MediaSources[0].Id` reach the player through a worker job
+  (`NW_JOB_PLAYBACK`).
+- The player reports start, progress (every 10 s, and on pause/unpause and
+  seek) and stop to `Sessions/Playing*`. Reports use the `PlaySessionId` and
+  `MediaSourceId` from the latest `PlaybackInfo` response, so Jellyfin shows the
+  item in “Now Playing”, updates the resume point, marks finished items played
+  and stops the transcode job. Reporting is best-effort and skipped while the
+  network is down.
+
+## Buffers
+
+| Buffer | Size |
+|---|---|
+| PSMF decode window | 2.5 MB when free RAM is under 13 MB, 3 MB under 20 MB, 4 MB above |
+| HLS playlist scratch | 512 KB |
+| Segment download | 1 MB |
+| Subtitle fetch | 256 KB |
+| SD playback cache | 128 MB – 2 GB setting |
+
+The player frees the worker's image scratch buffers while it is open and
+reallocates them when browsing resumes, so a 32 MB console can hold the video
+window.
+
+## Player OSD
+
+Triangle, Start or Select raises a bottom transport deck. It shows the item
+title, current/total time, the seek rail with the buffered range, −30/−10/play/
++10/+30, and two settings buttons. The deck hides after four seconds while the
+film plays; pausing, seeking or an open panel keeps it visible. Left/Right seek
+10 s when the deck is down and move focus when it is up; L/R always seek 30 s.
+
+**Subtitles** lists Off, Auto (server) and every subtitle track in the active
+media source. A text track is fetched as cues and switched live; Off and another
+text track do not restart the stream. **Render**, size, position, outline,
+background and delay apply live, except switching between local render and
+server burn-in, which restarts. The player delay row uses 100 ms steps instead
+of the Settings page's 500 ms steps. Square toggles text subtitles directly.
+
+**Video & audio** stages stream quality (the transcode bitrate), audio track,
+RAM/SD buffer and SD cache size. Changed restart rows turn amber; closing the
+panel (Circle, Triangle, Start or Select) applies them automatically at the
+current position, preserving pause. Square inside the panel discards pending
+changes; the **Apply & restart at MM:SS** row applies without closing. Seek
+repeat applies live. Playback info shows stream mode, resolution, bitrate,
+buffer-ahead, audio/subtitle mode, FPS/frame count and Wi-Fi/VPN state.
+
+**Volume boost** (Off, +3, +6, +9, +12, +15, +18 dB) is the one audio change
+that can be made without touching the stream: the PSP output already runs at
+`PSP_AUDIO_VOLUME_MAX`, so a quiet track is lifted by scaling the decoded 16-bit
+PCM in the port before it reaches the audio channel. While a film is playing,
+**Up/Down** change it by 3 dB and the deck shows `Volume +N dB` for a moment,
+raising the deck if it was hidden. The same setting lives in Settings → Playback
+and persists; the player row is the live control. At high settings loud material
+can clip (the port counts and logs clipped samples at the end of the stream), so
+use the smallest boost that is enough.
+
+## Playback buffer
+
+Settings → Playback exposes **Seek repeat** (Off, 100–500 ms), controlling how
+quickly a held seek button adds another 10/30 s step. The stream still waits for
+release plus a short delay before repositioning.
+
+Settings → Playback exposes a **Playback buffer** choice:
+
+- **RAM** (default): the decode window and the normal Jellyfin seek path.
+- **SD card**: the worker also appends each fetched fMP4 segment to
+  `cache/playback.pak`. A seek inside the cached range replays those segments
+  locally, restarts the decoder at the nearest segment keyframe, fast-forwards
+  to the requested position and then continues from the network. A seek outside
+  the range falls back to a fresh `PlaybackInfo` request.
+
+The **Buffer size** setting caps the SD cache (128 MB–2 GB). The cache belongs
+to the current playback session and is removed when the stream ends or the next
+title starts. A seek outside the cached range falls back to a server seek and
+starts a new cache, so earlier history is discarded. It does not backfill
+content from before the initial `PlaybackInfo` position. SD writes are opt-in
+because of card wear and latency.
+
+A cached seek still sends a progress report and keeps the same Jellyfin
+`PlaySessionId`; only the stream job and decoder are repositioned.
+
+## Subtitles
+
+Jellyfin can only **burn** a subtitle track into the transcode. Its burn-in uses
+the subtitle file's own styles and server fonts; there is no client option for
+font, size or position. Aglantha therefore supports two modes in Settings →
+Playback → **Subtitle render**:
+
+- **Server burn-in** (default): the selected track is sent as
+  `SubtitleStreamIndex`, and Jellyfin renders it into the picture. Appearance is
+  whatever the server produces.
+- **Local render**: text tracks (SRT/ASS/WebVTT/mov_text) are fetched as SRT
+  from `/Videos/{item}/{mediaSourceId}/Subtitles/{index}/Stream.srt` and drawn
+  as an overlay. The server transcode is asked for `SubtitleStreamIndex=-1` so
+  the same text is not shown twice. Reports still name the real track.
+
+Local appearance is configurable: **size** (Small/Medium/Large/Huge),
+**position** (Bottom/Middle/Top), **outline**, **background** and **delay**
+(-2.0 s to +2.0 s in 0.5 s steps in Settings, 100 ms steps in the player OSD).
+Delay is applied when choosing the active cue, so it also corrects track timing
+without a server request. The PSP app has one baked bitmap font; size and
+outline are the available type controls.
+
+The baked font also covers the Cyrillic block (U+0400–U+04FF), so item names,
+descriptions and subtitles in Russian, Ukrainian, Belarusian, Bulgarian,
+Serbian, Macedonian and Kazakh render directly. **Preferred audio/subtitles** in
+Settings → Playback lists those language codes; the detail page can still select
+any track the file provides.
+
+Local rendering needs a concrete track. Choose a subtitle language on the detail
+page (or set Preferred subtitles to that language); *Off* sends no subtitles, and
+*Default* stays on the server path because the server's choice is not known to
+the client. Bitmap formats (PGS, VobSub, DVBSub) and tracks that cannot be
+converted to SRT also stay on the server burn-in path. If the preferred language
+is missing from the file, the server default is left alone so subtitles still
+appear.
+
+Local rendering uses the track chosen on the item's detail page. Starting an
+episode from “Play next” without opening its detail page first begins on the
+server path, but the player OSD lists the tracks from PlaybackInfo and can pick
+a text track once the stream is running. Bitmap tracks stay on the server.
+
+## What the real server returns (verified against Jellyfin 12.4.0)
+
+Requesting a movie with the PSP profile produced:
+
+```
+/videos/<id>/stream.mp4?DeviceId=…&VideoCodec=h264&AudioCodec=aac
+  &AudioStreamIndex=…&VideoBitrate=1200000&…
+```
+
+- `Content-Type: video/mp4`, chunked, `Accept-Ranges: none`, ~2 MB/s.
+- The body is **fragmented MP4**: `ftyp` (isom/iso6/avc1), a small `moov`,
+  then repeated `moof`+`mdat` fragments.
+- Sources are HEVC in MKV/MP4, so transcoding is required for the PSP; the
+  server picks the H.264/AAC output from our profile.
+
+The profile asks for 0.3–3.5 Mbps depending on the Playback bitrate setting
+(default 2.8 Mbps); the Wi-Fi link and the server decide what is practical.
+
+## Not supported
+
+- PPSSPP cannot run the Media Engine path, so video playback is hardware-only.
+- Bitmap subtitle formats require the server burn-in path.
+- No HDR, HEVC or 5.1 output: the profile keeps the server on H.264 baseline
+  and AAC stereo.

@@ -1,0 +1,153 @@
+name: Daily release
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build only, do not bump the version or publish
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: daily-release
+  cancel-in-progress: false
+
+env:
+  TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: pspdev/pspdev:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare
+        run: |
+          apk add --no-cache curl jq
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Look for changes
+        id: check
+        run: |
+          set -eu
+          api="https://api.github.com/repos/$REPO"
+          tag=""
+          if last=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$api/releases/latest"); then
+            tag=$(printf '%s' "$last" | jq -r '.tag_name // empty')
+          fi
+          if [ -n "$tag" ] && [ "$(git rev-list -n1 "$tag")" = "$(git rev-parse HEAD)" ]; then
+            echo "nothing new since $tag"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "last=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Bump the minor version
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        id: version
+        run: |
+          set -eu
+          old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
+          major=${old%%.*}
+          rest=${old#*.}
+          minor=${rest%%.*}
+          new="$major.$((minor + 1)).0"
+          tools/set_version.sh "$old" "$new"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Build the EBOOT
+        run: |
+          set -eu
+          export PATH="/usr/local/pspdev/bin:$PATH"
+          make -C psp
+          test -s psp/EBOOT.PBP
+
+      - name: Open and merge the release PR
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        id: pr
+        run: |
+          set -eu
+          new="${{ steps.version.outputs.new }}"
+          branch="release/v$new"
+          git checkout -b "$branch"
+          git add -A
+          git commit -m "release: v$new"
+          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "$branch"
+          api="https://api.github.com/repos/$REPO"
+          payload=$(jq -n --arg t "Release v$new" --arg h "$branch" \
+            '{title:$t,head:$h,base:"main",body:"Automated version bump and release."}')
+          pr=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" "$api/pulls" -d "$payload")
+          num=$(printf '%s' "$pr" | jq -r '.number')
+          echo "opened PR #$num"
+          i=0
+          until curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$api/pulls/$num/merge" -d '{"merge_method":"squash"}' >/dev/null 2>&1; do
+            i=$((i + 1))
+            if [ "$i" -ge 20 ]; then
+              echo "could not merge PR #$num" >&2
+              exit 1
+            fi
+            sleep 6
+          done
+          echo "merged PR #$num"
+
+      - name: Tag and publish
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        run: |
+          set -eu
+          new="${{ steps.version.outputs.new }}"
+          api="https://api.github.com/repos/$REPO"
+          git fetch origin main
+          sha=$(git rev-parse origin/main)
+          git tag "v$new" "$sha"
+          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "refs/tags/v$new"
+
+          last="${{ steps.check.outputs.last }}"
+          if [ -n "$last" ]; then
+            changes=$(git log --pretty='- %h %s' "$last..$sha")
+          else
+            changes=$(git log --pretty='- %h %s' "$sha")
+          fi
+          {
+            echo "Automated release of \`main\` at \`$(printf '%s' "$sha" | cut -c1-12)\`."
+            echo
+            echo "## Changes"
+            echo
+            printf '%s\n' "$changes"
+            echo
+            echo "## Install"
+            echo
+            echo "1. Copy \`EBOOT.PBP\` to \`ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP\`."
+            echo "2. Keep \`settings.txt\`, \`settings.txt.secrets\`, \`jellyfin.txt\` and \`wireguard.conf\` next to it."
+            echo "3. Start **Game -> Memory Stick -> Aglantha**."
+            echo
+            echo "Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). Unofficial homebrew, not affiliated with Jellyfin or Sony."
+          } > release.md
+
+          payload=$(jq -n --arg tag "v$new" --arg name "Aglantha $new" \
+            --rawfile body release.md \
+            '{tag_name:$tag,name:$name,body:$body,draft:false,prerelease:false}')
+          rel=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" "$api/releases" -d "$payload")
+          id=$(printf '%s' "$rel" | jq -r '.id')
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @psp/EBOOT.PBP \
+            "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=EBOOT.PBP" >/dev/null
+          echo "published v$new"

@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "page/page.h"
+#include "view/widget.h"
+#include "view/buttons.h"
+#include "view/font.h"
+#include "base/log.h"
+#include "base/mem.h"
+#include "jelly/playback.h"
+#include "port/port.h"
+
+void page_diag_enter(App *a)
+{
+    a->diag_scroll = 0;
+}
+
+void page_diag_draw(App *a)
+{
+    const Theme *t = app_theme(a);
+    Page *p = app_page(a);
+    NwStats st;
+    char line[220];
+    char logbuf[4096];
+    char *lines[200];
+    int nlines = 0, i, y;
+    int lh, log_lh;
+    uint32_t freemem = 0, maxblock = 0;
+    char memfree[32], memmax[32];
+
+    if (!p) return;
+    ui_header(t, "Diagnostics", port_platform_name());
+    memset(&st, 0, sizeof(st));
+    if (a->worker) nw_get_stats(a->worker, &st);
+    port_memory_info(&freemem, &maxblock);
+    pf_format_size(memfree, sizeof(memfree), freemem);
+    pf_format_size(memmax, sizeof(memmax), maxblock);
+
+    if (a->cfg.ui_size >= 2) { lh = 12; log_lh = 10; }
+    else if (a->cfg.ui_size == 1) { lh = 14; log_lh = 12; }
+    else { lh = 16; log_lh = 14; }
+    y = UI_BODY_Y + 2;
+    {
+        char size1[32], size2[32];
+        pf_format_size(size1, sizeof(size1), st.cache_bytes);
+        pf_format_size(size2, sizeof(size2), st.cache_max);
+        snprintf(line, sizeof(line), "Aglantha %s · %s · CPU %d MHz",
+                 PF_VERSION, port_platform_name(), port_cpu_mhz());
+        text_draw_max(UI_MARGIN, y, line, 1, t->text, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line),
+                 "Unofficial homebrew · not affiliated with Jellyfin or Sony");
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_faint, PORT_SCREEN_W - 20);
+        y += lh;
+        snprintf(line, sizeof(line), "Frame %d ms (max %d) · %d FPS · threads %u",
+                 a->frame_ms, a->frame_ms_max, a->fps, port_thread_count());
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "RAM free %s (largest %s) · heap peak %llu KB",
+                 memfree, memmax, pf_mem_stats().peak_bytes / 1024ull);
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "Poster cache %s / %s · %d entries · %d hits · %d misses",
+                 size1, size2, st.cache_entries, st.cache_hits, st.cache_misses);
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "%s %s · %s:%d · user %s",
+                 a->cfg.conn.server_name[0] ? a->cfg.conn.server_name : "Jellyfin",
+                 a->cfg.server_version, a->cfg.conn.host, a->cfg.conn.port,
+                 a->cfg.conn.user);
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "Decode calls %u · audio calls %u · playback %s",
+                 port_decode_calls(), port_audio_calls(),
+                 PF_PLAYBACK_AVAILABLE ? "available" : "disabled");
+        text_draw_max(UI_MARGIN, y, line, 1, t->good, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "VPN %s%s%s · %d peer(s) · requests %d · jobs %d",
+                 st.vpn_enabled ? st.vpn_state : "off",
+                 st.vpn_error[0] ? " · " : "",
+                 st.vpn_error[0] ? st.vpn_error : "",
+                 st.vpn_peer_count, st.pending, st.jobs_done);
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20);
+        y += lh + 2;
+    }
+    text_draw(UI_MARGIN, y, "Recent log", 1, t->accent); y += lh;
+
+    pf_log_ring(logbuf, sizeof(logbuf) - 1);
+    {
+        char *s = logbuf;
+        while (*s == '\n') s++;
+        lines[nlines++] = s;
+        for (; *s && nlines < (int)PF_ARRAY_LEN(lines); s++) {
+            if (*s == '\n') {
+                *s = 0;
+                if (s[1]) lines[nlines++] = s + 1;
+            }
+        }
+    }
+    if (nlines > 0) {
+        int visible = (PORT_SCREEN_H - UI_FOOTER_H - y) / log_lh;
+        int max_scroll = PF_MAXV(0, nlines - visible);
+        if (a->diag_scroll > max_scroll) a->diag_scroll = max_scroll;
+        if (a->diag_scroll < 0) a->diag_scroll = 0;
+        for (i = 0; i < visible && a->diag_scroll + i < nlines; i++) {
+            text_draw_max(UI_MARGIN, y + i * log_lh, lines[a->diag_scroll + i], 1,
+                          t->text_faint, PORT_SCREEN_W - 20);
+        }
+    }
+    ui_footer2(t, UI_BTN_UP UI_BTN_DOWN " Scroll  " UI_BTN_TRIANGLE " VPN  "
+               UI_BTN_SQUARE " Clear cache", UI_BTN_CIRCLE " Back");
+}
+
+void page_diag_input(App *a, PfKey key)
+{
+    if (key == PFK_UP) a->diag_scroll--;
+    else if (key == PFK_DOWN) a->diag_scroll++;
+    else if (key == PFK_SQUARE) {
+        if (a->worker) nw_request_clear_cache(a->worker);
+        app_toast(a, "Poster cache cleared", 0);
+    } else if (key == PFK_TRIANGLE) {
+        Page *vp = app_push(a, PAGE_VPN, "VPN");
+        app_enter_page(a, vp);
+    }
+}

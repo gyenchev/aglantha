@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "jelly/image.h"
+#include "port/port.h"
+
+static uint16_t rgba565(const uint8_t *p)
+{
+    return port_image_rgb565(p[0], p[1], p[2]);
+}
+
+void pf_image_scale_565(const uint8_t *rgba, int sw, int sh,
+                        uint16_t *dst, int dw, int dh, int crop,
+                        uint16_t background)
+{
+    int x, y;
+    int64_t sx_num, sy_num;      /* source pixels per dest pixel, 16.16 */
+    int64_t ox = 0, oy = 0;      /* source origin in 16.16 */
+    if (!rgba || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+
+    if (crop) {
+        /* Scale = max(dw/sw, dh/sh), then centre-crop. */
+        if ((int64_t)dw * sh >= (int64_t)dh * sw) {
+            sx_num = ((int64_t)sw << 16) / dw;
+            sy_num = sx_num;
+            oy = (((int64_t)sh << 16) - (int64_t)dh * sy_num) / 2;
+        } else {
+            sy_num = ((int64_t)sh << 16) / dh;
+            sx_num = sy_num;
+            ox = (((int64_t)sw << 16) - (int64_t)dw * sx_num) / 2;
+        }
+    } else {
+        int64_t scale_w = ((int64_t)dw << 16) / sw;
+        int64_t scale_h = ((int64_t)dh << 16) / sh;
+        int64_t scale = PF_MINV(scale_w, scale_h);
+        int64_t out_w = (int64_t)sw * scale >> 16;
+        int64_t out_h = (int64_t)sh * scale >> 16;
+        sx_num = ((int64_t)sw << 16) / PF_MAXV(1, (int)out_w);
+        sy_num = ((int64_t)sh << 16) / PF_MAXV(1, (int)out_h);
+        ox = 0;
+        oy = 0;
+        /* Fill background then draw only the fitted rectangle. */
+        for (y = 0; y < dh; y++)
+            for (x = 0; x < dw; x++) dst[y * dw + x] = background;
+        {
+            int dx0 = (int)((dw - out_w) / 2);
+            int dy0 = (int)((dh - out_h) / 2);
+            for (y = 0; y < (int)out_h; y++) {
+                int sy = (int)(((int64_t)y * sh) / out_h);
+                if (sy < 0) sy = 0;
+                if (sy >= sh) sy = sh - 1;
+                for (x = 0; x < (int)out_w; x++) {
+                    int sx = (int)(((int64_t)x * sw) / out_w);
+                    if (sx < 0) sx = 0;
+                    if (sx >= sw) sx = sw - 1;
+                    dst[(y + dy0) * dw + (x + dx0)] =
+                        rgba565(rgba + ((size_t)sy * sw + sx) * 4);
+                }
+            }
+        }
+        return;
+    }
+
+    for (y = 0; y < dh; y++) {
+        int sy = (int)((oy + (int64_t)y * sy_num) >> 16);
+        if (sy < 0) sy = 0;
+        if (sy >= sh) sy = sh - 1;
+        for (x = 0; x < dw; x++) {
+            int sx = (int)((ox + (int64_t)x * sx_num) >> 16);
+            if (sx < 0) sx = 0;
+            if (sx >= sw) sx = sw - 1;
+            dst[y * dw + x] = rgba565(rgba + ((size_t)sy * sw + sx) * 4);
+        }
+    }
+}

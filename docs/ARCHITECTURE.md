@@ -1,0 +1,361 @@
+# Architecture
+
+## Layers
+
+The portable core (`base/`, `io/`, `jelly/`, `model/`, `view/`, `page/`,
+`app/`) is C99 and contains no PSP headers. It is compiled unchanged for the
+host simulator, host tests and the PSP build.
+
+`port/port.h` (which pulls in `port/port_video.h`) is the platform seam:
+
+- input, graphics (rects and textured quads), text and a separate button-icon
+  atlas drawn as textures (Cross/Circle/Square/Triangle/L/R/Select/Start/D-pad)
+- UDP for WireGuard and the in-app TCP/IP stack
+- time (wrapping 32-bit microseconds), CPU clock
+- files (open/read/write/seek/rename/stat), data/cache directories
+- TCP sockets, DNS, APCTL state, PSP network dialog
+- kernel threads, mutexes, semaphores
+- JPEG decode (host: libjpeg; PSP: `sceJpeg`)
+- on-screen keyboard and network configuration dialogs
+- memory diagnostics and the development framebuffer dump
+- playback: a PSMF/AVC decode thread (`sceMpeg`), an AAC thread
+  (`sceAudiocodec`/`sceAudio`) and the audio gain applied to decoded PCM
+
+## Threads
+
+- **UI thread** — input, page logic, drawing, texture uploads (at most three per
+  frame: two posters and the backdrop). Never blocks on sockets, files or JPEG.
+  Uses fixed storage.
+- **Network worker** — auth, catalogue requests, marks, image fetch, JPEG
+  decode, poster pack I/O, WireGuard/lwIP service and log flushing. One
+  in-flight catalogue request at a time; image jobs are bounded by a 32-entry
+  queue.
+- **System dialogs** — the PSP utility handles OSK/netconf rendering; the app
+  polls once per frame and does not open a GU frame while they are visible.
+- **Video thread** — owns the Media Engine: consumes the AVC sample ring, calls
+  `sceMpegGetAvcNalAu`/`sceMpegAvcDecode` and publishes the latest frame. The
+  UI only blits it.
+- **Audio thread** — consumes the AAC ring, decodes with `sceAudiocodec` and
+  submits chunks to `sceAudio` with the volume boost applied.
+
+No mutex is held across I/O. Worker shutdown is a stop flag + semaphore + bounded
+thread join (8 s); the poster pack is flushed after each put and at shutdown, so a
+forced exit does not lose the index. If the
+join expires the process exits and the kernel reclaims the thread.
+
+## Visual style
+
+The shell keeps the same layout metrics but uses a glassy, PS3-inspired
+surface: a still vertical background gradient, rounded panels and
+buttons with a top highlight and bottom shade, a cyan/teal accent per theme,
+and a pulsing focus glow on cards, chips and buttons.
+
+Navigation uses short, cheap transitions (no per-frame allocation):
+
+| Motion | Duration |
+|---|---|
+| Library one-row slide | 120 ms |
+| List focus highlight slide | 90 ms |
+| Settings tab pill / focus row | 140 / 90 ms |
+| Menu pop-in (sort, filter, tracks) | 140 ms |
+| Page fade-in and header accent sweep | 160 / 180 ms |
+
+All animations are time-based (`port_now_ms`) and run inside the normal frame
+loop.
+
+Focused posters keep their artwork untouched: the glow is drawn as a frame
+around the card (pulsing smoothly from `ui_focus_pulse`, which rises and falls
+instead of snapping back), never as a translucent wash over the image.
+
+Controller prompts use a separate baked 4×4 icon atlas: blue Cross, red Circle,
+pink Square and green Triangle keycaps, plus L/R keycaps, long labelled
+SELECT/START ovals and d-pad art.  The atlas is drawn in its own colours rather
+than tinted by the footer text.  The footer is 24 px tall; SELECT/START are
+drawn at 24 px and the other prompts at 18 px.
+
+## Credential storage
+
+`base/secret.c` owns the only credentials the app persists: the account
+password and the Jellyfin access token. `settings.txt` is now preferences only.
+
+```
+settings.txt.secrets
+  "PFSC" | version 1 | flags | reserved        (8 bytes, used as AEAD data)
+  nonce[24] | mac[16] | ciphertext              (XChaCha20-Poly1305)
+  plaintext: password \0 token \0
+```
+
+- Key: `BLAKE2b_keyed(hardware id, "aglantha credential key v1")`, 32 bytes.
+  The port exposes the identity via `port_hw_id`; the PSP implementation reads
+  the WLAN MAC with `sceWlanGetEtherAddr` (loading the network modules if they
+  are not up yet), the host port uses a fixed id that tests can override.
+- Nonce: 24 random bytes per write from `port_random_bytes`; every save rewrites
+  the whole file atomically, so nonces never repeat for a given key.
+- The 8-byte header is authenticated as associated data, and the Poly1305 tag
+  rejects edits and files sealed on another console (`PF_E_AUTH`).
+- Storage errors do not fail the settings save: the app logs the problem, keeps
+  the session in RAM, and simply asks for the password next boot.
+- `settings_load` migrates a `password=`/`token=` pair found in an older
+  `settings.txt` into the sealed file and rewrites the text file without them.
+
+Threat model, stated plainly: this stops a Memory Stick being read in a PC or
+copied between consoles from revealing the password, and detects tampering. It
+does not protect against someone running code on the console that owns the
+key, and the MAC is readable by any homebrew.
+
+## List view
+
+List rows keep fixed columns so metadata lines up: year, certificate, runtime
+and community score are right-aligned against anchors that are recomputed from
+the current UI scale (`text_width` of the widest sample), with the watched tick
+and favourite star in their own slots at the far right. The title is clipped
+before the year column's left edge, and an episode/season subtitle follows the
+title when it fits. A selected title that does not fit scrolls left after a
+short pause (`title_at`, 36 px/s) inside a clip box, so it never runs under the
+metadata; other rows are ellipsized.
+
+## Detail pages
+
+Movies, episodes, series and seasons share `PAGE_DETAIL` but not one layout:
+
+- **Series**: a compact hero (poster, title, meta, one-line overview), Play
+  Next, Watched and Favourite, then a horizontal row of season posters with
+  names. Down moves from the buttons to the row, Left/Right scroll it, Cross
+  opens the season. Play Next asks `api_play_next`, which returns the series
+  next-up episode and falls back to the first episode in index order.
+- **Season**: the same hero, Play Next (first unwatched episode in the season),
+  Watched and Favourite, then the episode list: `S1E3`, title, saved progress
+  and a watched tick, five rows visible and scrolled by the D-pad. Cross opens
+  the episode page.
+- **Movie / episode**: the original layout; Play/Resume, Watched, Favourite and
+  optional audio/subtitle rows.
+
+## Playback seam
+
+`NW_JOB_PLAYBACK` resolves a stream before the player page draws: PlaybackInfo
+with the PSP device profile, then a transcode URL and play session. The worker
+fetches the HLS playlist and fMP4 segments, the muxer builds PSMF decode
+windows, and `port_video.h` hands them to the Media Engine thread; audio takes a
+separate AAC ring. `docs/PLAYBACK.md` covers the fMP4/PSMF details. PlaybackInfo
+also carries the media source's audio and subtitle tracks, which the player OSD
+uses without reloading the detail page.
+
+## Player OSD
+
+The player owns the screen. Triangle/Start/Select raises a bottom transport
+deck: title, `current / total`, a seek rail with the buffered range, the
+−30/−10/play/+10/+30 buttons, and Subtitles and Video buttons. While the film
+plays the deck hides after four seconds of inactivity; pause, seeking and an
+open panel keep it visible. L/R always seek 30 seconds; Left/Right seek 10
+seconds when the deck is down and move focus when it is up.
+
+Subtitles opens a panel over the running film. Text tracks are fetched as cues
+and switched live; Off and another text track do not reload the stream. Size,
+position, outline, background and 100 ms delay steps are live. Server burn-in
+and bitmap tracks need a restart because the subtitles are part of the video.
+
+Video & audio stages stream quality (the transcode bitrate), audio track,
+RAM/SD buffering and cache size. Pending changes are applied when the panel is
+closed, or immediately from the **Apply & restart** row; Square discards them.
+The restart stores the displayed position and pause state, asks PlaybackInfo
+again and resumes at the same point. Seek repeat and **Volume boost** (digital
+gain on the decoded PCM, Off..+18 dB) apply live; Up/Down change the boost by
+3 dB while playing and the deck shows the level. Playback info shows stream
+mode, resolution, bitrate, buffer-ahead, audio and subtitle mode, FPS/frame
+count and Wi-Fi/VPN state. Square toggles text subtitles directly; when the
+active track is server burn-in it performs the restart instead.
+
+Seasons and episodes are fetched as child lists with
+`SortBy=ParentIndexNumber,IndexNumber` (`API_SORT_INDEX`) so they keep Jellyfin's
+order rather than the library sort, and are not affected by the library filter.
+`PF_SEASON_ITEMS` and `PF_EPISODE_ITEMS` bound the two buffers; a very long
+season shows the first 64 episodes.
+
+`a->detail` and `a->list` are shared one-deep caches, so a view that asks for a
+different item drops the old data first (`app_load_detail` compares the page id,
+`app_open_library` clears the grid) and the page shows its loading panel until
+the matching response arrives. `app_pop` reloads a detail page when its item is
+no longer the loaded one (show -> season -> back) and re-requests the matching
+child list. Selecting the
+description unfocuses the action buttons, and Circle clears that focus (or
+closes the popup) before it leaves the page.
+
+Square/Triangle act on the focused item: an episode in the season list, a
+season in the show's row, otherwise the page's own item. The Watched button
+(Circle row action) still marks the whole show/season, and the local rows
+mirror Jellyfin's cascade so they update immediately.
+
+Every detail page can select its description with Up from the action row.
+Cross opens a full-height popup (the whole `PF_OVERVIEW_MAX` text) with Up/Down
+scrolling via `text_draw_wrapped_from`/`text_wrap_count`; Circle closes it and
+then clears the focus before leaving the page.
+
+## Status bar
+
+`ui_header` is 24 px tall and draws the page title on the left and optional
+context on the right (library range, server name); both, and the VPN chip label,
+sit on the same computed baseline. The app sets `ui_status_vpn` once per frame
+from the worker stats, cached by the two-second network poll: a 32×24 chip with
+a green dot when the tunnel is up, amber when enabled but not connected, red on
+error, and nothing when the VPN is off. The chip's width is reserved from the
+right-hand text and from the title ellipsis budget.
+
+## Data flow
+
+```
+input -> app pages -> request ids -> worker queue
+                         |                 |
+                         |          Jellyfin HTTP / JPEG / pack
+                         |                 |
+                         +<--- bounded results + image events
+texture upload <- ready image slots (128×256 poster, 512×256 backdrop)
+```
+
+The UI keeps 27 poster texture slots and one backdrop slot, enough to fill any
+of the Default 6×2, Small 8×2 or Extra small 9×3 grids without reloading. Each
+slot has a cache key
+(`imageId:tag:kind`). A slot is requested once; a failed slot cools down for
+15 s before retrying, so a slow/unsupported image cannot flood the worker
+queue. The worker also fails image jobs immediately when its queue is full,
+which releases the UI slot.
+
+The System tab has Default/Small/Extra small UI sizes. Text is drawn from the
+same bitmap atlas at 1/1, 4/5 or 2/3 scale (with linear filtering when reduced);
+layout metrics shrink with it:
+
+| | Default | Small | Extra small |
+| --- | --- | --- | --- |
+| Text scale | 1.0 | 0.8 | 0.67 |
+| Settings rows | 24 px | 19 px | 17 px |
+| Library grid | 6×2 | 8×2 | 9×3 (8×3 with titles) |
+| Library list (one per row) | 8 rows | 10 rows | 11 rows |
+| Home rail cards | 76×104 | 64×96 | 52×78 |
+
+The Library tab also has a **Library titles** switch. When on (default), each
+library poster gets a one-line ellipsized title underneath and the grid reserves
+space for it (Extra small switches from 9×3 to 8×3); off restores the compact
+poster-only grid.
+
+**Library view** switches between Grid and a one-row-per-item List. List rows
+show a small poster, the title, and a right-aligned subtitle or metadata line
+(year/rating/runtime/score), with watched/favourite marks and a progress bar.
+The visible size follows the UI size (8/9/10 rows).
+
+Both views scroll through a 96-item window. Moving past the top or bottom
+visible row moves the viewport by one row and starts a 120 ms pixel slide;
+holding the d-pad accumulates the slide so motion stays continuous. Before the
+viewport reaches the window edge, the worker fetches another 96-item slice that
+still covers the visible items. A slice is only accepted if it covers the
+current viewport, so a fetch never makes the list jump. First and last items
+simply stop the viewport.
+
+List mode always animates. Grid mode slides at Default and Small; Extra small
+already uses 24–27 of the 27 poster textures, so it snaps by one row instead of
+needing a whole extra row of textures. It still scrolls continuously, just
+without the 120 ms tween.
+
+All modes use the 27 poster slots. Home-rail titles wrap to two lines before
+clipping, and the detail action buttons/track popups shrink their heights and
+widths with the selected size so the scaled text stays centred and grouped.
+
+Jellyfin is asked for images at the on-device size (`maxWidth/maxHeight`,
+128×192 posters and 480×256 backdrops), so originals are never downloaded.
+They are decoded, scaled to exactly that size and stored as 16-bit RGB565
+(48 KB per poster, 240 KB per backdrop); no original-resolution copy is kept.
+On the PSP, GU_PSM_5650 stores BGR565, handled by `port_image_rgb565`.
+
+Decoded thumbnails and backdrops live in `cache/posters.pak`, a single
+append-only file keyed by id + tag + kind with CRC checking and LRU compaction.
+The index holds up to 2048 entries and the cache setting selects 4–128 MB
+(default 32 MB), so browsing a large library does not re-download unchanged
+artwork. The texture slots are only the display window into that store.
+
+## Memory
+
+The PSP build caps the user heap at 6 MB (`PSP_HEAP_SIZE_KB(6144)`) and sizes the
+decode window from whatever is free. Measured on a PSP-3000 (6.61, ARK-5):
+
+| Point | Value |
+|---|---|
+| free after boot | 11.7 MB (largest block 11.7 MB) |
+| heap after boot | 719 KB |
+| free after browsing | 10.9 MB |
+| free after a film played | 8.2–8.4 MB |
+| heap peak while playing | 5.5 MB |
+| decode window | 2.5 MB when free RAM is under 13 MB |
+| framebuffers | 2 × 512×272×565 = 557 KB VRAM |
+
+`docs/VALIDATION.md` records the run notes. The app logs free/largest block and
+heap peak at boot and exit when logging is on. Frame stats stay in memory for
+the diagnostics page, so an idle app does not write to the card.
+
+## Navigation and state
+
+A fixed page stack owns navigation. Each page has bounded lists (`HomeData` 4×16
+items, `ListData` 96, one `ItemDetail`, `PF_SEASON_ITEMS` 24 and
+`PF_EPISODE_ITEMS` 64 for the detail lists). Results carry request ids; stale
+results
+are discarded. Session events update the token and preferences on the UI thread.
+Settings are saved atomically at most every 500 ms and on exit.
+
+## WireGuard and lwIP
+
+`vpn/` contains a multi-peer WireGuard engine implemented from the public
+WireGuard protocol:
+
+- `wg_crypto.c` — BLAKE2s HKDF/MAC, X25519, ChaCha20-Poly1305,
+  XChaCha20-Poly1305 (cookies), base64 and entropy
+- `wg_config.c` — full `.conf` parser: multiple peers, multiple interface
+  addresses, DNS, MTU, ListenPort, AllowedIPs and the wg-quick options that are
+  meaningless on a PSP
+- `wg.c` — Noise IKpsk2 handshake, cookie replies/MAC2, 2048-bit replay window,
+  previous/current keypairs, transport padding, per-peer timers, keepalive,
+  roaming, ingress AllowedIPs filtering and statistics
+- `vpn_net.c` — lwIP netif, DNS, raw TCP client, link reset and the `pf_net`
+  transport
+
+The VPN screens live in `page/page_vpn.c`: status, peers, traffic and config.
+
+A configured `network_profile` connects the matching PSP APCTL profile on
+startup instead of opening the network-selection dialog. When the dialog is
+used (`network_profile=0`), the active connection is matched back to its slot
+with `sceUtilityGetNetParam` (profile name, then SSID) and that slot is saved,
+so the next launch connects it directly.
+
+`sceUtilityNetconfInitStart` fails while APCTL is connected, so the Network
+entries ask before opening it and drop the link first. The slot that was
+connected is remembered, and if the dialog closes without a new connection the
+app reconnects that slot, so cancelling the dialog leaves the console online.
+
+The handshake is rate-limited and jittered. A rekey keeps the previous key
+until the session expiry time rather than destroying a working tunnel. The
+engine is single-owner: the worker services lwIP and UDP, and the UI receives a
+lock-protected snapshot. A request waits only a short time for the tunnel; the
+worker continues the handshake in the background and the UI can retry when the
+tunnel comes up.
+
+The lwIP netif is an IP (not Ethernet) interface with MTU from the config. lwIP
+uses a larger TCP window and pbuf pool for Jellyfin streaming. The PSP UDP
+socket requests larger receive/send buffers, and the port resets the tunnel when
+APCTL reports that Wi-Fi has returned. `vpn.state.a`/`vpn.state.b` store a
+TAI64N *ceiling* in alternating slots: every timestamp sent is below the saved
+value, and the ceiling is extended a few minutes ahead before a packet can
+cross it. A battery pull or forced exit therefore cannot replay a timestamp,
+even though the client only writes to the Memory Stick every few minutes. On
+startup the first handshake begins above the saved ceiling; WireGuard accepts
+future timestamps, and the probe on retries repairs a ceiling that is somehow
+behind the server. A reset PSP RTC is handled the same way: the persisted
+ceiling keeps the value monotonic.
+
+The PSP still has no hardware CSPRNG and no user-mode system-wide VPN. The
+private key and PSK live in clear text in `wireguard.conf`; use a dedicated
+peer and revoke it if the card is lost. Outer IPv6 endpoints are unavailable
+because `sceNetInet` has no `AF_INET6`; the current lwIP build routes IPv4 only.
+
+## Device profile
+
+`jelly/playback.c` builds the PSP device profile (H.264 baseline, 480×272,
+AAC stereo 44.1 kHz, HLS fMP4), the playback-info/report/active-encoding URLs
+and the transcode URL. `jelly/parse.c` parses the same `MediaStreams` array for
+both the detail page and PlaybackInfo, so the player OSD can list tracks from
+the authoritative media source.

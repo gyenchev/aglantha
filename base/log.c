@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "base/log.h"
+#include "port/port.h"
+
+#include <stdarg.h>
+
+#define LOG_BUF_CAP 8192
+#define LOG_RING_CAP 4096
+
+static char   g_path[256];
+static int    g_enabled;
+static int    g_fd = -1;
+static char   g_buf[LOG_BUF_CAP];
+static size_t g_len;
+static int    g_dropped;
+static char   g_ring[LOG_RING_CAP];
+static size_t g_ring_len;
+static size_t g_ring_pos;
+/* The worker, audio and main threads all log; without this the shared buffer
+ * loses or interleaves lines. */
+static PortMutex *g_lock;
+
+static void lock_log(void)
+{
+    if (!g_lock) port_mutex_init(&g_lock);
+    if (g_lock) port_mutex_lock(g_lock);
+}
+
+static void unlock_log(void)
+{
+    if (g_lock) port_mutex_unlock(g_lock);
+}
+
+static void flush_locked(void);
+
+void pf_log_init(const char *path, int enabled)
+{
+    lock_log();
+    pf_strlcpy(g_path, path ? path : "", sizeof(g_path));
+    g_enabled = enabled ? 1 : 0;
+    g_len = 0;
+    g_dropped = 0;
+    g_ring_len = g_ring_pos = 0;
+    if (g_fd >= 0) { port_fs_close(g_fd); g_fd = -1; }
+    unlock_log();
+}
+
+void pf_log_set_enabled(int enabled)
+{
+    lock_log();
+    if (!enabled) {
+        flush_locked();
+        if (g_fd >= 0) { port_fs_close(g_fd); g_fd = -1; }
+    }
+    g_enabled = enabled ? 1 : 0;
+    unlock_log();
+}
+
+int pf_log_enabled(void)
+{
+    int enabled;
+    lock_log();
+    enabled = g_enabled;
+    unlock_log();
+    return enabled;
+}
+
+static void ring_add(const char *text, size_t len)
+{
+    size_t i;
+    for (i = 0; i < len; i++) {
+        g_ring[g_ring_pos] = text[i];
+        g_ring_pos = (g_ring_pos + 1) % LOG_RING_CAP;
+        if (g_ring_len < LOG_RING_CAP) g_ring_len++;
+    }
+}
+
+static void open_if_needed(void)
+{
+    if (g_fd >= 0 || !g_enabled || !g_path[0]) return;
+    g_fd = port_fs_open(g_path, PORT_OPEN_WRITE | PORT_OPEN_CREATE | PORT_OPEN_APPEND, 0644);
+}
+
+static void flush_locked(void)
+{
+    if (g_fd < 0 || g_len == 0) { g_len = 0; return; }
+    if (port_fs_write(g_fd, g_buf, (int)g_len) != (int)g_len) {
+        g_dropped++;
+        port_fs_close(g_fd);
+        g_fd = -1;
+    }
+    g_len = 0;
+}
+
+void pf_log_flush(void)
+{
+    lock_log();
+    flush_locked();
+    unlock_log();
+}
+
+void pf_log_close(void)
+{
+    lock_log();
+    flush_locked();
+    if (g_fd >= 0) { port_fs_close(g_fd); g_fd = -1; }
+    unlock_log();
+}
+
+void pf_logf(const char *fmt, ...)
+{
+    char line[512];
+    int n;
+    uint32_t ms;
+    va_list ap;
+    size_t need;
+
+    lock_log();
+    ms = port_now_ms();
+    n = snprintf(line, sizeof(line), "[%u.%03u] ", (unsigned)(ms / 1000u), (unsigned)(ms % 1000u));
+    if (n < 0) { unlock_log(); return; }
+    va_start(ap, fmt);
+    vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
+    va_end(ap);
+    n = (int)strlen(line);
+    if (n < (int)sizeof(line) - 1) {
+        line[n++] = '\n';
+        line[n] = 0;
+    }
+    ring_add(line, (size_t)n);
+    if (!g_enabled) { unlock_log(); return; }
+    open_if_needed();
+    if (g_fd < 0) { unlock_log(); return; }
+    need = (size_t)n;
+    if (g_len + need > sizeof(g_buf)) flush_locked();
+    if (need > sizeof(g_buf)) { unlock_log(); return; }
+    memcpy(g_buf + g_len, line, need);
+    g_len += need;
+    unlock_log();
+}
+
+void pf_log_ring(char *out, size_t cap)
+{
+    size_t i;
+    if (!out || cap == 0) return;
+    lock_log();
+    if (g_ring_len < cap) cap = g_ring_len;
+    for (i = 0; i < cap; i++) {
+        size_t idx = (g_ring_pos + LOG_RING_CAP - g_ring_len + i) % LOG_RING_CAP;
+        out[i] = g_ring[idx];
+    }
+    out[cap] = 0;
+    unlock_log();
+}
+
+int pf_log_dropped(void)
+{
+    int dropped;
+    lock_log();
+    dropped = g_dropped;
+    unlock_log();
+    return dropped;
+}

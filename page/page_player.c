@@ -1,0 +1,1235 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "page/page.h"
+#include "base/log.h"
+#include "view/widget.h"
+#include "view/buttons.h"
+#include "view/font.h"
+#include "view/text.h"
+#include "port/port.h"
+
+/* The transport deck sits on the bottom edge, so the film keeps the rest of
+ * the screen.  Subtitles shift above it while it is visible. */
+#define OSD_H       88
+#define OSD_Y       (PORT_SCREEN_H - OSD_H)
+
+#define PANEL_X     36
+#define PANEL_Y     24
+#define PANEL_W     (PORT_SCREEN_W - 72)
+#define PANEL_H     224
+#define PANEL_ROW_H 20
+#define PANEL_ROWS_Y (PANEL_Y + 30)
+
+#define OSD_HIDE_MS 4000
+#define BOOST_HINT_MS 2000
+
+enum {
+    SROW_TRACK = 0,
+    SROW_RENDER,
+    SROW_SIZE,
+    SROW_POS,
+    SROW_OUTLINE,
+    SROW_BG,
+    SROW_DELAY,
+    SROW_RESET,
+    SROW_COUNT
+};
+
+enum {
+    VROW_QUALITY = 0,
+    VROW_AUDIO,
+    VROW_BOOST,
+    VROW_BUFFER,
+    VROW_CACHE,
+    VROW_SEEK,
+    VROW_INFO,
+    VROW_APPLY,
+    VROW_COUNT
+};
+
+static const int bitrates[] = { 300, 500, 700, 1000, 1500, 2000, 2800, 3500 };
+static const int video_cache_sizes[] = { 128, 256, 512, 1024, 2048 };
+static const int seek_repeat_values[] = { 0, 100, 150, 200, 300, 500 };
+
+/* ------------------------------------------------------- osd icon helpers */
+/* Filled triangle: dir > 0 points right, dir < 0 points left. */
+static void osd_triangle(int x, int y, int w, int h, int dir, uint16_t color)
+{
+    int i, half = (h + 1) / 2;
+    for (i = 0; i < h; i++) {
+        int t = i < half ? i : h - 1 - i;
+        int span = (t + 1) * w / half;
+        if (span < 1) span = 1;
+        if (dir > 0) port_rect(x, y + i, span, 1, color);
+        else port_rect(x + w - span, y + i, span, 1, color);
+    }
+}
+
+/* sel: PF_OSD_REW30 .. PF_OSD_FWD30. */
+static void osd_transport_icon(int sel, int cx, int cy, int paused,
+                               uint16_t color)
+{
+    int h = 14, w = 9, i;
+    switch (sel) {
+    case PF_OSD_REW30:
+    case PF_OSD_FWD30:
+        for (i = 0; i < 2; i++)
+            osd_triangle(cx - 10 + i * 10, cy - h / 2, 8, h,
+                         sel == PF_OSD_REW30 ? -1 : 1, color);
+        break;
+    case PF_OSD_REW10:
+    case PF_OSD_FWD10:
+        osd_triangle(cx - 4, cy - h / 2, w, h,
+                     sel == PF_OSD_REW10 ? -1 : 1, color);
+        break;
+    default:
+        if (paused) {
+            osd_triangle(cx - 4, cy - h / 2, 10, h, 1, color);
+        } else {
+            port_rect(cx - 7, cy - h / 2, 5, h, color);
+            port_rect(cx + 2, cy - h / 2, 5, h, color);
+        }
+        break;
+    }
+}
+
+static void osd_subs_icon(int x, int y, uint16_t color)
+{
+    int i;
+    port_rect(x, y, 16, 1, color);
+    port_rect(x, y + 11, 16, 1, color);
+    port_rect(x, y, 1, 12, color);
+    port_rect(x + 15, y, 1, 12, color);
+    for (i = 0; i < 2; i++) {
+        port_rect(x + 4, y + 4 + i * 3, 8, 1, color);
+    }
+}
+
+/* Three sliders: the video/audio settings button. */
+static void osd_video_icon(int x, int y, uint16_t color)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        port_rect(x, y + i * 5 + 2, 16, 1, color);
+        port_rect(x + 4 + i * 4, y + i * 5, 3, 5, color);
+    }
+}
+
+static void clock_text(char *buf, size_t cap, long long ticks)
+{
+    long long s = ticks / 10000000LL;
+    int h, m, sec;
+    if (s < 0) s = 0;
+    h = (int)(s / 3600);
+    m = (int)((s / 60) % 60);
+    sec = (int)(s % 60);
+    if (h > 0) snprintf(buf, cap, "%d:%02d:%02d", h, m, sec);
+    else snprintf(buf, cap, "%02d:%02d", m, sec);
+}
+
+/* ------------------------------------------------------ track/menu helpers */
+
+static const char *bitrate_name(int kbps)
+{
+    if (kbps <= 500) return "Low";
+    if (kbps <= 1000) return "Medium";
+    if (kbps <= 2000) return "High";
+    return "Max";
+}
+
+static void sub_choice_label(const App *a, int index, char *buf, size_t cap)
+{
+    const Track *t;
+    if (index == -1) {
+        snprintf(buf, cap, "Off");
+        return;
+    }
+    if (index == -2) {
+        snprintf(buf, cap, "Auto (server)");
+        return;
+    }
+    t = app_player_track(a, 1, index);
+    if (!t) {
+        snprintf(buf, cap, "Track %d", index);
+        return;
+    }
+    track_label(t, 1, buf, cap);
+    if (t->codec[0]) {
+        size_t n = strlen(buf);
+        snprintf(buf + n, cap - n, " · %s%s", t->codec,
+                 track_is_text_subtitle(t) ? "" : " (image)");
+    } else if (!track_is_text_subtitle(t)) {
+        size_t n = strlen(buf);
+        snprintf(buf + n, cap - n, " (image)");
+    }
+}
+
+static void audio_choice_label(const App *a, int index, char *buf, size_t cap)
+{
+    const Track *t;
+    if (index == -2) {
+        snprintf(buf, cap, "Auto (server)");
+        return;
+    }
+    t = app_player_track(a, 0, index);
+    if (!t) {
+        snprintf(buf, cap, "Track %d", index);
+        return;
+    }
+    track_label(t, 0, buf, cap);
+    if (t->codec[0]) {
+        size_t n = strlen(buf);
+        snprintf(buf + n, cap - n, " · %s", t->codec);
+    }
+}
+
+static int sub_choices(const App *a, int *out, int cap)
+{
+    const Track *tracks;
+    int n = 0, count = 0, i;
+    tracks = app_player_tracks(a, &count);
+    if (n < cap) out[n++] = -1;
+    if (n < cap) out[n++] = -2;
+    for (i = 0; i < count && n < cap; i++)
+        if (tracks[i].type == 1) out[n++] = tracks[i].index;
+    return n;
+}
+
+static int audio_choices(const App *a, int *out, int cap)
+{
+    const Track *tracks;
+    int n = 0, count = 0, i;
+    tracks = app_player_tracks(a, &count);
+    if (n < cap) out[n++] = -2;
+    for (i = 0; i < count && n < cap; i++)
+        if (tracks[i].type == 0) out[n++] = tracks[i].index;
+    return n;
+}
+
+static int choice_pos(const int *values, int count, int value)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (values[i] == value) return i;
+    return -1;
+}
+
+static int cycle_value(int value, const int *values, int count, int dir)
+{
+    int pos = choice_pos(values, count, value);
+    if (count <= 0) return value;
+    if (pos < 0) pos = 0;
+    else pos = (pos + dir + count) % count;
+    return values[pos];
+}
+
+static void cycle_index(int *value, int count, int dir)
+{
+    if (count <= 0) return;
+    *value = (*value + dir + count) % count;
+}
+
+static void player_title(const App *a, char *buf, size_t cap)
+{
+    const Item *it = &a->player_item;
+    if (it->type == PF_ITEM_EPISODE && it->series_name[0])
+        snprintf(buf, cap, "%s · S%dE%d%s%s", it->series_name,
+                 it->season_number, it->episode_number,
+                 it->name[0] ? " · " : "", it->name);
+    else
+        snprintf(buf, cap, "%s", it->name[0] ? it->name : "Playback");
+}
+
+static void osd_label(const App *a, char *buf, size_t cap)
+{
+    int sub;
+    switch (a->video_osd_sel) {
+    case PF_OSD_REW30: snprintf(buf, cap, "Back 30 seconds"); break;
+    case PF_OSD_REW10: snprintf(buf, cap, "Back 10 seconds"); break;
+    case PF_OSD_PLAY:
+        snprintf(buf, cap, "%s", a->video_paused ? "Resume" : "Pause");
+        break;
+    case PF_OSD_FWD10: snprintf(buf, cap, "Forward 10 seconds"); break;
+    case PF_OSD_FWD30: snprintf(buf, cap, "Forward 30 seconds"); break;
+    case PF_OSD_SUBS:
+        sub = app_player_active_sub(a);
+        {
+            char val[64];
+            sub_choice_label(a, sub, val, sizeof(val));
+            snprintf(buf, cap, "Subtitles: %s", val);
+        }
+        break;
+    case PF_OSD_VIDEO:
+        snprintf(buf, cap, "Video: %d kbps", a->cfg.bitrate_kbps);
+        break;
+    default: buf[0] = 0; break;
+    }
+}
+
+/* ----------------------------------------------------------- osd drawing */
+
+static void draw_seek_rail(const App *a, const Theme *t, long long pos,
+                           long long total)
+{
+    int rail_x = 12, rail_w = PORT_SCREEN_W - 24;
+    int rail_y = OSD_Y + 20;
+    int pct = total > 0 ? (int)(pos * 100 / total) : 0;
+
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    port_rect(rail_x, rail_y, rail_w, 4, t->bar_bg);
+    if (a->buffer_valid && total > 0) {
+        long long b0 = a->buffer_start_ticks;
+        long long b1 = a->buffer_end_ticks;
+        if (b0 < 0) b0 = 0;
+        if (b1 > total) b1 = total;
+        if (b1 > b0) {
+            int bx = rail_x + (int)((long long)rail_w * b0 / total);
+            int bw = (int)((long long)rail_w * (b1 - b0) / total);
+            if (bw < 1) bw = 1;
+            port_rect(bx, rail_y, bw, 4, ui_mix(t->panel_hi, t->text, 2, 5));
+        }
+    }
+    if (pct > 0)
+        port_rect(rail_x, rail_y, rail_w * pct / 100, 4, t->accent);
+    {
+        int px = rail_x + rail_w * pct / 100;
+        if (px > rail_x + rail_w - 2) px = rail_x + rail_w - 2;
+        port_rect(px - 2, rail_y - 3, 5, 10, t->text);
+    }
+}
+
+static void draw_deck(App *a, const Theme *t)
+{
+    long long pos = app_video_position_ticks(a);
+    long long total = a->player_item.runtime_ticks;
+    char title[220], cur[24], tot[24], label[96], hints[96];
+    int i;
+
+    port_rect_alpha(0, OSD_Y, PORT_SCREEN_W, OSD_H, t->bg, 222);
+    port_rect(0, OSD_Y, PORT_SCREEN_W, 1,
+              ui_mix(t->accent_dim, t->bg, 1, 3));
+
+    player_title(a, title, sizeof(title));
+    text_draw_max(12, OSD_Y + 4, title, 1, t->text, 300);
+    clock_text(cur, sizeof(cur), pos);
+    clock_text(tot, sizeof(tot), total);
+    if (total > 0)
+        snprintf(title, sizeof(title), "%s / %s", cur, tot);
+    else
+        snprintf(title, sizeof(title), "%s", cur);
+    text_draw(PORT_SCREEN_W - 12 - text_width(title, 1), OSD_Y + 4, title, 1,
+              t->text_dim);
+
+    draw_seek_rail(a, t, pos, total);
+
+    for (i = 0; i < PF_OSD_SUBS; i++) {
+        int bx = 12 + i * 42;
+        int by = OSD_Y + 28;
+        int on = i == a->video_osd_sel;
+        if (on) {
+            ui_round_rect(bx, by, 36, 30, 3,
+                          ui_mix(t->panel_hi, t->accent, 1, 2));
+            port_rect(bx + 5, by + 28, 26, 2, t->accent);
+        } else {
+            ui_round_rect(bx, by, 36, 30, 3,
+                          ui_mix(t->panel, t->panel_hi, 1, 2));
+        }
+        osd_transport_icon(i, bx + 18, by + 14, a->video_paused,
+                           on ? t->text : t->text_dim);
+    }
+
+    port_rect(222, OSD_Y + 32, 1, 22, ui_mix(t->panel, t->text_faint, 1, 3));
+
+    {
+        int bx = 230, by = OSD_Y + 28;
+        int on = a->video_osd_sel == PF_OSD_SUBS;
+        if (on) {
+            ui_round_rect(bx, by, 104, 30, 3,
+                          ui_mix(t->panel_hi, t->accent, 1, 2));
+            port_rect(bx + 6, by + 28, 92, 2, t->accent);
+        } else {
+            ui_round_rect(bx, by, 104, 30, 3,
+                          ui_mix(t->panel, t->panel_hi, 1, 2));
+        }
+        osd_subs_icon(bx + 10, by + 9, on ? t->text : t->text_dim);
+        text_draw(bx + 32, by + 11, "Subtitles", 1,
+                  on ? t->text : t->text_dim);
+        if (app_player_active_sub(a) != -1)
+            port_rect(bx + 94, by + 5, 4, 4, t->good);
+    }
+    {
+        int bx = 342, by = OSD_Y + 28;
+        int on = a->video_osd_sel == PF_OSD_VIDEO;
+        if (on) {
+            ui_round_rect(bx, by, 96, 30, 3,
+                          ui_mix(t->panel_hi, t->accent, 1, 2));
+            port_rect(bx + 6, by + 28, 84, 2, t->accent);
+        } else {
+            ui_round_rect(bx, by, 96, 30, 3,
+                          ui_mix(t->panel, t->panel_hi, 1, 2));
+        }
+        osd_video_icon(bx + 10, by + 9, on ? t->text : t->text_dim);
+        text_draw(bx + 32, by + 11, "Video", 1, on ? t->text : t->text_dim);
+    }
+
+    if (a->video_boost_at &&
+        (int32_t)(port_now_ms() - a->video_boost_at) < BOOST_HINT_MS)
+        snprintf(label, sizeof(label), "Volume %s  (Up/Down)",
+                 settings_boost_name(a->cfg.audio_boost_db));
+    else
+        osd_label(a, label, sizeof(label));
+    text_draw_max(12, OSD_Y + 66, label, 1, t->text_dim, 286);
+    snprintf(hints, sizeof(hints), UI_BTN_CROSS " Select  L/R Seek  "
+             UI_BTN_CIRCLE " Close");
+    text_draw(PORT_SCREEN_W - 12 - text_width(hints, 1), OSD_Y + 66, hints, 1,
+              t->text_faint);
+}
+
+static void draw_osd(App *a, const Theme *t)
+{
+    draw_deck(a, t);
+    if (a->video_seeking)
+        text_draw_center(0, PORT_SCREEN_H / 2 - 4, PORT_SCREEN_W,
+                         "Seeking...", 1, t->text);
+}
+
+/* ---------------------------------------------------------- panel drawing */
+
+static int panel_row_count(const App *a)
+{
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) return SROW_COUNT;
+    if (a->video_osd_panel == PF_OSD_PANEL_VIDEO) return VROW_COUNT;
+    return 0;
+}
+
+static const char *panel_title(const App *a)
+{
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) return "Subtitles";
+    if (a->video_osd_panel == PF_OSD_PANEL_VIDEO) return "Video & audio";
+    return "Playback info";
+}
+
+static void panel_row(const App *a, int row, char *label, size_t lcap,
+                      char *value, size_t vcap, int *kind, int *pending,
+                      int *enabled)
+{
+    *kind = 0;
+    *pending = 0;
+    *enabled = 1;
+
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
+        switch (row) {
+        case SROW_TRACK: {
+            int cur = a->video_pending_sub_set
+                    ? a->video_pending_sub : app_player_active_sub(a);
+            pf_strlcpy(label, "Track", lcap);
+            sub_choice_label(a, cur, value, vcap);
+            *pending = a->video_pending_sub_set;
+            break;
+        }
+        case SROW_RENDER:
+            pf_strlcpy(label, "Render", lcap);
+            pf_strlcpy(value, settings_sub_render_name(a->cfg.sub_render), vcap);
+            *pending = a->cfg.sub_render != a->video_start_sub_render;
+            break;
+        case SROW_SIZE:
+            pf_strlcpy(label, "Size", lcap);
+            pf_strlcpy(value, settings_sub_size_name(a->cfg.sub_size), vcap);
+            break;
+        case SROW_POS:
+            pf_strlcpy(label, "Position", lcap);
+            pf_strlcpy(value, settings_sub_pos_name(a->cfg.sub_position), vcap);
+            break;
+        case SROW_OUTLINE:
+            pf_strlcpy(label, "Outline", lcap);
+            pf_strlcpy(value, a->cfg.sub_outline ? "On" : "Off", vcap);
+            break;
+        case SROW_BG:
+            pf_strlcpy(label, "Background", lcap);
+            pf_strlcpy(value, a->cfg.sub_background ? "On" : "Off", vcap);
+            break;
+        case SROW_DELAY:
+            pf_strlcpy(label, "Delay", lcap);
+            snprintf(value, vcap, "%+d ms", a->cfg.sub_delay_ms);
+            break;
+        default:
+            pf_strlcpy(label, "Reset subtitle style", lcap);
+            value[0] = 0;
+            *kind = 1;
+            break;
+        }
+        return;
+    }
+
+    switch (row) {
+    case VROW_QUALITY:
+        pf_strlcpy(label, "Stream quality", lcap);
+        snprintf(value, vcap, "%s · %d kbps", bitrate_name(a->cfg.bitrate_kbps),
+                 a->cfg.bitrate_kbps);
+        *pending = a->cfg.bitrate_kbps != a->video_start_bitrate;
+        break;
+    case VROW_AUDIO: {
+        int cur = a->video_pending_audio_set
+                ? a->video_pending_audio : app_player_active_audio(a);
+        pf_strlcpy(label, "Audio track", lcap);
+        audio_choice_label(a, cur, value, vcap);
+        *pending = a->video_pending_audio_set;
+        break;
+    }
+    case VROW_BOOST:
+        pf_strlcpy(label, "Volume boost", lcap);
+        pf_strlcpy(value, settings_boost_name(a->cfg.audio_boost_db), vcap);
+        break;
+    case VROW_BUFFER:
+        pf_strlcpy(label, "Buffer", lcap);
+        pf_strlcpy(value, settings_buffer_name(a->cfg.video_buffer), vcap);
+        *pending = a->cfg.video_buffer != a->video_start_buffer;
+        break;
+    case VROW_CACHE:
+        pf_strlcpy(label, "SD cache", lcap);
+        snprintf(value, vcap, "%d MB", a->cfg.video_cache_mb);
+        *pending = a->cfg.video_cache_mb != a->video_start_cache;
+        break;
+    case VROW_SEEK:
+        pf_strlcpy(label, "Seek repeat", lcap);
+        if (a->cfg.seek_repeat_ms > 0)
+            snprintf(value, vcap, "%d ms", a->cfg.seek_repeat_ms);
+        else
+            pf_strlcpy(value, "Off", vcap);
+        break;
+    case VROW_INFO:
+        pf_strlcpy(label, "Playback info", lcap);
+        value[0] = 0;
+        *kind = 1;
+        break;
+    default:
+        pf_strlcpy(label, "Apply & restart", lcap);
+        if (app_player_pending(a)) {
+            char at[24];
+            clock_text(at, sizeof(at), app_video_position_ticks(a));
+            snprintf(value, vcap, "at %s", at);
+        } else {
+            pf_strlcpy(value, "No pending changes", vcap);
+            *enabled = 0;
+        }
+        *kind = 1;
+        break;
+    }
+}
+
+static void panel_line(const Theme *t, int x, int y, int w,
+                       const char *label, const char *value,
+                       uint16_t value_color, int focused)
+{
+    text_draw_max(x + 14, y + 4, label, 1,
+                  focused ? t->text : t->text_dim, 138);
+    text_draw_max(x + 160, y + 4, value, 1, value_color, w - 202);
+}
+
+static void draw_info(App *a, const Theme *t, int x, int y, int w)
+{
+    char value[128];
+    long long pos = app_video_position_ticks(a);
+    long long ahead = 0;
+
+    if (a->buffer_valid && a->buffer_end_ticks > pos)
+        ahead = (a->buffer_end_ticks - pos) / 10000000LL;
+
+    snprintf(value, sizeof(value), "%s · %dx%d · %d.%dM",
+             a->playback.direct ? "Direct play" : "Transcode",
+             a->playback.width, a->playback.height,
+             a->playback.bitrate / 1000000,
+             (a->playback.bitrate % 1000000) / 100000);
+    panel_line(t, x, y, w, "Stream", value, t->text, 0);
+    {
+        int cur = a->video_pending_audio_set
+                ? a->video_pending_audio : app_player_active_audio(a);
+        audio_choice_label(a, cur, value, sizeof(value));
+        panel_line(t, x, y + PANEL_ROW_H, w, "Audio", value, t->text, 0);
+    }
+    {
+        int cur = a->video_pending_sub_set
+                ? a->video_pending_sub : app_player_active_sub(a);
+        size_t n;
+        sub_choice_label(a, cur, value, sizeof(value));
+        n = strlen(value);
+        if (cur >= 0)
+            snprintf(value + n, sizeof(value) - n, " · %s",
+                     a->sub_local_active ? "on device" : "burned in");
+        panel_line(t, x, y + PANEL_ROW_H * 2, w, "Subtitles", value,
+                   cur == -1 ? t->text_dim : t->text, 0);
+    }
+    if (a->buffer_valid) {
+        snprintf(value, sizeof(value), "%lld s ahead", ahead);
+    } else {
+        snprintf(value, sizeof(value), "Buffering...");
+    }
+    panel_line(t, x, y + PANEL_ROW_H * 3, w, "Buffer", value, t->text, 0);
+    snprintf(value, sizeof(value), "%s",
+             a->net_down ? "Wi-Fi lost"
+                         : (a->vpn_enabled
+                            ? (a->vpn_up ? "Wi-Fi · VPN up" : "Wi-Fi · VPN down")
+                            : "Wi-Fi"));
+    panel_line(t, x, y + PANEL_ROW_H * 4, w, "Network", value,
+               a->net_down ? t->bad : t->text, 0);
+    snprintf(value, sizeof(value), "%d fps · %d frames", a->fps,
+             a->video_frames);
+    if (a->cfg.audio_boost_db > 0) {
+        size_t n = strlen(value);
+        snprintf(value + n, sizeof(value) - n, " · %s",
+                 settings_boost_name(a->cfg.audio_boost_db));
+    }
+    panel_line(t, x, y + PANEL_ROW_H * 5, w, "Player", value, t->text_dim, 0);
+}
+
+static void draw_panel(App *a, const Theme *t)
+{
+    int x = PANEL_X, y = PANEL_Y, w = PANEL_W, h = PANEL_H;
+    int count = panel_row_count(a);
+    int focus = a->video_panel_focus;
+    int i;
+
+    port_rect_alpha(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, 0x0000, 150);
+    ui_panel(t, x, y, w, h, t->panel, t->accent);
+    text_draw(x + 14, y + 8, panel_title(a), 1, t->text);
+    text_draw(PORT_SCREEN_W - x - 14 - text_width("Settings", 1), y + 8,
+              "Settings", 1, t->text_faint);
+
+    if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
+        draw_info(a, t, x, PANEL_ROWS_Y, w);
+        text_draw(x + 14, y + h - 18, UI_BTN_CIRCLE " Back", 1, t->text_dim);
+        return;
+    }
+
+    if (focus < 0) focus = 0;
+    if (focus >= count) focus = count - 1;
+    for (i = 0; i < count; i++) {
+        char label[96], value[160];
+        int kind, pending, enabled;
+        int ry = PANEL_ROWS_Y + i * PANEL_ROW_H;
+        int on = i == focus;
+        uint16_t vcol;
+        panel_row(a, i, label, sizeof(label), value, sizeof(value),
+                  &kind, &pending, &enabled);
+        if (on) {
+            ui_gradient_round(x + 6, ry, w - 12, PANEL_ROW_H - 2, 3,
+                              ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
+            port_rect(x + 7, ry + 2, 3, PANEL_ROW_H - 6, t->accent);
+        }
+        vcol = !enabled ? t->text_faint
+                        : (pending ? t->warn : (on ? t->accent : t->text_dim));
+        panel_line(t, x, ry, w, label, value, vcol, on);
+        if (kind == 0)
+            text_draw(x + w - 34, ry + 4, "\xE2\x86\x90 \xE2\x86\x92", 1,
+                      t->text_faint);
+        else if (enabled)
+            text_draw(x + w - 24, ry + 4, "\xE2\x96\xB6", 1,
+                      on ? t->accent : t->text_faint);
+        port_rect(x + 12, ry + PANEL_ROW_H - 1, w - 24, 1,
+                  ui_mix(t->panel, t->panel_hi, 1, 2));
+    }
+    if (app_player_pending(a)) {
+        text_draw(x + 14, y + h - 18, UI_BTN_CROSS " Change  "
+                  UI_BTN_SQUARE " Discard  " UI_BTN_CIRCLE " Back",
+                  1, t->text_dim);
+        text_draw(x + w - 14 - text_width("Restart on close", 1), y + h - 18,
+                  "Restart on close", 1, t->warn);
+    } else {
+        text_draw(x + 14, y + h - 18, UI_BTN_CROSS " Change  "
+                  UI_BTN_CIRCLE " Back", 1, t->text_dim);
+        text_draw(x + w - 14 - text_width("Live changes apply now", 1),
+                  y + h - 18, "Live changes apply now", 1, t->text_faint);
+    }
+}
+
+/* ------------------------------------------------------------ panel input */
+
+static void panel_change(App *a, int row, int dir)
+{
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
+        switch (row) {
+        case SROW_TRACK: {
+            int choices[2 + PF_TRACK_MAX];
+            int n = sub_choices(a, choices, (int)PF_ARRAY_LEN(choices));
+            int cur = a->video_pending_sub_set
+                    ? a->video_pending_sub : app_player_active_sub(a);
+            int pos = choice_pos(choices, n, cur);
+            if (n > 0) {
+                pos = pos < 0 ? 0 : (pos + dir + n) % n;
+                app_player_pick_sub(a, choices[pos]);
+            }
+            break;
+        }
+        case SROW_RENDER:
+            cycle_index(&a->cfg.sub_render, PF_SUB_RENDER_COUNT, dir);
+            a->cfg.dirty = 1;
+            break;
+        case SROW_SIZE:
+            cycle_index(&a->cfg.sub_size, PF_SUB_SIZE_COUNT, dir);
+            a->cfg.dirty = 1;
+            break;
+        case SROW_POS:
+            cycle_index(&a->cfg.sub_position, PF_SUB_POS_COUNT, dir);
+            a->cfg.dirty = 1;
+            break;
+        case SROW_OUTLINE:
+            a->cfg.sub_outline = !a->cfg.sub_outline;
+            a->cfg.dirty = 1;
+            break;
+        case SROW_BG:
+            a->cfg.sub_background = !a->cfg.sub_background;
+            a->cfg.dirty = 1;
+            break;
+        case SROW_DELAY: {
+            int pos = (a->cfg.sub_delay_ms + 2000) / 100;
+            if (pos < 0) pos = 0;
+            if (pos > 40) pos = 40;
+            pos += dir;
+            if (pos < 0) pos = 0;
+            if (pos > 40) pos = 40;
+            a->cfg.sub_delay_ms = -2000 + pos * 100;
+            a->cfg.dirty = 1;
+            break;
+        }
+        default:
+            break;
+        }
+        app_player_prune_pending(a);
+        return;
+    }
+
+    switch (row) {
+    case VROW_QUALITY:
+        a->cfg.bitrate_kbps = cycle_value(a->cfg.bitrate_kbps, bitrates,
+                                          (int)PF_ARRAY_LEN(bitrates), dir);
+        a->cfg.dirty = 1;
+        break;
+    case VROW_AUDIO: {
+        int choices[1 + PF_TRACK_MAX];
+        int n = audio_choices(a, choices, (int)PF_ARRAY_LEN(choices));
+        int cur = a->video_pending_audio_set
+                ? a->video_pending_audio : app_player_active_audio(a);
+        int pos = choice_pos(choices, n, cur);
+        if (n > 0) {
+            pos = pos < 0 ? 0 : (pos + dir + n) % n;
+            app_player_pick_audio(a, choices[pos]);
+        }
+        break;
+    }
+    case VROW_BOOST:
+        a->cfg.audio_boost_db = cycle_value(a->cfg.audio_boost_db,
+                                            pf_audio_boost_steps,
+                                            PF_AUDIO_BOOST_COUNT, dir);
+        a->cfg.dirty = 1;
+        port_audio_set_boost_db(a->cfg.audio_boost_db);
+        break;
+    case VROW_BUFFER:
+        cycle_index(&a->cfg.video_buffer, PF_BUFFER_COUNT, dir);
+        a->cfg.dirty = 1;
+        break;
+    case VROW_CACHE:
+        a->cfg.video_cache_mb = cycle_value(a->cfg.video_cache_mb,
+                                            video_cache_sizes,
+                                            (int)PF_ARRAY_LEN(video_cache_sizes),
+                                            dir);
+        a->cfg.dirty = 1;
+        break;
+    case VROW_SEEK:
+        a->cfg.seek_repeat_ms = cycle_value(a->cfg.seek_repeat_ms,
+                                            seek_repeat_values,
+                                            (int)PF_ARRAY_LEN(seek_repeat_values),
+                                            dir);
+        a->cfg.dirty = 1;
+        break;
+    default:
+        break;
+    }
+    app_player_prune_pending(a);
+}
+
+static void panel_activate(App *a, int row)
+{
+    if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
+        a->video_osd_panel = PF_OSD_PANEL_VIDEO;
+        a->video_panel_focus = VROW_INFO;
+        return;
+    }
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
+        if (row == SROW_RESET) {
+            a->cfg.sub_size = PF_SUB_SIZE_MEDIUM;
+            a->cfg.sub_position = PF_SUB_POS_BOTTOM;
+            a->cfg.sub_outline = 1;
+            a->cfg.sub_background = 0;
+            a->cfg.sub_delay_ms = 0;
+            a->cfg.dirty = 1;
+            app_toast(a, "Subtitle defaults restored", 0);
+            return;
+        }
+        panel_change(a, row, 1);
+        return;
+    }
+    if (row == VROW_INFO) {
+        a->video_osd_panel = PF_OSD_PANEL_INFO;
+        a->video_panel_focus = 0;
+        return;
+    }
+    if (row == VROW_APPLY) {
+        if (app_player_pending(a)) {
+            a->video_osd_panel = PF_OSD_PANEL_NONE;
+            a->video_osd = 0;
+            app_player_apply_pending(a, 1);
+        }
+        return;
+    }
+    panel_change(a, row, 1);
+}
+
+static void panel_close(App *a, int close_deck)
+{
+    int applied = 0;
+    a->video_osd_panel = PF_OSD_PANEL_NONE;
+    if (app_player_pending(a)) {
+        /* Apply on the way out: playing stays clean, paused keeps the deck. */
+        int reopen = close_deck ? 0 : (a->video_paused ? 1 : 0);
+        applied = app_player_apply_pending(a, reopen);
+    }
+    if (close_deck)
+        a->video_osd = 0;
+    else if (!applied)
+        a->video_osd_at = port_now_ms();
+}
+
+static void panel_input(App *a, PfKey key)
+{
+    int count = panel_row_count(a);
+    int focus = a->video_panel_focus;
+
+    if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
+        if (key == PFK_CIRCLE || key == PFK_CROSS || key == PFK_START ||
+            key == PFK_SELECT) {
+            a->video_osd_panel = PF_OSD_PANEL_VIDEO;
+            a->video_panel_focus = VROW_INFO;
+        } else if (key == PFK_TRIANGLE) {
+            a->video_osd_panel = PF_OSD_PANEL_NONE;
+            a->video_osd = 0;
+        }
+        return;
+    }
+
+    if (key == PFK_CIRCLE) {
+        panel_close(a, 0);
+        return;
+    }
+    if (key == PFK_TRIANGLE || key == PFK_START || key == PFK_SELECT) {
+        panel_close(a, 1);
+        return;
+    }
+    if (key == PFK_SQUARE) {
+        if (app_player_pending(a)) {
+            app_player_discard_pending(a);
+            app_toast(a, "Pending changes discarded", 0);
+        }
+        return;
+    }
+    if (count <= 0) return;
+    if (key == PFK_UP) {
+        focus = (focus + count - 1) % count;
+        a->video_panel_focus = focus;
+        return;
+    }
+    if (key == PFK_DOWN) {
+        focus = (focus + 1) % count;
+        a->video_panel_focus = focus;
+        return;
+    }
+    if (key == PFK_LEFT || key == PFK_RIGHT) {
+        panel_change(a, focus, key == PFK_RIGHT ? 1 : -1);
+        return;
+    }
+    if (key == PFK_CROSS) {
+        panel_activate(a, focus);
+        return;
+    }
+}
+
+/* ------------------------------------------------------------- video page */
+
+static void draw_subtitles(App *a, const Theme *t)
+{
+    static const int ox[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+    static const int oy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+    const char *text;
+    int un, ud, num = 1, den = 1;
+    int maxw, line_h, lines, bh, y, bw, i, thick;
+
+    if (!a->subtitle_loaded || !a->sub_local_active)
+        return;
+    if (a->video_seeking) return;
+    text = pf_subtitle_active(&a->subtitle,
+                              app_video_position_ticks(a) / 10000,
+                              a->cfg.sub_delay_ms);
+    if (!text || !text[0]) return;
+
+    switch (a->cfg.sub_size) {
+    case PF_SUB_SIZE_SMALL: num = 3; den = 4; break;
+    case PF_SUB_SIZE_LARGE: num = 5; den = 4; break;
+    case PF_SUB_SIZE_HUGE:  num = 3; den = 2; break;
+    default: break;
+    }
+    text_get_scale(&un, &ud);
+    text_set_scale(num, den);
+
+    maxw = PORT_SCREEN_W - 24;
+    line_h = text_wrap_line_height(1);
+    lines = text_wrap_count(maxw, 1, text);
+    if (lines < 1) lines = 1;
+    if (lines > 4) lines = 4;
+    bh = lines * line_h;
+
+    y = PORT_SCREEN_H - 12 - bh;
+    if (a->video_osd) y -= OSD_H;
+    if (a->cfg.sub_position == PF_SUB_POS_MIDDLE)
+        y = (PORT_SCREEN_H - bh) / 2;
+    else if (a->cfg.sub_position == PF_SUB_POS_TOP)
+        y = 14;
+
+    if (a->cfg.sub_background) {
+        bw = 0;
+        {
+            const char *p = text;
+            while (p && *p) {
+                const char *e = strchr(p, '\n');
+                int w = text_width_n(p, e ? (size_t)(e - p) : strlen(p), 1);
+                if (w > bw) bw = w;
+                if (!e) break;
+                p = e + 1;
+            }
+        }
+        if (bw > maxw) bw = maxw;
+        port_rect_alpha(PORT_SCREEN_W / 2 - bw / 2 - 6, y - 3, bw + 12,
+                        bh + 6, 0x0000, 140);
+    }
+    if (a->cfg.sub_outline) {
+        thick = num >= den + den / 2 ? 2 : 1;
+        for (i = 0; i < 8; i++)
+            text_draw_wrapped_center(ox[i] * thick, y + oy[i] * thick,
+                                     PORT_SCREEN_W, 1, 0x0000, text, 4);
+    }
+    text_draw_wrapped_center(0, y, PORT_SCREEN_W, 1, t->text, text, 4);
+    text_set_scale(un, ud);
+}
+
+static void draw_video(App *a, const Theme *t)
+{
+    const void *frame;
+    int vw = 0, vh = 0, dw = 480, dh = 272, x, y;
+
+    port_rect(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, t->bg);
+    frame = port_video_frame(&vw, &vh);
+    if (frame && vw > 0 && vh > 0) {
+        dh = (int)((long)PORT_SCREEN_W * vh / vw);
+        if (dh > PORT_SCREEN_H) {
+            dh = PORT_SCREEN_H;
+            dw = (int)((long)PORT_SCREEN_H * vw / vh);
+        }
+        x = (PORT_SCREEN_W - dw) / 2;
+        y = (PORT_SCREEN_H - dh) / 2;
+        port_video_draw(x, y, dw, dh);
+    }
+
+    if (a->video_state == 2) draw_subtitles(a, t);
+
+    if (a->video_state == 3) {
+        int w = 220, h = 56;
+        ui_panel(t, (PORT_SCREEN_W - w) / 2, 80, w, h, t->panel, t->accent);
+        text_draw_center((PORT_SCREEN_W - w) / 2, 92, w,
+                         "Playback finished", 1, t->text);
+        text_draw_center((PORT_SCREEN_W - w) / 2, 110, w,
+                         "Press X to play again", 1, t->text_dim);
+    } else if (a->video_state == 4 && a->video_frames > 0) {
+        int w = 340, h = 64;
+        char why[64];
+        text_ellipsize(why, sizeof(why),
+                       a->video_err[0] ? a->video_err : "The network was lost",
+                       320, 1);
+        ui_panel(t, (PORT_SCREEN_W - w) / 2, 80, w, h, t->panel, t->warn);
+        text_draw_center((PORT_SCREEN_W - w) / 2, 92, w,
+                         "Playback interrupted", 1, t->warn);
+        text_draw_center((PORT_SCREEN_W - w) / 2, 110, w, why, 1, t->text_dim);
+        text_draw_center((PORT_SCREEN_W - w) / 2, 126, w,
+                         "Press X to resume", 1, t->text);
+    }
+
+    if (a->video_state == 2 && a->video_osd_panel != PF_OSD_PANEL_NONE)
+        draw_panel(a, t);
+    else if (a->video_state == 2 &&
+             (a->video_osd || a->video_seek_pending || a->video_seeking))
+        draw_osd(a, t);
+    /* No page chrome while a film is running: the picture owns the screen. */
+}
+
+/* ------------------------------------------------------------- page hooks */
+
+void page_player_enter(App *a)
+{
+    Page *p = app_page(a);
+    if (p) p->load = LOADED;
+    pf_logf("player: opened (stream preparation)");
+}
+
+void page_player_tick(App *a)
+{
+    if (!a || a->video_state != 2) return;
+    if (!a->video_osd || a->video_osd_panel != PF_OSD_PANEL_NONE ||
+        a->video_paused || a->video_seeking || a->video_seek_pending)
+        return;
+    if ((int32_t)(port_now_ms() - a->video_osd_at) >= OSD_HIDE_MS)
+        a->video_osd = 0;
+}
+
+void page_player_draw(App *a)
+{
+    const Theme *t = app_theme(a);
+    Page *p = app_page(a);
+    const Item *it = a->player_item.id[0] ? &a->player_item : &a->detail.item;
+    char buf[200];
+    char sub[160];
+    char line[220];
+    int slot;
+
+    if (!p) return;
+    if (a->video_state == 2 || a->video_state == 3 ||
+        (a->video_state == 4 && a->video_frames > 0)) {
+        draw_video(a, t);
+        return;
+    }
+
+    port_rect(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, t->bg);
+    ui_header(t, a->video_restart_pending ? "Applying settings" : "Playback",
+              it->type ? item_type_name(it->type) : "");
+
+    slot = app_poster_slot(a, it, (int)a->frame_no);
+    ui_poster(t, slot, 18, 42, 86, 129, it->name, 0, it->played, it->favorite, 0);
+
+    text_draw_max(118, 40, it->name[0] ? it->name : p->title, 2, t->text, 348);
+    item_subtitle(it, sub, sizeof(sub));
+    if (sub[0]) text_draw_max(118, 68, sub, 1, t->text_dim, 348);
+    item_meta_line(it, buf, sizeof(buf));
+    if (buf[0]) text_draw_max(118, 84, buf, 1, t->text_dim, 348);
+
+    if (a->playback_state == LOADING) {
+        ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+        if (a->video_restart_pending) {
+            text_draw(130, 112, "Applying video settings...", 1, t->accent);
+            clock_text(line, sizeof(line), a->video_restart_ticks);
+            snprintf(buf, sizeof(buf), "Resuming at %s with the new stream.",
+                     line);
+            text_draw_max(130, 130, buf, 1, t->text_dim, 324);
+            text_draw(130, 144, "The film continues from the same point.", 1,
+                      t->text_dim);
+        } else {
+            text_draw(130, 112, "Preparing the stream...", 1, t->accent);
+            text_draw(130, 128, "Asking Jellyfin for a PSP-compatible", 1, t->text_dim);
+            text_draw(130, 142, "H.264/AAC copy at 480x272.", 1, t->text_dim);
+        }
+    } else if (a->video_state == 1) {
+        int pct = a->video_target > 0
+                  ? (int)((long)a->video_ms * 100 / a->video_target) : 0;
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        if (a->subtitle_pending) {
+            ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+            text_draw(130, 112, "Loading subtitles...", 1, t->accent);
+            text_draw(130, 128, "Fetching the selected text track.", 1,
+                      t->text_dim);
+            text_draw(130, 142, "Playback starts next.", 1, t->text_dim);
+        } else {
+            ui_panel(t, 118, 106, 348, 74, t->panel, t->accent);
+            text_draw(130, 112, "Buffering video...", 1, t->accent);
+            snprintf(line, sizeof(line), "%d%%  (%d s of %d s)",
+                     pct, a->video_ms / 1000, a->video_target / 1000);
+            text_draw(130, 130, line, 1, t->text);
+            port_rect(130, 150, 324, 8, t->panel_hi);
+            port_rect(130, 150, 324 * pct / 100, 8, t->accent);
+            text_draw(130, 164, "Segment fetch + stream buffer while you wait.",
+                      1, t->text_dim);
+        }
+    } else if (a->playback_state == LOADED && a->video_state == 0) {
+        ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+        text_draw(130, 112, "Ready.", 1, t->accent);
+    } else if (a->video_state == 4 || a->playback_state == ERROR) {
+        ui_panel(t, 118, 106, 348, 74, t->panel, t->warn);
+        text_draw(130, 112, "Could not start playback", 1, t->warn);
+        text_draw_max(130, 130,
+                      a->video_err[0] ? a->video_err
+                                      : (a->status[0] ? a->status : "Unknown error"),
+                      1, t->text_dim, 324);
+        text_draw(130, 148, "Check the server log, then retry.", 1, t->text_dim);
+    } else {
+        ui_panel(t, 118, 106, 348, 54, t->panel, t->panel_hi);
+        text_draw(130, 112, "No stream prepared.", 1, t->text_dim);
+    }
+
+    {
+        int lines = 2;
+        text_draw_wrapped(118, 190, 348, 1, t->text, it->overview, lines);
+    }
+
+    if (a->video_state == 4 || a->playback_state == ERROR)
+        ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_CIRCLE " Back");
+    else
+        ui_footer2(t, UI_BTN_CIRCLE " Back", UI_BTN_SELECT " Settings");
+}
+
+/* Up/Down act as a quick volume control while a film plays.  The deck is
+ * raised so the new level is visible, and the label line shows it for a
+ * moment instead of the focused button's action. */
+static void player_adjust_boost(App *a, int dir)
+{
+    int db = a->cfg.audio_boost_db + (dir > 0 ? 3 : -3);
+    if (db < 0) db = 0;
+    if (db > 18) db = 18;
+    a->cfg.audio_boost_db = db;
+    a->cfg.dirty = 1;
+    port_audio_set_boost_db(db);
+    a->video_boost_at = port_now_ms();
+    a->video_osd = 1;
+    a->video_osd_at = a->video_boost_at;
+}
+
+void page_player_input(App *a, PfKey key)
+{
+    if (!a) return;
+    if (a->video_state == 2) {
+        long long cur = app_video_position_ticks(a);
+        a->video_osd_at = port_now_ms();
+
+        /* The shoulder buttons keep seeking even while the deck or a panel
+         * has focus; Left/Right belong to the focused control. */
+        if (key == PFK_L) {
+            app_seek_playback(a, cur - 30 * 10000000LL);
+            return;
+        }
+        if (key == PFK_R) {
+            app_seek_playback(a, cur + 30 * 10000000LL);
+            return;
+        }
+
+        if (a->video_osd_panel != PF_OSD_PANEL_NONE) {
+            panel_input(a, key);
+            return;
+        }
+        if (key == PFK_UP || key == PFK_DOWN) {
+            player_adjust_boost(a, key == PFK_UP ? 1 : -1);
+            return;
+        }
+        if (key == PFK_TRIANGLE) {
+            a->video_osd = !a->video_osd;
+            if (a->video_osd) a->video_osd_sel = PF_OSD_PLAY;
+            return;
+        }
+        if (a->video_osd) {
+            if (key == PFK_LEFT) {
+                a->video_boost_at = 0;
+                a->video_osd_sel = (a->video_osd_sel + PF_OSD_COUNT - 1) %
+                                   PF_OSD_COUNT;
+                return;
+            }
+            if (key == PFK_RIGHT) {
+                a->video_boost_at = 0;
+                a->video_osd_sel = (a->video_osd_sel + 1) % PF_OSD_COUNT;
+                return;
+            }
+            if (key == PFK_CIRCLE) {
+                a->video_osd = 0;
+                return;
+            }
+            if (key == PFK_START || key == PFK_SELECT) {
+                a->video_osd = 0;
+                return;
+            }
+            if (key == PFK_SQUARE) {
+                app_player_toggle_subtitles(a);
+                return;
+            }
+            if (key == PFK_CROSS) {
+                a->video_boost_at = 0;
+                switch (a->video_osd_sel) {
+                case PF_OSD_PLAY:
+                    a->video_paused = !a->video_paused;
+                    port_video_pause(a->video_paused);
+                    app_report_progress(a);
+                    a->video_osd_at = port_now_ms();
+                    break;
+                case PF_OSD_REW30:
+                    app_seek_playback(a, cur - 30 * 10000000LL);
+                    break;
+                case PF_OSD_REW10:
+                    app_seek_playback(a, cur - 10 * 10000000LL);
+                    break;
+                case PF_OSD_FWD10:
+                    app_seek_playback(a, cur + 10 * 10000000LL);
+                    break;
+                case PF_OSD_FWD30:
+                    app_seek_playback(a, cur + 30 * 10000000LL);
+                    break;
+                case PF_OSD_SUBS:
+                    a->video_osd_panel = PF_OSD_PANEL_SUBS;
+                    a->video_panel_focus = SROW_TRACK;
+                    break;
+                case PF_OSD_VIDEO:
+                    a->video_osd_panel = PF_OSD_PANEL_VIDEO;
+                    a->video_panel_focus = app_player_pending(a)
+                                         ? VROW_APPLY : VROW_QUALITY;
+                    break;
+                default:
+                    break;
+                }
+                return;
+            }
+            return;
+        }
+
+        if (key == PFK_CROSS) {
+            a->video_paused = !a->video_paused;
+            port_video_pause(a->video_paused);
+            app_report_progress(a);
+            a->video_osd = 1;
+            a->video_osd_sel = PF_OSD_PLAY;
+            return;
+        }
+        if (key == PFK_START || key == PFK_SELECT) {
+            a->video_osd = 1;
+            a->video_osd_sel = PF_OSD_PLAY;
+            return;
+        }
+        if (key == PFK_SQUARE) {
+            app_player_toggle_subtitles(a);
+            return;
+        }
+        if (key == PFK_LEFT) {
+            app_seek_playback(a, cur - 10 * 10000000LL);
+            return;
+        }
+        if (key == PFK_RIGHT) {
+            app_seek_playback(a, cur + 10 * 10000000LL);
+            return;
+        }
+        if (key == PFK_L) {
+            app_seek_playback(a, cur - 30 * 10000000LL);
+            return;
+        }
+        if (key == PFK_R) {
+            app_seek_playback(a, cur + 30 * 10000000LL);
+            return;
+        }
+        return;
+    }
+    if (key == PFK_CROSS &&
+        (a->video_state == 4 || a->playback_state == ERROR ||
+         a->video_state == 3)) {
+        if (a->video_state == 3) a->player_item.position_ticks = 0;
+        app_start_playback(a);
+        return;
+    }
+}

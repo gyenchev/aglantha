@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef VIEW_TEXT_H
+#define VIEW_TEXT_H
+
+#include "base/base.h"
+#include "view/theme.h"
+
+void font_bind_texture(void);
+/* UI text scale as a fraction (1/1, 3/4, 5/8). Applies to every draw. */
+void text_set_scale(int num, int den);
+void text_get_scale(int *num, int *den);
+
+int  text_width(const char *s, int scale);
+int  text_line_height(int scale);
+int  text_wrap_line_height(int scale);
+int  text_width_n(const char *s, size_t n, int scale);
+int  text_draw(int x, int y, const char *s, int scale, uint16_t color);
+/* Draws inside max_w, adding an ellipsis when the text does not fit. */
+int  text_draw_max(int x, int y, const char *s, int scale, uint16_t color, int max_w);
+void text_draw_center(int x, int y, int w, const char *s, int scale, uint16_t color);
+/* Returns the height used.  max_lines <= 0 means unlimited. */
+int  text_draw_wrapped(int x, int y, int w, int scale, uint16_t color,
+                       const char *s, int max_lines);
+/* Same, but skips first_line wrapped lines (for scrolling a long text). */
+int  text_draw_wrapped_from(int x, int y, int w, int scale, uint16_t color,
+                            const char *s, int first_line, int max_lines);
+/* Wrapped text with every line centred inside [x, x+w]. */
+int  text_draw_wrapped_center(int x, int y, int w, int scale, uint16_t color,
+                              const char *s, int max_lines);
+/* Number of wrapped lines the text needs at that width. */
+int  text_wrap_count(int w, int scale, const char *s);
+void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale);
+void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,
+                      uint16_t shadow);
+
+#endif

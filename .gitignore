@@ -1,0 +1,37 @@
+# credentials — never commit
+.jellyfin
+run/
+jellyfin.txt
+wireguard.conf
+*.wg.conf
+*.jellyfin
+settings.txt
+*.secrets
+
+# logs and cached media
+*.log
+log/
+cache/
+*.pak
+*.ppm
+*.png
+!psp/icon0.png
+!psp/pic1.png
+!third_party/assets/*.png
+
+# build output
+build/
+*.o
+*.a
+*.elf
+*.prx
+*.pbp
+EBOOT.PBP
+*.d
+tests/fake_data/
+__pycache__/
+.venv*/
+.DS_Store
+
+# generated PSP metadata
+psp/PARAM.SFO

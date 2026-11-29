@@ -1,0 +1,22 @@
+# aglantha connection settings
+#
+# Copy this file to run/jellyfin.txt (PSP: ms0:/PSP/GAME/AGLANTHA/jellyfin.txt)
+# and edit it.  It is only read when you choose "Use connection file" on the
+# connect screen, or by the host integration tests.
+#
+# The host may be a bare address, host:port, or a full http:// URL.
+# HTTPS is deliberately not supported on the PSP.
+#
+# host=192.168.1.10
+# port=8096
+# user=alice
+# password=secret
+#
+# Optional:
+# server_name=My Jellyfin
+# device_name=Living Room PSP
+
+host=192.168.1.10
+port=8096
+user=alice
+password=secret

@@ -1,0 +1,1039 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define _DARWIN_C_SOURCE
+#include "port/port.h"
+#include <stdlib.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/select.h>
+
+#include "port/host_api.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static char g_data_dir[512];
+static char g_cache_dir[512];
+static int  g_inited;
+static int  g_exit;
+static int  g_quit;
+static int  g_suspend;
+static int  g_cpu_mhz = 222;
+
+static void ensure_dir(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) mkdir(path, 0755);
+}
+
+PfResult port_init(void)
+{
+    const char *env;
+    if (g_inited) return PF_OK;
+    signal(SIGPIPE, SIG_IGN);
+    env = getenv("AGLANTHA_DATA");
+    if (env && *env) pf_strlcpy(g_data_dir, env, sizeof(g_data_dir));
+    else pf_strlcpy(g_data_dir, "run", sizeof(g_data_dir));
+    ensure_dir(g_data_dir);
+    snprintf(g_cache_dir, sizeof(g_cache_dir), "%s/cache", g_data_dir);
+    ensure_dir(g_cache_dir);
+    g_inited = 1;
+    return PF_OK;
+}
+
+void port_shutdown(void)
+{
+    g_inited = 0;
+}
+
+const char *port_data_dir(void) { return g_data_dir[0] ? g_data_dir : "run"; }
+const char *port_cache_dir(void) { return g_cache_dir[0] ? g_cache_dir : "run/cache"; }
+void port_exit_request(void) { g_exit = 1; }
+int port_exit_requested(void) { return g_exit; }
+void port_exit_saved(void) {}
+int port_wants_quit(void)
+{
+    if (g_quit) { g_quit = 0; return 1; }
+    return g_exit;
+}
+int port_on_psp(void) { return 0; }
+
+void host_suspend_simulate(void) { g_suspend = 1; }
+int port_suspend_resumed(void)
+{
+    int v = g_suspend;
+    g_suspend = 0;
+    return v;
+}
+
+uint32_t port_now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL);
+}
+
+uint32_t port_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+uint64_t port_wall_seconds(void)
+{
+    return (uint64_t)time(NULL);
+}
+
+uint32_t port_random(void)
+{
+    static uint32_t state = 0x12345678u;
+    state ^= port_now_us();
+    state ^= (uint32_t)(uintptr_t)&state;
+    state = state * 1664525u + 1013904223u;
+    return state;
+}
+
+void port_random_bytes(void *buf, size_t len)
+{
+    arc4random_buf(buf, len);
+}
+
+void port_sleep_ms(int ms)
+{
+    if (ms <= 0) return;
+    usleep((useconds_t)ms * 1000);
+}
+
+int port_cpu_mhz(void) { return g_cpu_mhz; }
+int port_cpu_set(int mhz) { g_cpu_mhz = mhz; return mhz; }
+void port_cpu_restore(void) { g_cpu_mhz = 222; }
+
+/* ---------------------------------------------------------------- file I/O */
+static int flags_to_posix(int flags)
+{
+    int f = 0;
+    if ((flags & PORT_OPEN_READ) && (flags & PORT_OPEN_WRITE)) f |= O_RDWR;
+    else if (flags & PORT_OPEN_WRITE) f |= O_WRONLY;
+    else f |= O_RDONLY;
+    if (flags & PORT_OPEN_CREATE) f |= O_CREAT;
+    if (flags & PORT_OPEN_TRUNC) f |= O_TRUNC;
+    if (flags & PORT_OPEN_APPEND) f |= O_APPEND;
+    return f;
+}
+
+int port_fs_open(const char *path, int flags, int mode)
+{
+    int fd = open(path, flags_to_posix(flags), mode);
+    return fd < 0 ? PF_E_IO : fd;
+}
+
+int port_fs_read(int fd, void *buf, int bytes)
+{
+    ssize_t n;
+    if (fd < 0) return PF_E_IO;
+    do { n = read(fd, buf, (size_t)bytes); } while (n < 0 && errno == EINTR);
+    return n < 0 ? PF_E_IO : (int)n;
+}
+
+int port_fs_write(int fd, const void *buf, int bytes)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    int done = 0;
+    if (fd < 0) return PF_E_IO;
+    while (done < bytes) {
+        ssize_t n = write(fd, p + done, (size_t)(bytes - done));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return PF_E_IO;
+        }
+        done += (int)n;
+    }
+    return done;
+}
+
+int64_t port_fs_seek(int fd, int64_t offset, int whence)
+{
+    off_t r = lseek(fd, (off_t)offset, whence);
+    return r < 0 ? (int64_t)PF_E_IO : (int64_t)r;
+}
+
+int port_fs_close(int fd)
+{
+    return fd < 0 ? PF_E_IO : (close(fd) == 0 ? 0 : PF_E_IO);
+}
+
+int port_fs_mkdir(const char *path) { return mkdir(path, 0755) == 0 ? 0 : PF_E_IO; }
+int port_fs_remove(const char *path) { return remove(path) == 0 ? 0 : PF_E_IO; }
+int port_fs_rename(const char *from, const char *to)
+{
+    return rename(from, to) == 0 ? 0 : PF_E_IO;
+}
+
+int port_fs_stat(const char *path, uint32_t *size, int *is_dir)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return PF_E_NOTFOUND;
+    if (size) *size = st.st_size > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)st.st_size;
+    if (is_dir) *is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
+    return PF_OK;
+}
+
+int port_fs_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+int port_fs_read_file(const char *path, void *buf, size_t cap, size_t *out_len)
+{
+    int fd = port_fs_open(path, PORT_OPEN_READ, 0);
+    int n;
+    if (fd < 0) return PF_E_IO;
+    n = port_fs_read(fd, buf, (int)(cap > 0x7FFFFFFF ? 0x7FFFFFFF : cap));
+    port_fs_close(fd);
+    if (n < 0) return PF_E_IO;
+    if (out_len) *out_len = (size_t)n;
+    return PF_OK;
+}
+
+int port_fs_write_file_atomic(const char *path, const void *buf, size_t len)
+{
+    char tmp[600];
+    int fd;
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    fd = port_fs_open(tmp, PORT_OPEN_WRITE | PORT_OPEN_CREATE | PORT_OPEN_TRUNC, 0644);
+    if (fd < 0) return PF_E_IO;
+    if (port_fs_write(fd, buf, (int)len) != (int)len) {
+        port_fs_close(fd);
+        port_fs_remove(tmp);
+        return PF_E_IO;
+    }
+    if (port_fs_close(fd) != 0) { port_fs_remove(tmp); return PF_E_IO; }
+    if (port_fs_rename(tmp, path) != 0) { port_fs_remove(tmp); return PF_E_IO; }
+    return 0;
+}
+
+/* ----------------------------------------------------------------- network */
+static char g_fake_host[128];
+static int  g_fake_port;
+
+PfResult port_net_init(void) { return PF_OK; }
+void port_net_shutdown(void) {}
+PortNetState port_net_state(void) { return PORT_NET_CONNECTED; }
+PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
+void port_net_set_preferred_profile(int id) { (void)id; }
+int port_net_preferred_profile(void) { return 0; }
+
+int port_net_current_profile(char *name, size_t cap)
+{
+    if (name && cap) name[0] = 0;
+    return 0;
+}
+int port_net_disconnect(void) { return PF_E_UNSUPPORTED; }
+int port_net_connect_profile(int id) { (void)id; return PF_E_UNSUPPORTED; }
+int port_wlan_switch_on(void) { return 1; }
+void port_keep_awake(int active) { (void)active; }
+int port_netconf_open(void) { return PF_E_UNSUPPORTED; }
+int port_netconf_poll(void) { return 1; }
+
+void host_set_fake_server(const char *host, int port)
+{
+    pf_strlcpy(g_fake_host, host ? host : "", sizeof(g_fake_host));
+    g_fake_port = port;
+}
+
+PfResult port_dns_resolve(const char *host, char *ip, size_t cap, char *err, size_t errcap)
+{
+    (void)host;
+    if (!host || !ip) return PF_E_ARG;
+    if (g_fake_host[0] && !strcmp(host, g_fake_host)) {
+        pf_strlcpy(ip, "127.0.0.1", cap);
+        return PF_OK;
+    }
+    pf_strlcpy(ip, host, cap);
+    (void)err; (void)errcap;
+    return PF_OK;
+}
+
+int port_tcp_connect(const char *host, int portnum, int timeout_ms,
+                     char *err, size_t errcap)
+{
+    struct addrinfo hints, *res = NULL, *rp;
+    char portstr[16];
+    int fd = -1;
+    int rc;
+    if (err && errcap) err[0] = 0;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    snprintf(portstr, sizeof(portstr), "%d", portnum);
+    rc = getaddrinfo(host, portstr, &hints, &res);
+    if (rc != 0) {
+        if (err) snprintf(err, errcap, "cannot resolve %s", host);
+        return PF_E_NET;
+    }
+    for (rp = res; rp; rp = rp->ai_next) {
+        fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (fd < 0) continue;
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+        rc = connect(fd, rp->ai_addr, rp->ai_addrlen);
+        if (rc == 0) break;
+        if (errno == EINPROGRESS) {
+            fd_set wfds;
+            struct timeval tv;
+            int soerr = 0;
+            socklen_t sl = sizeof(soerr);
+            FD_ZERO(&wfds);
+            FD_SET(fd, &wfds);
+            tv.tv_sec = timeout_ms / 1000;
+            tv.tv_usec = (timeout_ms % 1000) * 1000;
+            rc = select(fd + 1, NULL, &wfds, NULL, &tv);
+            if (rc > 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 &&
+                soerr == 0)
+                break;
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        if (err) snprintf(err, errcap, "cannot reach %s:%d", host, portnum);
+        return PF_E_NET;
+    }
+    return fd;
+}
+
+static int wait_fd(int fd, int for_write, int timeout_ms)
+{
+    fd_set set;
+    struct timeval tv;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    return select(fd + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
+}
+
+int port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t done = 0;
+    uint32_t start = port_now_ms();
+    while (done < len) {
+        ssize_t n = send(fd, p + done, len - done, 0);
+        if (n > 0) { done += (size_t)n; continue; }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            uint32_t spent = port_now_ms() - start;
+            int remain = timeout_ms - (int)spent;
+            if (remain <= 0) return PF_E_TIMEOUT;
+            if (wait_fd(fd, 1, remain) <= 0) return PF_E_TIMEOUT;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        return PF_E_NET;
+    }
+    return (int)done;
+}
+
+int port_tcp_recv(int fd, void *buf, size_t len, int timeout_ms)
+{
+    ssize_t n;
+    if (wait_fd(fd, 0, timeout_ms) <= 0) return PF_E_TIMEOUT;
+    do { n = recv(fd, buf, len, 0); } while (n < 0 && errno == EINTR);
+    if (n < 0) return (errno == EAGAIN || errno == EWOULDBLOCK) ? PF_E_TIMEOUT : PF_E_NET;
+    return (int)n;
+}
+
+void port_tcp_close(int fd)
+{
+    if (fd >= 0) close(fd);
+}
+
+/* -------------------------------------------------------------------- UDP */
+int port_udp_open(char *err, size_t errcap)
+{
+    struct sockaddr_in sa;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        if (err) pf_strlcpy(err, "Could not open UDP socket", errcap);
+        return PF_E_NET;
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    sa.sin_port = 0;
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+        close(fd);
+        if (err) pf_strlcpy(err, "Could not bind UDP socket", errcap);
+        return PF_E_NET;
+    }
+    return fd;
+}
+
+int port_udp_resolve(const char *host, uint32_t *addr_be, char *err, size_t errcap)
+{
+    struct addrinfo hints, *res = NULL;
+    if (!host || !addr_be) return PF_E_ARG;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) {
+        if (err) snprintf(err, errcap, "Cannot resolve %s", host);
+        return PF_E_NET;
+    }
+    *addr_be = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(res);
+    return PF_OK;
+}
+
+int port_udp_sendto(int fd, uint32_t addr_be, int port, const void *buf,
+                    size_t len, int timeout_ms)
+{
+    struct sockaddr_in sa;
+    uint32_t start = port_now_ms();
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = addr_be;
+    sa.sin_port = htons((uint16_t)port);
+    for (;;) {
+        ssize_t n = sendto(fd, buf, len, 0, (struct sockaddr *)&sa, sizeof(sa));
+        if (n == (ssize_t)len) return (int)n;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            int remain = timeout_ms - (int)(port_now_ms() - start);
+            if (remain <= 0) return PF_E_TIMEOUT;
+            if (wait_fd(fd, 1, remain) <= 0) return PF_E_TIMEOUT;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        return PF_E_NET;
+    }
+}
+
+int port_udp_recvfrom(int fd, void *buf, size_t len, int timeout_ms,
+                      uint32_t *from_addr_be, int *from_port)
+{
+    uint32_t start = port_now_ms();
+    for (;;) {
+        struct sockaddr_in sa;
+        socklen_t sl = sizeof(sa);
+        ssize_t n = recvfrom(fd, buf, len, 0, (struct sockaddr *)&sa, &sl);
+        if (n >= 0) {
+            if (from_addr_be) *from_addr_be = sa.sin_addr.s_addr;
+            if (from_port) *from_port = ntohs(sa.sin_port);
+            return (int)n;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            int remain = timeout_ms - (int)(port_now_ms() - start);
+            if (remain <= 0) return PF_E_TIMEOUT;
+            if (wait_fd(fd, 0, remain) <= 0) return PF_E_TIMEOUT;
+            continue;
+        }
+        if (errno == EINTR) continue;
+        return PF_E_NET;
+    }
+}
+
+void port_udp_close(int fd)
+{
+    if (fd >= 0) close(fd);
+}
+
+/* ---------------------------------------------------------------- graphics */
+typedef struct {
+    uint8_t *pixels;
+    int w, h;
+    PortTexFormat fmt;
+    int valid;
+} HostTex;
+
+static HostTex g_tex[PORT_MAX_TEX];
+static uint16_t g_fb[PORT_SCREEN_W * PORT_SCREEN_H];
+static int g_clip_x, g_clip_y, g_clip_w = PORT_SCREEN_W, g_clip_h = PORT_SCREEN_H;
+static int g_capture_every;
+static char g_capture_dir[256];
+
+static uint8_t c5to8(uint16_t v) { return (uint8_t)((v << 3) | (v >> 2)); }
+static uint8_t c6to8(uint16_t v) { return (uint8_t)((v << 2) | (v >> 4)); }
+
+static uint16_t rgb565(int r, int g, int b)
+{
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
+uint16_t port_rgb(uint8_t r, uint8_t g, uint8_t b) { return rgb565(r, g, b); }
+uint16_t port_image_rgb565(uint8_t r, uint8_t g, uint8_t b)
+{
+    return rgb565(r, g, b);
+}
+void port_set_font_smoothing(int on) { (void)on; }
+
+PfResult port_gfx_init(void)
+{
+    memset(g_tex, 0, sizeof(g_tex));
+    memset(g_fb, 0, sizeof(g_fb));
+    return PF_OK;
+}
+
+void port_gfx_shutdown(void)
+{
+    int i;
+    for (i = 0; i < PORT_MAX_TEX; i++) {
+        free(g_tex[i].pixels);
+        memset(&g_tex[i], 0, sizeof(g_tex[i]));
+    }
+}
+
+void port_gfx_begin(void) {}
+void port_gfx_finish(void) {}
+void port_gfx_present(void)
+{
+    if (g_capture_every > 0) {
+        static int frame;
+        frame++;
+        if (frame % g_capture_every == 0) {
+            char path[400];
+            snprintf(path, sizeof(path), "%s/frame_%05d.ppm", g_capture_dir, frame);
+            host_gfx_capture_ppm(path);
+        }
+    }
+}
+void port_gfx_end(void)
+{
+    port_gfx_finish();
+    port_gfx_present();
+}
+
+void host_gfx_set_capture_every(int frame_interval, const char *dir)
+{
+    g_capture_every = frame_interval;
+    if (dir) pf_strlcpy(g_capture_dir, dir, sizeof(g_capture_dir));
+}
+
+void port_clear(uint16_t color)
+{
+    int i;
+    for (i = 0; i < PORT_SCREEN_W * PORT_SCREEN_H; i++) g_fb[i] = color;
+    (void)g_clip_x; (void)g_clip_y; (void)g_clip_w; (void)g_clip_h;
+}
+
+void port_clip(int x, int y, int w, int h)
+{
+    g_clip_x = PF_MAXV(0, x);
+    g_clip_y = PF_MAXV(0, y);
+    g_clip_w = PF_MINV(w, PORT_SCREEN_W - g_clip_x);
+    g_clip_h = PF_MINV(h, PORT_SCREEN_H - g_clip_y);
+    if (g_clip_w < 0) g_clip_w = 0;
+    if (g_clip_h < 0) g_clip_h = 0;
+}
+
+void port_clip_reset(void)
+{
+    g_clip_x = 0; g_clip_y = 0; g_clip_w = PORT_SCREEN_W; g_clip_h = PORT_SCREEN_H;
+}
+
+static void blend_pixel(int x, int y, int r, int g, int b, int a)
+{
+    uint16_t dst;
+    int dr, dg, db;
+    if (x < g_clip_x || y < g_clip_y || x >= g_clip_x + g_clip_w || y >= g_clip_y + g_clip_h)
+        return;
+    if (a >= 255) { g_fb[y * PORT_SCREEN_W + x] = rgb565(r, g, b); return; }
+    if (a <= 0) return;
+    dst = g_fb[y * PORT_SCREEN_W + x];
+    dr = c5to8((dst >> 11) & 31);
+    dg = c6to8((dst >> 5) & 63);
+    db = c5to8(dst & 31);
+    dr = (r * a + dr * (255 - a)) / 255;
+    dg = (g * a + dg * (255 - a)) / 255;
+    db = (b * a + db * (255 - a)) / 255;
+    g_fb[y * PORT_SCREEN_W + x] = rgb565(dr, dg, db);
+}
+
+void port_rect(int x, int y, int w, int h, uint16_t color)
+{
+    int r = c5to8((color >> 11) & 31);
+    int g = c6to8((color >> 5) & 63);
+    int b = c5to8(color & 31);
+    int yy, xx;
+    for (yy = y; yy < y + h; yy++)
+        for (xx = x; xx < x + w; xx++)
+            blend_pixel(xx, yy, r, g, b, 255);
+}
+
+void port_rect_alpha(int x, int y, int w, int h, uint16_t color, uint8_t alpha)
+{
+    int r = c5to8((color >> 11) & 31);
+    int g = c6to8((color >> 5) & 63);
+    int b = c5to8(color & 31);
+    int yy, xx;
+    for (yy = y; yy < y + h; yy++)
+        for (xx = x; xx < x + w; xx++)
+            blend_pixel(xx, yy, r, g, b, alpha);
+}
+
+void port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat fmt)
+{
+    size_t bpp = (fmt == PORT_FMT_RGBA8888) ? 4u : 2u;
+    if (slot < 0 || slot >= PORT_MAX_TEX || !pixels || w <= 0 || h <= 0) return;
+    free(g_tex[slot].pixels);
+    g_tex[slot].pixels = (uint8_t *)malloc((size_t)w * (size_t)h * bpp);
+    if (!g_tex[slot].pixels) { g_tex[slot].valid = 0; return; }
+    memcpy(g_tex[slot].pixels, pixels, (size_t)w * (size_t)h * bpp);
+    g_tex[slot].w = w;
+    g_tex[slot].h = h;
+    g_tex[slot].fmt = fmt;
+    g_tex[slot].valid = 1;
+}
+
+void port_draw_quads(int slot, const PortQuad *quads, int count)
+{
+    HostTex *t;
+    int qi;
+    if (slot < 0 || slot >= PORT_MAX_TEX) return;
+    t = &g_tex[slot];
+    if (!t->valid || !t->pixels) return;
+    for (qi = 0; qi < count; qi++) {
+        const PortQuad *q = &quads[qi];
+        int qr = c5to8((q->color >> 11) & 31);
+        int qg = c6to8((q->color >> 5) & 63);
+        int qb = c5to8(q->color & 31);
+        int x, y;
+        int u0 = q->u0, u1 = q->u1, v0 = q->v0, v1 = q->v1;
+        if (q->w <= 0 || q->h <= 0) continue;
+        for (y = 0; y < q->h; y++) {
+            int py = q->y + y;
+            int ty;
+            if (py < g_clip_y || py >= g_clip_y + g_clip_h) continue;
+            ty = v0 + (int)((int64_t)(v1 - v0) * y / q->h);
+            ty = ty * t->h / 65536;
+            if (ty < 0) ty = 0;
+            if (ty >= t->h) ty = t->h - 1;
+            for (x = 0; x < q->w; x++) {
+                int px = q->x + x;
+                int tx;
+                int r, g, b, a;
+                if (px < g_clip_x || px >= g_clip_x + g_clip_w) continue;
+                tx = u0 + (int)((int64_t)(u1 - u0) * x / q->w);
+                tx = tx * t->w / 65536;
+                if (tx < 0) tx = 0;
+                if (tx >= t->w) tx = t->w - 1;
+                if (t->fmt == PORT_FMT_RGBA8888) {
+                    const uint8_t *p = t->pixels + ((size_t)ty * t->w + tx) * 4;
+                    r = p[0]; g = p[1]; b = p[2];
+                    a = p[3] * q->alpha / 255;
+                } else {
+                    const uint8_t *p = t->pixels + ((size_t)ty * t->w + tx) * 2;
+                    uint16_t v = (uint16_t)(p[0] | (p[1] << 8));
+                    r = c5to8((v >> 11) & 31);
+                    g = c6to8((v >> 5) & 63);
+                    b = c5to8(v & 31);
+                    a = q->alpha;
+                }
+                r = r * qr / 255;
+                g = g * qg / 255;
+                b = b * qb / 255;
+                blend_pixel(px, py, r, g, b, a);
+            }
+        }
+    }
+}
+
+int host_gfx_capture_ppm(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    int i;
+    if (!f) return PF_E_IO;
+    fprintf(f, "P6\n%d %d\n255\n", PORT_SCREEN_W, PORT_SCREEN_H);
+    for (i = 0; i < PORT_SCREEN_W * PORT_SCREEN_H; i++) {
+        uint16_t v = g_fb[i];
+        uint8_t rgb[3];
+        rgb[0] = c5to8((v >> 11) & 31);
+        rgb[1] = c6to8((v >> 5) & 63);
+        rgb[2] = c5to8(v & 31);
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return PF_OK;
+}
+
+/* ------------------------------------------------------------------- input */
+static uint32_t g_held, g_prev, g_taps;
+static int g_ax, g_ay;
+
+void port_input_poll(PortInput *in)
+{
+    uint32_t pressed, released;
+    if (!in) return;
+    pressed = (g_held ^ g_prev) & g_held;
+    released = (g_held ^ g_prev) & g_prev;
+    g_prev = g_held;
+    pressed |= g_taps;
+    in->held = g_held;
+    in->pressed = pressed;
+    in->released = released;
+    in->analog_x = g_ax;
+    in->analog_y = g_ay;
+    g_taps = 0;
+}
+
+void host_input_set_held(uint32_t mask) { g_held = mask; }
+void host_input_tap(PfKey key) { g_taps |= PFK_BIT(key); g_taps &= ~0x80000000u; }
+void host_input_analog(int x, int y) { g_ax = x; g_ay = y; }
+void port_input_rumble(int strength) { (void)strength; }
+
+/* ---------------------------------------------------------------- threads */
+struct PortMutex { pthread_mutex_t m; };
+struct PortSema { pthread_mutex_t m; pthread_cond_t c; int count; };
+struct PortThread {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t done_cond;
+    PortThreadFn fn;
+    void *arg;
+    int done;
+    char name[32];
+};
+
+static volatile unsigned g_threads;
+
+PfResult port_mutex_init(PortMutex **out)
+{
+    PortMutex *m = (PortMutex *)calloc(1, sizeof(PortMutex));
+    if (!m) return PF_E_MEM;
+    pthread_mutex_init(&m->m, NULL);
+    *out = m;
+    return PF_OK;
+}
+
+void port_mutex_destroy(PortMutex *m)
+{
+    if (!m) return;
+    pthread_mutex_destroy(&m->m);
+    free(m);
+}
+
+void port_mutex_lock(PortMutex *m) { if (m) pthread_mutex_lock(&m->m); }
+void port_mutex_unlock(PortMutex *m) { if (m) pthread_mutex_unlock(&m->m); }
+
+PfResult port_sema_init(PortSema **out, int initial)
+{
+    PortSema *s = (PortSema *)calloc(1, sizeof(PortSema));
+    if (!s) return PF_E_MEM;
+    pthread_mutex_init(&s->m, NULL);
+    pthread_cond_init(&s->c, NULL);
+    s->count = initial;
+    *out = s;
+    return PF_OK;
+}
+
+void port_sema_destroy(PortSema *s)
+{
+    if (!s) return;
+    pthread_cond_destroy(&s->c);
+    pthread_mutex_destroy(&s->m);
+    free(s);
+}
+
+void port_sema_post(PortSema *s)
+{
+    if (!s) return;
+    pthread_mutex_lock(&s->m);
+    s->count++;
+    pthread_cond_signal(&s->c);
+    pthread_mutex_unlock(&s->m);
+}
+
+PfResult port_sema_wait(PortSema *s, int timeout_ms)
+{
+    struct timespec ts;
+    int rc = 0;
+    if (!s) return PF_E_ARG;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += timeout_ms / 1000;
+    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&s->m);
+    while (s->count == 0 && rc == 0)
+        rc = pthread_cond_timedwait(&s->c, &s->m, &ts);
+    if (s->count > 0) s->count--;
+    pthread_mutex_unlock(&s->m);
+    return rc == 0 ? PF_OK : PF_E_TIMEOUT;
+}
+
+static void *host_thread_main(void *p)
+{
+    PortThread *t = (PortThread *)p;
+    t->fn(t->arg);
+    pthread_mutex_lock(&t->lock);
+    t->done = 1;
+    pthread_cond_broadcast(&t->done_cond);
+    pthread_mutex_unlock(&t->lock);
+    __sync_fetch_and_sub(&g_threads, 1);
+    return NULL;
+}
+
+PfResult port_thread_start(PortThread **out, const char *name, PortThreadFn fn,
+                           void *arg, int stack_kb)
+{
+    PortThread *t;
+    pthread_attr_t attr;
+    (void)stack_kb;
+    if (!out || !fn) return PF_E_ARG;
+    t = (PortThread *)calloc(1, sizeof(PortThread));
+    if (!t) return PF_E_MEM;
+    t->fn = fn;
+    t->arg = arg;
+    pf_strlcpy(t->name, name ? name : "worker", sizeof(t->name));
+    if (pthread_mutex_init(&t->lock, NULL) != 0) {
+        free(t);
+        return PF_E_MEM;
+    }
+    if (pthread_cond_init(&t->done_cond, NULL) != 0) {
+        pthread_mutex_destroy(&t->lock);
+        free(t);
+        return PF_E_MEM;
+    }
+    pthread_attr_init(&attr);
+    __sync_fetch_and_add(&g_threads, 1);
+    if (pthread_create(&t->thread, &attr, host_thread_main, t) != 0) {
+        __sync_fetch_and_sub(&g_threads, 1);
+        pthread_attr_destroy(&attr);
+        pthread_cond_destroy(&t->done_cond);
+        pthread_mutex_destroy(&t->lock);
+        free(t);
+        return PF_E_MEM;
+    }
+    pthread_attr_destroy(&attr);
+    *out = t;
+    return PF_OK;
+}
+
+PfResult port_thread_join(PortThread *t, int timeout_ms)
+{
+    struct timespec deadline;
+    int rc = 0;
+    int done;
+    if (!t) return PF_E_ARG;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&t->lock);
+    while (!t->done && rc == 0)
+        rc = pthread_cond_timedwait(&t->done_cond, &t->lock, &deadline);
+    done = t->done;
+    pthread_mutex_unlock(&t->lock);
+    if (!done) return PF_E_TIMEOUT;
+    pthread_join(t->thread, NULL);
+    return PF_OK;
+}
+
+void port_thread_destroy(PortThread *t)
+{
+    if (!t) return;
+    pthread_cond_destroy(&t->done_cond);
+    pthread_mutex_destroy(&t->lock);
+    free(t);
+}
+unsigned port_thread_count(void) { return g_threads; }
+
+/* -------------------------------------------------------------------- jpeg */
+PfResult port_av_ensure(void) { return PF_OK; }
+#ifndef PF_HAVE_JPEG
+PfResult port_jpeg_decode(const uint8_t *data, size_t len,
+                          const uint8_t **rgba, int *w, int *h)
+{
+    (void)data; (void)len; (void)rgba; (void)w; (void)h;
+    return PF_E_UNSUPPORTED;
+}
+#else
+#include <jpeglib.h>
+#include <setjmp.h>
+
+typedef struct {
+    struct jpeg_error_mgr pub;
+    jmp_buf jb;
+} JpegErr;
+
+static void jpeg_error_exit(j_common_ptr cinfo)
+{
+    JpegErr *e = (JpegErr *)cinfo->err;
+    longjmp(e->jb, 1);
+}
+
+static void jpeg_output_message(j_common_ptr cinfo)
+{
+    char buf[JMSG_LENGTH_MAX];
+    (*cinfo->err->format_message)(cinfo, buf);
+    (void)buf;
+}
+
+static uint8_t *g_jpeg_out;
+static size_t g_jpeg_cap;
+
+PfResult port_jpeg_decode(const uint8_t *data, size_t len,
+                          const uint8_t **rgba, int *w, int *h)
+{
+    struct jpeg_decompress_struct cinfo;
+    JpegErr jerr;
+    size_t need;
+    if (!data || !len || !rgba || !w || !h) return PF_E_ARG;
+    memset(&cinfo, 0, sizeof(cinfo));
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = jpeg_error_exit;
+    jerr.pub.output_message = jpeg_output_message;
+    if (setjmp(jerr.jb)) {
+        jpeg_destroy_decompress(&cinfo);
+        return PF_E_PARSE;
+    }
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, (unsigned char *)(uintptr_t)data, (unsigned long)len);
+    if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
+        jpeg_destroy_decompress(&cinfo);
+        return PF_E_PARSE;
+    }
+    cinfo.out_color_space = JCS_EXT_RGBA;
+    jpeg_start_decompress(&cinfo);
+    if (cinfo.output_width == 0 || cinfo.output_height == 0 ||
+        cinfo.output_width > 2048 || cinfo.output_height > 1024) {
+        jpeg_destroy_decompress(&cinfo);
+        return PF_E_UNSUPPORTED;
+    }
+    need = (size_t)cinfo.output_width * cinfo.output_height * 4u;
+    if (need > g_jpeg_cap) {
+        uint8_t *np = (uint8_t *)realloc(g_jpeg_out, need);
+        if (!np) { jpeg_destroy_decompress(&cinfo); return PF_E_MEM; }
+        g_jpeg_out = np;
+        g_jpeg_cap = need;
+    }
+    while (cinfo.output_scanline < cinfo.output_height) {
+        uint8_t *row = g_jpeg_out + (size_t)cinfo.output_scanline *
+                                     cinfo.output_width * 4u;
+        JSAMPROW rows[1];
+        rows[0] = row;
+        jpeg_read_scanlines(&cinfo, rows, 1);
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    *rgba = g_jpeg_out;
+    *w = (int)cinfo.output_width;
+    *h = (int)cinfo.output_height;
+    return PF_OK;
+}
+#endif
+
+/* ------------------------------------------------------------------- video */
+void *port_mem_alloc_large(size_t bytes) { return malloc(bytes); }
+void port_mem_free_large(void *ptr) { free(ptr); }
+
+PfResult port_video_open(const void *window, const void *audio, size_t len,
+                         int seek_ms)
+{
+    (void)window; (void)audio; (void)len; (void)seek_ms;
+    return PF_E_UNSUPPORTED;
+}
+const void *port_video_frame(int *src_w, int *src_h)
+{
+    if (src_w) *src_w = 0;
+    if (src_h) *src_h = 0;
+    return NULL;
+}
+void port_video_draw(int x, int y, int w, int h)
+{ (void)x; (void)y; (void)w; (void)h; }
+void port_video_pause(int paused) { (void)paused; }
+int port_video_position_ms(void) { return 0; }
+
+int port_video_frames(void) { return 0; }
+int port_video_finished(void) { return 0; }
+int port_video_failed(void) { return 0; }
+const char *port_video_error(void) { return ""; }
+void port_video_close(void) {}
+
+/* ----------------------------------------------------------- deferred ports */
+static unsigned g_audio_calls, g_decode_calls;
+
+int port_audio_open(int rate, int channels)
+{
+    (void)rate; (void)channels;
+    g_audio_calls++;
+    return PF_E_UNSUPPORTED;
+}
+
+void port_audio_close(void) {}
+int port_decode_open(int width, int height)
+{
+    (void)width; (void)height;
+    g_decode_calls++;
+    return PF_E_UNSUPPORTED;
+}
+
+void port_decode_close(void) {}
+unsigned port_audio_calls(void) { return g_audio_calls; }
+unsigned port_decode_calls(void) { return g_decode_calls; }
+
+void port_audio_set_boost_db(int db) { (void)db; }
+
+/* --------------------------------------------------------------------- osk */
+static int g_osk_pending;
+static char g_osk_value[256];
+
+PfResult port_osk_open(const PortOskDesc *desc)
+{
+    const char *env = getenv("AGLANTHA_OSK_TEXT");
+    (void)desc;
+    if (!env) return PF_E_UNSUPPORTED;
+    pf_strlcpy(g_osk_value, env, sizeof(g_osk_value));
+    g_osk_pending = 1;
+    return PF_OK;
+}
+
+int port_osk_poll(char *out, size_t cap)
+{
+    if (!g_osk_pending) return PF_E_UNSUPPORTED;
+    g_osk_pending = 0;
+    pf_strlcpy(out, g_osk_value, cap);
+    return 1;
+}
+
+void port_log_write(const char *text, size_t len) { (void)text; (void)len; }
+int port_logging_available(void) { return 1; }
+
+void port_memory_info(uint32_t *free_bytes, uint32_t *max_block)
+{
+    if (free_bytes) *free_bytes = 16u * 1024u * 1024u;
+    if (max_block) *max_block = 8u * 1024u * 1024u;
+}
+
+const char *port_platform_name(void) { return "host"; }
+
+void port_nickname(char *buf, size_t cap) { pf_strlcpy(buf, "Desk PSP", cap); }
+
+int port_hw_id(uint8_t *out, size_t cap)
+{
+    /* The host has no console identity; tests set AGLANTHA_HW_ID to act as a
+     * different device.  A fixed default keeps the simulator deterministic. */
+    const char *id = getenv("AGLANTHA_HW_ID");
+    size_t n;
+    if (!out || cap == 0) return 0;
+    if (!id || !*id) id = "aglantha-host-device-0";
+    n = strlen(id);
+    if (n > cap) n = cap;
+    memcpy(out, id, n);
+    return (int)n;
+}
+
+int port_debug_capture(const char *path)
+{
+    return host_gfx_capture_ppm(path);
+}

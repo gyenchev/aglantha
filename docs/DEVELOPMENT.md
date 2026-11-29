@@ -1,0 +1,252 @@
+# Development notes
+
+## Host simulator
+
+```sh
+make sim
+./build/aglantha-sim --data build/sim-data --script tests/ui_walkthrough.txt \
+                    --shot build/shots/final.ppm
+```
+
+With no settings, the simulator loads `JELLYFIN_HOST` / `JELLYFIN_USER` /
+`JELLYFIN_PASSWORD` or the first connection file it finds. Screenshots are PPM
+(P6) and can be converted with `sips -s format png in.ppm --out out.png` on macOS
+or ImageMagick elsewhere.
+
+Script commands (one per line):
+
+```
+wait 180            # run N frames
+tap cross           # press+release for one frame
+hold right 30       # hold for N frames (repeat logic in the app applies)
+analog 60 0 20      # push the nub for N frames
+shot out.ppm
+sleep 500           # milliseconds
+quit
+```
+
+`AGLANTHA_NO_AUTOCONN=1` suppresses connection-file/env auto-setup.
+
+## Fake Jellyfin server
+
+```sh
+python3 tests/fake_jellyfin.py --port 18096 --mode normal
+```
+
+Endpoints are the ones in `docs/API.md`. Test-only controls:
+
+- `GET /__stats` — request/auth/mark counts and played/favourite/resume state
+- `GET /__delay?ms=N` — add latency to every request
+- `GET /__chunked` — multi-chunk chunked response
+- `GET /__redirect` — 302 to `/System/Info/Public`
+- `GET /__shutdown` — stop the server
+- `POST /__reset` — reset marks/state
+
+Start it with `--mode html` to simulate a non-Jellyfin HTTP server.
+
+Tests pick a per-process port automatically; set `AGLANTHA_FAKE_PORT` to override.
+
+## PSP build
+
+```sh
+export PSPDEV="$HOME/pspdev"
+export PATH="$PSPDEV/bin:$PATH"
+make -C psp
+```
+
+Install by copying `psp/EBOOT.PBP` to `ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP`.
+PPSSPP on macOS uses `~/.config/ppsspp/PSP` as the memory stick.
+
+## Real PSP test through PSPLINK
+
+Build an unencrypted PRX for PSPLINK; this does not replace the installed
+`EBOOT.PBP`:
+
+```sh
+export PSPDEV="$HOME/pspdev"
+export PATH="$PSPDEV/bin:$PATH"
+make -C psp BUILD_PRX=1
+```
+
+Connect the PSP over USB, start PSPLINK on the PSP, then open two host
+terminals. In terminal 1, serve the repository root as `host0:` and leave the
+server running:
+
+```sh
+cd /path/to/aglantha
+"$PSPDEV/bin/usbhostfs_pc"
+```
+
+In terminal 2, from the same repository root, connect with `pspsh`. At its
+prompt you can launch the built PRX; use the `.prx`, not the installed
+`EBOOT.PBP`:
+
+```sh
+cd /path/to/aglantha
+export PSPDEV="$HOME/pspdev"
+export PATH="$PSPDEV/bin:$PATH"
+pspsh -n
+```
+
+At the `pspsh` prompt, run:
+
+```
+./psp/aglantha.prx
+```
+
+The `host0:` device maps to the directory served by `usbhostfs_pc`; `ms0:` is
+the PSP Memory Stick. Use `pspsh` commands such as `ls`, `cp`, and `rm` to
+transfer scripts/captures and inspect the app directory.
+
+Stop the app with its own **Quit** entry (or reboot the console) before copying
+a new build over `aglantha.prx`. Do not force-unload a running module with
+`modstun` or `kill`: it leaves the worker, network and audio threads dangling
+and the PSP can crash on the next launch.
+
+For scripted input, copy a local script to
+`ms0:/PSP/GAME/AGLANTHA/script.txt` before launching the PRX. Example script:
+
+```
+wait 1200
+tap cross
+wait 1800
+shot ms0:/PSP/GAME/AGLANTHA/movies-loaded.ppm
+tap down
+wait 2
+tap down
+wait 2
+tap down
+wait 300
+shot ms0:/PSP/GAME/AGLANTHA/poster-scroll.ppm
+quit
+```
+
+`wait N` is a frame count (about 16 ms per frame at 60 FPS); `waitms N` is in
+milliseconds. Increase the wait after `tap cross` if the screen still says
+“Loading library…”. `shot` writes a PPM on the Memory Stick; copy it to the
+host with, for example,
+`cp ms0:/PSP/GAME/AGLANTHA/movies-loaded.ppm host0:/build/movies-loaded.ppm`.
+
+The script takes control away from the physical buttons, so **always remove
+`script.txt` after the run, including after a failed run**. `quit` exits the
+app but does not delete the script. Also remove that run's PPMs and capture
+flags from the Memory Stick. Back up and restore existing `aglantha.log`,
+settings and `cache/posters.pak` when a test should not leave changes; do not
+use Clear Cache on a shared/user cache.
+
+To check poster caching, record the cache pack before a run, browse and quickly
+scroll the movie library, then restart and revisit cached titles. Posters with
+unchanged image tags should render from `cache/posters.pak`; cache compaction
+must not discard existing entries. Use Clear Cache only with a disposable test
+pack (or use the host cache tests) when checking explicit invalidation.
+
+`psp/Makefile` uses pspdev's `build.mak` and overrides `EXPORT_OBJ` because a
+plain EBOOT does not need prxexports (which pulls kernel-only symbols).
+
+## Scripted PSP run (development aid)
+
+If `ms0:/PSP/GAME/AGLANTHA/script.txt` exists, the PSP shell ignores real input and
+runs the script instead:
+
+```
+wait 700
+shot ms0:/PSP/GAME/AGLANTHA/home.ppm
+tap cross
+wait 220
+shot ms0:/PSP/GAME/AGLANTHA/library.ppm
+```
+
+Commands: `wait N`, `waitms N`, `tap cross|circle|up|down|left|right|square|triangle|l|r|start|select`,
+`play <ms0 pmf>`, `shot <ms0 path>`, `quit`. Remove the file to return to normal
+control. This is how the PSP frames were validated without a physical
+controller. `capture.flag` remains the simpler one-shot option.
+
+## WireGuard test peer
+
+`tests/wg_peer.py` generates a throwaway client key/config and acts as a real
+WireGuard responder on loopback, then serves one HTTP request over the tunnel.
+It needs the `cryptography` Python package (test-only, not in the EBOOT):
+
+```sh
+~/.venv-aglantha/bin/python tests/wg_peer.py --port 51899 --config-out /tmp/wg-local.conf &
+WG_LOCAL_CONFIG=/tmp/wg-local.conf ./build/aglantha-tests wg
+```
+
+The test proves the handshake, transport encryption, keepalive, lwIP TCP, and
+HTTP path without a server. For the real server, set `WIREGUARD_CONFIG` to a
+real `.conf` and run the same group; it fetches `/System/Info/Public` from the
+Jellyfin instance in `.jellyfin`. This test is skipped when the variable is
+unset. The endpoint in an exported config must be current.
+
+## Capturing the PSP frame
+
+Create an empty file:
+
+```
+ms0:/PSP/GAME/AGLANTHA/capture.flag
+```
+
+At frame ~900 the app copies the draw buffer through the GE into RAM, writes
+`capture.ppm` next to the EBOOT and removes the flag. This is a development aid;
+it is never enabled by default. The same seam exists on the host
+(`port_debug_capture`).
+
+## Font atlas and art
+
+```sh
+python3 -m venv ~/.venv-aglantha
+~/.venv-aglantha/bin/pip install pillow
+~/.venv-aglantha/bin/python tools/bake_font.py   # view/font_data.c + view/font_cyr_data.c
+~/.venv-aglantha/bin/python tools/bake_icons.py  # view/icon_data.c (18px button art)
+~/.venv-aglantha/bin/python tools/bake_art.py    # psp/icon0.png, psp/pic1.png
+```
+
+The TTF and license are in `third_party/fonts/`. The generated atlases are
+committed so the normal build needs no Python. Button icons are separate 32x32
+texture cells drawn at 18x18; `view/buttons.h` maps them to U+E000..U+E00B.
+
+## Adding a page
+
+1. Add an enum value in `app/app.h`.
+2. Add `page_x_enter/draw/input` in `page/page.h` and implement in `page/`.
+3. Call them from `app_enter_page`, and from the draw/input switch in `app.c`.
+4. Use request ids for worker results and `app_page()` for state.
+5. Do not block the UI thread; enqueue a worker job or return a placeholder.
+
+## Rules of thumb
+
+- no PSP headers outside `port/psp_*.c` and `shell/main_psp.c`
+- no per-frame heap allocation; fixed arrays and bounded queues
+- no locks held across sockets/files; the worker owns I/O
+- never log tokens, passwords or full URLs with them
+- the worker publishes bounded sample rings; only the PSP port touches
+  `sceMpeg`/`sceAudio`, and only from the player's decode threads
+- run `make test` after changes; integration skips cleanly without credentials
+- never commit `.jellyfin`, `run/`, logs, caches, `EBOOT.PBP` or build output
+
+## Integration test device
+
+The optional integration test (`test_integration`) signs in to whatever
+`JELLYFIN_HOST` / `run/jellyfin.txt` points at.  It uses the fixed device id
+`aglantha-integration` so repeated runs update one Jellyfin device entry instead
+of adding a new one for every `make test`.  It is read-only apart from that
+session; revoke or delete the device in Jellyfin's dashboard when done.
+
+## Daily releases (GitHub Actions)
+
+`.github/workflows/daily-release.yml` runs once a day (and on demand through
+`workflow_dispatch`):
+
+- checks out `main` inside `pspdev/pspdev:latest` on a GitHub-hosted runner,
+- skips when the newest release already points at `main`'s commit,
+- bumps the **minor** version (`X.Y.Z` -> `X.(Y+1).0`) with `tools/set_version.sh`,
+  which updates every tracked place the version appears (`base/base.h`,
+  `docs/API.md`) and fails if a new one shows up,
+- builds `make -C psp` (the image needs `$PSPDEV/bin` on `PATH`),
+- opens a release PR, merges it (branch protection allows merges, not direct
+  pushes), tags the merge commit `v<version>` and publishes a release whose
+  notes list every commit since the previous tag plus short install steps,
+- attaches `EBOOT.PBP` as the release asset.
+
+The job runs with the repository's `GITHUB_TOKEN`; the repository setting
+*Allow GitHub Actions to create and approve pull requests* is enabled for it.

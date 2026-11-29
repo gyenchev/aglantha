@@ -1,0 +1,810 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "jelly/api.h"
+#include <stdlib.h>
+#include "jelly/parse.h"
+#include "jelly/playback.h"
+#include "io/http.h"
+#include "base/json.h"
+#include "base/log.h"
+#include "port/port.h"
+
+#define API_BODY_CAP (256 * 1024)
+#define API_ARENA_CAP (256 * 1024)
+
+static uint8_t  g_body[API_BODY_CAP];
+static uint8_t  g_arena_mem[API_ARENA_CAP];
+static PfArena  g_arena;
+static int      g_arena_ready;
+
+static void auth_header(const ApiCtx *ctx, int with_token, char *buf, size_t cap)
+{
+    char device[64];
+    size_t i;
+    pf_strlcpy(device, ctx->conn.device_name, sizeof(device));
+    for (i = 0; device[i]; i++) {
+        if (device[i] == '"' || device[i] == '\\' || device[i] == '\r' ||
+            device[i] == '\n')
+            device[i] = ' ';
+    }
+    if (with_token && ctx->token[0])
+        snprintf(buf, cap,
+                 "Authorization: MediaBrowser Token=\"%s\", Client=\"%s\", Device=\"%s\", DeviceId=\"%s\", Version=\"%s\"\r\n",
+                 ctx->token, PF_CLIENT_NAME, device, ctx->device_id, PF_VERSION);
+    else
+        snprintf(buf, cap,
+                 "Authorization: MediaBrowser Client=\"%s\", Device=\"%s\", DeviceId=\"%s\", Version=\"%s\"\r\n",
+                 PF_CLIENT_NAME, device, ctx->device_id, PF_VERSION);
+}
+
+static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
+                            const char *content_type, const void *body, size_t body_len,
+                            int allow_reauth, int with_token,
+                            uint8_t *out, size_t cap, size_t *out_len,
+                            char *err, size_t errcap)
+{
+    char hdr[800];
+    char hdr2[800];
+    PfHttpResult hr;
+    PfResult r;
+    int retried = 0;
+
+    if (!ctx || !path) return PF_E_ARG;
+    if (!out) { out = g_body; cap = sizeof(g_body); }
+    if (!err) return PF_E_ARG;
+
+    for (;;) {
+        auth_header(ctx, with_token, hdr, sizeof(hdr));
+        if (content_type && *content_type) {
+            snprintf(hdr2, sizeof(hdr2), "%sContent-Type: %s\r\nAccept: application/json\r\n",
+                     hdr, content_type);
+        } else {
+            snprintf(hdr2, sizeof(hdr2), "%sAccept: application/json\r\n", hdr);
+        }
+        r = pf_http_request(&ctx->conn, method, path, hdr2, body, body_len,
+                            out, cap, &hr, err, errcap);
+        ctx->last_http = hr.status;
+        if (out_len) *out_len = hr.body_len;
+        if (r == PF_OK) return PF_OK;
+
+        if (hr.status == 401 || hr.status == 403) {
+            if (allow_reauth && with_token && !retried && ctx->conn.user[0]) {
+                char aerr[API_ERR_MAX];
+                PfResult ar;
+                pf_logf("api: got %d, re-authenticating once", hr.status);
+                ar = api_authenticate(ctx, aerr, sizeof(aerr));
+                if (ar == PF_OK) {
+                    retried = 1;
+                    continue;
+                }
+                snprintf(err, errcap, "Session expired. Sign in again.");
+                return PF_E_AUTH;
+            }
+            snprintf(err, errcap, hr.status == 401 ? "Not signed in or wrong password"
+                                                   : "Sign-in is not allowed");
+            return PF_E_AUTH;
+        }
+        if (r == PF_E_NOT_JELLYFIN) {
+            snprintf(err, errcap, "Server is not a Jellyfin server");
+            return r;
+        }
+        if (r == PF_E_HTTP) {
+            if (hr.status == 404)
+                snprintf(err, errcap, "Not found on the server");
+            else if (hr.status >= 500)
+                snprintf(err, errcap, "Jellyfin server error (%d)", hr.status);
+            else
+                snprintf(err, errcap, "Server rejected the request (%d)", hr.status);
+            return r;
+        }
+        if (r == PF_E_MEM && hr.truncated) {
+            snprintf(err, errcap, "Server response was too large");
+            return r;
+        }
+        if (!err[0]) snprintf(err, errcap, "%s", pf_result_str(r));
+        return r;
+    }
+}
+
+static void ensure_arena(void)
+{
+    if (!g_arena_ready) {
+        pf_arena_init(&g_arena, g_arena_mem, sizeof(g_arena_mem));
+        g_arena_ready = 1;
+    }
+}
+
+static PfJson *api_get_json(ApiCtx *ctx, const char *path, int with_token,
+                            char *err, size_t errcap)
+{
+    PfResult r;
+    size_t len = 0;
+    PfJson *root = NULL;
+    ensure_arena();
+    pf_arena_reset(&g_arena);
+    r = api_request(ctx, "GET", path, NULL, NULL, 0, 1, with_token,
+                    g_body, sizeof(g_body), &len, err, errcap);
+    if (r != PF_OK) return NULL;
+    if (len == 0) {
+        snprintf(err, errcap, "Server returned an empty response");
+        return NULL;
+    }
+    if (g_body[0] == '<' || g_body[0] == '\r' || g_body[0] == '\n') {
+        snprintf(err, errcap, "Server is not a Jellyfin server");
+        pf_logf("api: non-JSON response from %s", path);
+        return NULL;
+    }
+    if (pf_json_parse((const char *)g_body, len, &g_arena, &root) != PF_OK) {
+        snprintf(err, errcap, "Could not read the server response");
+        pf_logf("api: JSON parse failed for %s (%u bytes)", path, (unsigned)len);
+        return NULL;
+    }
+    return root;
+}
+
+void api_init(ApiCtx *ctx, const Settings *s)
+{
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->conn = s->conn;
+    pf_strlcpy(ctx->token, s->token, sizeof(ctx->token));
+    pf_strlcpy(ctx->user_id, s->user_id, sizeof(ctx->user_id));
+    pf_strlcpy(ctx->server_name, s->conn.server_name, sizeof(ctx->server_name));
+    pf_strlcpy(ctx->server_version, s->server_version, sizeof(ctx->server_version));
+    pf_strlcpy(ctx->device_id, s->device_id, sizeof(ctx->device_id));
+    if (!ctx->device_id[0])
+        snprintf(ctx->device_id, sizeof(ctx->device_id), "aglantha-%08x", (unsigned)port_random());
+    if (!ctx->conn.device_name[0])
+        pf_strlcpy(ctx->conn.device_name, "PSP", sizeof(ctx->conn.device_name));
+}
+
+void api_clear_auth(ApiCtx *ctx)
+{
+    if (!ctx) return;
+    memset(ctx->token, 0, sizeof(ctx->token));
+    memset(ctx->user_id, 0, sizeof(ctx->user_id));
+}
+
+void api_set_conn(ApiCtx *ctx, const PfConnConfig *conn)
+{
+    if (!ctx || !conn) return;
+    ctx->conn = *conn;
+}
+
+PfResult api_public_info(ApiCtx *ctx, char *err, size_t errcap)
+{
+    PfJson *root;
+    const char *product, *name, *version;
+    if (!ctx) return PF_E_ARG;
+    root = api_get_json(ctx, "/System/Info/Public", 0, err, errcap);
+    if (!root) {
+        if (err[0] && strstr(err, "Not found")) {
+            snprintf(err, errcap, "No Jellyfin API at that address");
+            return PF_E_NOT_JELLYFIN;
+        }
+        if (err[0] && strstr(err, "Jellyfin"))
+            return PF_E_NOT_JELLYFIN;
+        return PF_E_NET;
+    }
+    product = pf_json_str(pf_json_get(root, "ProductName"), "");
+    name = pf_json_str(pf_json_get(root, "ServerName"), "");
+    version = pf_json_str(pf_json_get(root, "Version"), "");
+    if (product[0] && !pf_strcasestr(product, "jellyfin")) {
+        snprintf(err, errcap, "That server is not Jellyfin (%s)", product);
+        return PF_E_NOT_JELLYFIN;
+    }
+    if (!product[0] && (!name[0] || !version[0])) {
+        snprintf(err, errcap, "That server does not look like Jellyfin");
+        return PF_E_NOT_JELLYFIN;
+    }
+    pf_strlcpy(ctx->server_name, name, sizeof(ctx->server_name));
+    pf_strlcpy(ctx->server_version, version, sizeof(ctx->server_version));
+    if (ctx->server_name[0])
+        pf_strlcpy(ctx->conn.server_name, ctx->server_name, sizeof(ctx->conn.server_name));
+    pf_logf("api: Jellyfin %s at %s:%d", version, ctx->conn.host, ctx->conn.port);
+    return PF_OK;
+}
+
+static void json_escape(char *dst, size_t cap, const char *src)
+{
+    size_t n = 0;
+    if (!dst || cap == 0) return;
+    for (; src && *src && n + 8 < cap; src++) {
+        unsigned char c = (unsigned char)*src;
+        if (c == '"' || c == '\\') {
+            dst[n++] = '\\';
+            dst[n++] = (char)c;
+        } else if (c == '\n') {
+            dst[n++] = '\\'; dst[n++] = 'n';
+        } else if (c == '\r') {
+            dst[n++] = '\\'; dst[n++] = 'r';
+        } else if (c < 0x20) {
+            n += (size_t)snprintf(dst + n, cap - n, "\\u%04x", c);
+        } else {
+            dst[n++] = (char)c;
+        }
+    }
+    dst[n] = 0;
+}
+
+PfResult api_authenticate(ApiCtx *ctx, char *err, size_t errcap)
+{
+    char body[512];
+    char user_esc[200], pw_esc[240];
+    char hdr[600];
+    size_t len = 0;
+    PfResult r;
+    PfJson *root;
+    const char *token, *uid, *uname;
+
+    if (!ctx) return PF_E_ARG;
+    if (!ctx->conn.host[0]) {
+        snprintf(err, errcap, "No server address is set");
+        return PF_E_ARG;
+    }
+    r = api_public_info(ctx, err, errcap);
+    if (r != PF_OK) return r;
+
+    if (!ctx->conn.user[0]) {
+        /* A server with sign-in disabled still needs a user id for the API.
+         * Ask for the public user list and use its single/first entry. */
+        root = api_get_json(ctx, "/Users/Public", 0, err, errcap);
+        if (root) {
+            const PfJson *first = pf_json_at(root, 0);
+            const char *name = pf_json_str(pf_json_get(first, "Name"), "");
+            if (name[0]) {
+                pf_strlcpy(ctx->conn.user, name, sizeof(ctx->conn.user));
+                pf_logf("api: using public user '%s'", name);
+            }
+        }
+    }
+
+    json_escape(user_esc, sizeof(user_esc), ctx->conn.user);
+    json_escape(pw_esc, sizeof(pw_esc), ctx->conn.password);
+    snprintf(body, sizeof(body), "{\"Username\":\"%s\",\"Pw\":\"%s\"}", user_esc, pw_esc);
+
+    auth_header(ctx, 0, hdr, sizeof(hdr));
+    {
+        char hdr2[800];
+        snprintf(hdr2, sizeof(hdr2), "%sContent-Type: application/json\r\nAccept: application/json\r\n",
+                 hdr);
+        ensure_arena();
+        pf_arena_reset(&g_arena);
+        {
+            PfHttpResult hr;
+            uint8_t *resp = g_body;
+            r = pf_http_request(&ctx->conn, "POST", "/Users/AuthenticateByName",
+                                hdr2, body, strlen(body), resp, sizeof(g_body),
+                                &hr, err, errcap);
+            ctx->last_http = hr.status;
+            len = hr.body_len;
+        }
+    }
+    if (r != PF_OK) {
+        if (r == PF_E_HTTP) {
+            if (ctx->last_http == 401)
+                snprintf(err, errcap, "Wrong username or password");
+            else if (ctx->last_http == 403)
+                snprintf(err, errcap, "Sign-in is disabled on this server");
+            else if (ctx->last_http == 400)
+                snprintf(err, errcap, "Server refused the sign-in request");
+            else
+                snprintf(err, errcap, "Sign-in failed (HTTP %d)", ctx->last_http);
+            return PF_E_AUTH;
+        }
+        if (!err[0]) snprintf(err, errcap, "%s", pf_result_str(r));
+        return r;
+    }
+    root = NULL;
+    if (pf_json_parse((const char *)g_body, len, &g_arena, &root) != PF_OK || !root) {
+        snprintf(err, errcap, "Server response was not valid Jellyfin auth data");
+        return PF_E_NOT_JELLYFIN;
+    }
+    token = pf_json_str(pf_json_get(root, "AccessToken"), "");
+    uid = pf_json_str(pf_json_get(pf_json_get(root, "User"), "Id"), "");
+    uname = pf_json_str(pf_json_get(pf_json_get(root, "User"), "Name"), "");
+    if (!token[0] || !uid[0]) {
+        snprintf(err, errcap, "Server did not return an access token");
+        return PF_E_AUTH;
+    }
+    pf_strlcpy(ctx->token, token, sizeof(ctx->token));
+    pf_strlcpy(ctx->user_id, uid, sizeof(ctx->user_id));
+    if (!ctx->conn.user[0] && uname[0])
+        pf_strlcpy(ctx->conn.user, uname, sizeof(ctx->conn.user));
+    if (!ctx->conn.user[0]) pf_strlcpy(ctx->conn.user, uname, sizeof(ctx->conn.user));
+    pf_logf("api: signed in as %s (server %s)", ctx->conn.user, ctx->server_name);
+    if (ctx->on_auth) ctx->on_auth(ctx->on_auth_ud, ctx);
+    return PF_OK;
+}
+
+static int library_supported(const Item *it)
+{
+    switch (it->collection) {
+    case PF_COLL_MOVIES:
+    case PF_COLL_TVSHOWS:
+    case PF_COLL_BOXSETS:
+    case PF_COLL_PLAYLISTS:
+        return 1;
+    case PF_COLL_MUSIC:
+    case PF_COLL_BOOKS:
+    case PF_COLL_PHOTOS:
+    case PF_COLL_LIVETV:
+        return 0;
+    default:
+        if (pf_strcasestr(it->name, "live tv") || pf_strcasestr(it->name, "recordings"))
+            return 0;
+        return 1;
+    }
+}
+
+static void filter_libraries(HomeData *h)
+{
+    int i, n = 0;
+    for (i = 0; i < h->library_count; i++) {
+        if (!library_supported(&h->libraries[i])) continue;
+        if (n != i) h->libraries[n] = h->libraries[i];
+        n++;
+    }
+    h->library_count = n;
+}
+
+static void q_user(ApiCtx *ctx, char *path, size_t cap, const char *suffix)
+{
+    char api_path[600];
+    snprintf(api_path, sizeof(api_path), "/Users/%s/%s", ctx->user_id, suffix);
+    pf_conn_path(&ctx->conn, api_path, path, cap);
+}
+
+PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t errcap)
+{
+    char path[900];
+    int ok = 0, fail = 0;
+    char first_err[API_ERR_MAX] = "";
+    PfJson *root;
+    if (!ctx || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+
+    if (flags & API_HOME_LIBS) {
+        q_user(ctx, path, sizeof(path), "Views?EnableTotalRecordCount=false");
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (root) {
+            jelly_parse_items(root, out->libraries, PF_HOME_ITEMS, &out->library_count, NULL);
+            filter_libraries(out);
+            ok++;
+        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+    }
+    if (flags & API_HOME_RESUME) {
+        char ap[700];
+        snprintf(ap, sizeof(ap),
+                 "/UserItems/Resume?userId=%s&Limit=%d&MediaTypes=Video"
+                 "&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1"
+                 "&EnableImageTypes=Primary&EnableTotalRecordCount=false",
+                 ctx->user_id, PF_HOME_ITEMS);
+        pf_conn_path(&ctx->conn, ap, path, sizeof(path));
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (root) {
+            jelly_parse_items(root, out->resume, PF_HOME_ITEMS, &out->resume_count, NULL);
+            ok++;
+        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+    }
+    if (flags & API_HOME_NEXTUP) {
+        pf_conn_path(&ctx->conn,
+                     "/Shows/NextUp?Fields=PrimaryImageAspectRatio,Overview"
+                     "&ImageTypeLimit=1&EnableImageTypes=Primary"
+                     "&EnableTotalRecordCount=false", path, sizeof(path));
+        pf_url_add(path, sizeof(path), "UserId", ctx->user_id);
+        pf_url_add_int(path, sizeof(path), "Limit", PF_HOME_ITEMS);
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (root) {
+            jelly_parse_items(root, out->nextup, PF_HOME_ITEMS, &out->nextup_count, NULL);
+            ok++;
+        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+    }
+    if (flags & API_HOME_LATEST) {
+        pf_conn_path(&ctx->conn,
+                     "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
+                     "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
+        pf_url_add(path, sizeof(path), "UserId", ctx->user_id);
+        pf_url_add_int(path, sizeof(path), "Limit", PF_HOME_ITEMS);
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (root) {
+            jelly_parse_items(root, out->latest, PF_HOME_ITEMS, &out->latest_count, NULL);
+            ok++;
+        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+    }
+    if (ok == 0 && fail > 0) {
+        pf_strlcpy(err, first_err, errcap);
+        return PF_E_NET;
+    }
+    if (err && errcap) err[0] = 0;
+    return PF_OK;
+}
+
+PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
+                  const char *include_types, const char *search,
+                  int start, int limit, int sort_mode, int filter_mode,
+                  ListData *out, char *err, size_t errcap)
+{
+    char path[1600];
+    char api_path[600];
+    const char *sort = "SortName";
+    const char *order = "Ascending";
+    PfJson *root;
+    if (!ctx || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    pf_url_add(path, sizeof(path), "ParentId", parent_id ? parent_id : "");
+    pf_url_add(path, sizeof(path), "Recursive", recursive ? "true" : "false");
+    if (include_types && *include_types)
+        pf_url_add(path, sizeof(path), "IncludeItemTypes", include_types);
+    pf_url_add(path, sizeof(path), "Fields", "Overview,DateCreated,PrimaryImageAspectRatio");
+    pf_url_add(path, sizeof(path), "ImageTypeLimit", "1");
+    pf_url_add(path, sizeof(path), "EnableImageTypes", "Primary");
+    pf_url_add(path, sizeof(path), "EnableUserData", "true");
+    pf_url_add(path, sizeof(path), "EnableTotalRecordCount", "true");
+    pf_url_add_int(path, sizeof(path), "StartIndex", start);
+    pf_url_add_int(path, sizeof(path), "Limit", limit);
+    if (sort_mode == API_SORT_INDEX) {
+        sort = "ParentIndexNumber,IndexNumber";
+    } else {
+        switch (sort_mode) {
+        case PF_SORT_DATE: sort = "DateCreated"; order = "Descending"; break;
+        case PF_SORT_RATING: sort = "CommunityRating"; order = "Descending"; break;
+        default: break;
+        }
+    }
+    pf_url_add(path, sizeof(path), "SortBy", sort);
+    pf_url_add(path, sizeof(path), "SortOrder", order);
+    if (filter_mode == PF_FILTER_UNWATCHED)
+        pf_url_add(path, sizeof(path), "Filters", "IsUnplayed");
+    else if (filter_mode == PF_FILTER_FAVORITES)
+        pf_url_add(path, sizeof(path), "Filters", "IsFavorite");
+    if (search && search[0])
+        pf_url_add(path, sizeof(path), "SearchTerm", search);
+
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    jelly_parse_items(root, out->items, PF_LIST_ITEMS, &out->count, &out->total);
+    out->start = start;
+    out->limit = limit;
+    return PF_OK;
+}
+
+PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
+                    char *err, size_t errcap)
+{
+    char path[800];
+    char api_path[400];
+    PfJson *root;
+    if (!ctx || !out || !item_id) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path),
+             "/Users/%s/Items/%s?Fields=Overview,MediaSources,MediaStreams,Chapters",
+             ctx->user_id, item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    if (jelly_parse_detail(root, out) != PF_OK) {
+        snprintf(err, errcap, "Could not read the item details");
+        return PF_E_PARSE;
+    }
+    return PF_OK;
+}
+
+PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *out,
+                       char *err, size_t errcap)
+{
+    char path[900];
+    char api_path[600];
+    PfJson *root;
+    int count = 0;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    item_clear(out);
+    if (err && errcap) err[0] = 0;
+
+    /* Jellyfin starts a series with its next-up episode. */
+    if (item_type == PF_ITEM_SERIES) {
+        pf_conn_path(&ctx->conn, "/Shows/NextUp", path, sizeof(path));
+        pf_url_add(path, sizeof(path), "UserId", ctx->user_id);
+        pf_url_add(path, sizeof(path), "SeriesId", item_id);
+        pf_url_add(path, sizeof(path), "Limit", "1");
+        pf_url_add(path, sizeof(path), "Fields", "Overview");
+        pf_url_add(path, sizeof(path), "EnableImageTypes", "Primary");
+        pf_url_add(path, sizeof(path), "ImageTypeLimit", "1");
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (!root) {
+            if (err && errcap && !err[0])
+                snprintf(err, errcap, "Could not find the next episode");
+            return PF_E_NET;
+        }
+        jelly_parse_items(root, out, 1, &count, NULL);
+        if (count > 0) return PF_OK;
+    }
+
+    /* A season starts with its first unwatched episode. */
+    if (item_type == PF_ITEM_SEASON) {
+        snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+        pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+        pf_url_add(path, sizeof(path), "ParentId", item_id);
+        pf_url_add(path, sizeof(path), "Recursive", "false");
+        pf_url_add(path, sizeof(path), "IncludeItemTypes", "Episode");
+        pf_url_add(path, sizeof(path), "Filters", "IsUnplayed");
+        pf_url_add(path, sizeof(path), "SortBy", "IndexNumber");
+        pf_url_add(path, sizeof(path), "SortOrder", "Ascending");
+        pf_url_add(path, sizeof(path), "Limit", "1");
+        pf_url_add(path, sizeof(path), "Fields", "Overview");
+        pf_url_add(path, sizeof(path), "EnableTotalRecordCount", "false");
+        root = api_get_json(ctx, path, 1, err, errcap);
+        if (root) {
+            jelly_parse_items(root, out, 1, &count, NULL);
+            if (count > 0) return PF_OK;
+        }
+    }
+
+    /* Nothing in progress: start from the first episode, in the same
+     * season/episode order Jellyfin uses. */
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    pf_url_add(path, sizeof(path), "ParentId", item_id);
+    pf_url_add(path, sizeof(path), "Recursive", "true");
+    pf_url_add(path, sizeof(path), "IncludeItemTypes", "Episode");
+    pf_url_add(path, sizeof(path), "SortBy", "ParentIndexNumber,IndexNumber");
+    pf_url_add(path, sizeof(path), "SortOrder", "Ascending");
+    pf_url_add(path, sizeof(path), "Limit", "1");
+    pf_url_add(path, sizeof(path), "Fields", "Overview");
+    pf_url_add(path, sizeof(path), "EnableImageTypes", "Primary");
+    pf_url_add(path, sizeof(path), "ImageTypeLimit", "1");
+    pf_url_add(path, sizeof(path), "EnableTotalRecordCount", "false");
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    jelly_parse_items(root, out, 1, &count, NULL);
+    if (count <= 0) {
+        if (err && errcap) snprintf(err, errcap, "This show has no episodes");
+        return PF_E_NOTFOUND;
+    }
+    return PF_OK;
+}
+
+PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
+                           long long start_ticks, int audio_stream,
+                           int sub_stream, PfPlaybackSource *out,
+                           char *err, size_t errcap)
+{
+    PfDeviceProfile profile;
+    char api_path[500], path[700], body[6000], session[64];
+    PfJson *root;
+    const PfJson *sources, *ms;
+    const char *url, *sid;
+    size_t len = 0;
+    PfResult r;
+
+    if (!ctx || !item || !item->id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(session, sizeof(session), "aglantha-%08x", (unsigned)port_random());
+    pf_device_profile_default(&profile, NULL);
+    if (bitrate_kbps > 0) profile.max_bitrate = bitrate_kbps * 1000;
+
+    pf_playback_info_path(ctx, item->id, api_path, sizeof(api_path));
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    pf_playback_info_body(&profile, ctx, item, NULL, session, start_ticks,
+                          audio_stream, sub_stream, body, sizeof(body));
+
+    ensure_arena();
+    pf_arena_reset(&g_arena);
+    r = api_request(ctx, "POST", path, "application/json", body, strlen(body),
+                    1, 1, g_body, sizeof(g_body), &len, err, errcap);
+    if (r != PF_OK) return r;
+    if (pf_json_parse((const char *)g_body, len, &g_arena, &root) != PF_OK || !root) {
+        if (err && errcap) snprintf(err, errcap, "Could not read the playback response");
+        return PF_E_PARSE;
+    }
+
+    sid = pf_json_str(pf_json_get(root, "PlaySessionId"), session);
+    sources = pf_json_get(root, "MediaSources");
+    ms = pf_json_at(sources, 0);
+    if (!ms) {
+        if (err && errcap) snprintf(err, errcap, "No playable media source");
+        return PF_E_NOTFOUND;
+    }
+    url = pf_json_str(pf_json_get(ms, "TranscodingUrl"), "");
+    if (url && url[0]) {
+        pf_strlcpy(out->url, url, sizeof(out->url));
+        out->direct = 0;
+    } else {
+        snprintf(out->url, sizeof(out->url),
+                 "/Videos/%s/stream?static=true&MediaSourceId=%s",
+                 item->id, item->id);
+        out->direct = 1;
+    }
+    pf_strlcpy(out->play_session_id, sid, sizeof(out->play_session_id));
+    pf_strlcpy(out->media_source_id,
+               pf_json_str(pf_json_get(ms, "Id"), item->id),
+               sizeof(out->media_source_id));
+    out->start_ticks = start_ticks;
+    out->audio_stream = audio_stream;
+    out->sub_stream = sub_stream;
+    out->track_count = jelly_parse_tracks(pf_json_get(ms, "MediaStreams"),
+                                          out->tracks, PF_TRACK_MAX);
+    {
+        const char *p = strstr(out->url, "AudioStreamIndex=");
+        if (p) out->audio_stream = atoi(p + 17);
+        p = strstr(out->url, "SubtitleStreamIndex=");
+        if (p) out->sub_stream = atoi(p + 19);
+        pf_logf("playback: audio %d, subs %d, start %lld ticks",
+                out->audio_stream, out->sub_stream, out->start_ticks);
+    }
+    out->width = profile.max_width;
+    out->height = profile.max_height;
+    out->bitrate = profile.max_bitrate;
+    {
+        const char *prof = strstr(out->url, "h264-profile=");
+        pf_logf("playback: h264-profile %.32s",
+                prof ? prof + 13 : "(not requested)");
+    }
+    pf_logf("playback: %s %dx%d %dkbps session %s",
+            out->direct ? "direct" : "transcode", out->width, out->height,
+            out->bitrate / 1000, out->play_session_id);
+    return PF_OK;
+}
+
+PfResult api_report_playback(ApiCtx *ctx, const PfPlaybackReport *report,
+                             char *err, size_t errcap)
+{
+    char path[700], body[1600];
+    int n;
+    if (!ctx || !report) return PF_E_ARG;
+    pf_playback_report_path(ctx, report->kind, path, sizeof(path));
+    n = pf_playback_report_body(report, body, sizeof(body));
+    if (n <= 0 || (size_t)n >= sizeof(body)) {
+        if (err && errcap) snprintf(err, errcap, "Playback report is too large");
+        return PF_E_MEM;
+    }
+    return api_request(ctx, "POST", path, "application/json", body, (size_t)n,
+                       1, 1, NULL, 0, NULL, err, errcap);
+}
+
+static PfResult api_mark(ApiCtx *ctx, const char *item_id, int favorite, int on,
+                         MarkResult *out, char *err, size_t errcap)
+{
+    char api_path[500], path[700];
+    const char *method = on ? "POST" : "DELETE";
+    PfJson *root;
+    const PfJson *ud;
+    size_t len = 0;
+    PfResult r;
+    if (!ctx || !item_id) return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Users/%s/%sItems/%s",
+             ctx->user_id, favorite ? "Favorite" : "Played", item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    ensure_arena();
+    pf_arena_reset(&g_arena);
+    r = api_request(ctx, method, path, NULL, NULL, 0, 1, 1, g_body, sizeof(g_body),
+                    &len, err, errcap);
+    if (r != PF_OK) return r;
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        pf_strlcpy(out->id, item_id, sizeof(out->id));
+        if (len > 0 && pf_json_parse((const char *)g_body, len, &g_arena, &root) == PF_OK) {
+            ud = pf_json_get(root, "UserData");
+            if (!ud) ud = root;
+            out->played = pf_json_bool(pf_json_get(ud, "Played"), on && !favorite);
+            out->favorite = pf_json_bool(pf_json_get(ud, "IsFavorite"), on && favorite);
+            out->position_ticks = pf_json_int(pf_json_get(ud, "PlaybackPositionTicks"), 0);
+        } else {
+            out->played = on && !favorite;
+            out->favorite = on && favorite;
+        }
+    }
+    return PF_OK;
+}
+
+PfResult api_set_played(ApiCtx *ctx, const char *item_id, int played,
+                        MarkResult *out, char *err, size_t errcap)
+{
+    return api_mark(ctx, item_id, 0, played, out, err, errcap);
+}
+
+PfResult api_set_favorite(ApiCtx *ctx, const char *item_id, int favorite,
+                          MarkResult *out, char *err, size_t errcap)
+{
+    return api_mark(ctx, item_id, 1, favorite, out, err, errcap);
+}
+
+void api_image_path(const ApiCtx *ctx, const char *item_id, int backdrop,
+                    const char *tag, char *buf, size_t cap)
+{
+    char api_path[700];
+    if (!ctx || !item_id || !buf) return;
+    if (backdrop)
+        snprintf(api_path, sizeof(api_path),
+                 "/Items/%s/Images/Backdrop/0?maxWidth=480&maxHeight=256&quality=80&format=jpg",
+                 item_id);
+    else
+        snprintf(api_path, sizeof(api_path),
+                 "/Items/%s/Images/Primary?maxWidth=128&maxHeight=192&quality=85&format=jpg",
+                 item_id);
+    pf_conn_path(&ctx->conn, api_path, buf, cap);
+    if (tag && tag[0]) pf_url_add(buf, cap, "tag", tag);
+}
+
+static PfResult fetch_path(ApiCtx *ctx, const char *path, uint8_t *out,
+                           size_t cap, size_t *out_len, int prefix,
+                           int *truncated, char *err, size_t errcap)
+{
+    char hdr[800];
+    PfHttpResult hr;
+    PfResult r;
+    if (!ctx || !path || !out) return PF_E_ARG;
+    auth_header(ctx, 1, hdr, sizeof(hdr));
+    {
+        char hdr2[900];
+        snprintf(hdr2, sizeof(hdr2), "%sAccept: */*\r\n", hdr);
+        r = pf_http_request_prefix(&ctx->conn, "GET", path, hdr2, NULL, 0,
+                                   out, cap, prefix, &hr, err, errcap);
+    }
+    ctx->last_http = hr.status;
+    if (out_len) *out_len = hr.body_len;
+    if (truncated) *truncated = hr.truncated;
+    if (r == PF_E_HTTP && hr.status == 404) return PF_E_NOTFOUND;
+    return r;
+}
+
+PfResult api_fetch_path(ApiCtx *ctx, const char *path, uint8_t *out, size_t cap,
+                        size_t *out_len, char *err, size_t errcap)
+{
+    return fetch_path(ctx, path, out, cap, out_len, 0, NULL, err, errcap);
+}
+
+PfResult api_fetch_path_prefix(ApiCtx *ctx, const char *path, uint8_t *out,
+                               size_t cap, size_t *out_len, int *truncated,
+                               char *err, size_t errcap)
+{
+    return fetch_path(ctx, path, out, cap, out_len, 1, truncated, err, errcap);
+}
+
+static int playlist_line_cb(void *ctx, const char *line, size_t len)
+{
+    (void)len;
+    return pf_hls_window_line((PfHlsWindow *)ctx, line);
+}
+
+PfResult api_fetch_playlist_window(ApiCtx *ctx, const char *path,
+                                   PfHlsWindow *win, char *err, size_t errcap)
+{
+    char hdr[800];
+    PfHttpResult hr;
+    PfResult r;
+    if (!ctx || !path || !win) return PF_E_ARG;
+    auth_header(ctx, 1, hdr, sizeof(hdr));
+    {
+        char hdr2[900];
+        snprintf(hdr2, sizeof(hdr2), "%sAccept: */*\r\n", hdr);
+        r = pf_http_get_lines(&ctx->conn, path, hdr2, playlist_line_cb, win,
+                              &hr, err, errcap);
+    }
+    ctx->last_http = hr.status;
+    if (r == PF_E_HTTP && hr.status == 404) return PF_E_NOTFOUND;
+    return r;
+}
+
+PfResult api_fetch_image(ApiCtx *ctx, const char *item_id, int backdrop,
+                         const char *tag, uint8_t *out, size_t cap,
+                         size_t *out_len, char *err, size_t errcap)
+{
+    char path[900];
+    char hdr[800];
+    PfHttpResult hr;
+    PfResult r;
+    if (!ctx || !item_id || !out) return PF_E_ARG;
+    api_image_path(ctx, item_id, backdrop, tag, path, sizeof(path));
+    auth_header(ctx, 1, hdr, sizeof(hdr));
+    {
+        char hdr2[900];
+        snprintf(hdr2, sizeof(hdr2), "%sAccept: image/jpeg,image/png,*/*\r\n", hdr);
+        r = pf_http_request(&ctx->conn, "GET", path, hdr2, NULL, 0,
+                            out, cap, &hr, err, errcap);
+    }
+    ctx->last_http = hr.status;
+    if (out_len) *out_len = hr.body_len;
+    if (r == PF_E_HTTP && hr.status == 404) return PF_E_NOTFOUND;
+    return r;
+}

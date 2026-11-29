@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Host-only helpers for the simulator and the automated tests. Not used by the
+ * PSP build and not included by the portable core. */
+#ifndef HOST_API_H
+#define HOST_API_H
+
+#include "port/port.h"
+
+void host_input_set_held(uint32_t mask);
+void host_input_tap(PfKey key);
+void host_input_analog(int x, int y);
+void host_suspend_simulate(void);
+
+/* Writes the last presented frame as a binary PPM (P6). */
+int  host_gfx_capture_ppm(const char *path);
+void host_gfx_set_capture_every(int frame_interval, const char *dir);
+
+/* Network listen address for the in-process fake server, for logs. */
+void host_set_fake_server(const char *host, int port);
+
+#endif

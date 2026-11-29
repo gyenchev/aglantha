@@ -1,0 +1,360 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "page/page.h"
+#include "view/widget.h"
+#include "view/buttons.h"
+#include "view/font.h"
+#include "port/port.h"
+
+static int home_card_h(const App *a);
+static int home_chip_h(const App *a);
+
+static int home_pad_top(const App *a)
+{
+    (void)a;
+    return 0;
+}
+static int home_pad_bottom(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 4;
+    return a->cfg.ui_size == 1 ? 6 : 8;
+}
+static int home_label_gap(const App *a)
+{
+    (void)a;
+    return 2;
+}
+static int home_content_y(const App *a, int y)
+{
+    return y + home_pad_top(a) + text_line_height(1) + home_label_gap(a);
+}
+static int home_lib_sec_h(const App *a)
+{
+    return home_pad_top(a) + text_line_height(1) + home_label_gap(a) +
+           home_chip_h(a) + home_pad_bottom(a);
+}
+static int home_rail_sec_h(const App *a)
+{
+    return home_pad_top(a) + text_line_height(1) + home_label_gap(a) +
+           home_card_h(a) + 2 + 2 * text_wrap_line_height(1) +
+           home_pad_bottom(a);
+}
+static int home_card_w(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 52;
+    return a->cfg.ui_size == 1 ? 64 : 76;
+}
+static int home_card_h(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 78;
+    return a->cfg.ui_size == 1 ? 96 : 104;
+}
+static int home_card_stride(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 60;
+    return a->cfg.ui_size == 1 ? 72 : 84;
+}
+static int home_chip_w(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 110;
+    return a->cfg.ui_size == 1 ? 132 : 150;
+}
+static int home_chip_h(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 22;
+    return a->cfg.ui_size == 1 ? 25 : 28;
+}
+static int home_chip_stride(const App *a)
+{
+    if (a->cfg.ui_size >= 2) return 116;
+    return a->cfg.ui_size == 1 ? 138 : 158;
+}
+
+typedef struct HomeSec {
+    int kind;            /* 0 libraries, 1 rail */
+    const Item *items;
+    int count;
+    const char *label;
+    int height;
+} HomeSec;
+
+static int home_sections(const App *a, HomeSec *secs)
+{
+    int n = 0;
+    if (a->cfg.home_libraries && a->home.library_count > 0) {
+        secs[n].kind = 0;
+        secs[n].items = a->home.libraries;
+        secs[n].count = a->home.library_count;
+        secs[n].label = "Libraries";
+        secs[n].height = home_lib_sec_h(a);
+        n++;
+    }
+    if (a->cfg.home_resume && a->home.resume_count > 0) {
+        secs[n].kind = 1;
+        secs[n].items = a->home.resume;
+        secs[n].count = a->home.resume_count;
+        secs[n].label = "Continue watching";
+        secs[n].height = home_rail_sec_h(a);
+        n++;
+    }
+    if (a->cfg.home_nextup && a->home.nextup_count > 0) {
+        secs[n].kind = 1;
+        secs[n].items = a->home.nextup;
+        secs[n].count = a->home.nextup_count;
+        secs[n].label = "Next up";
+        secs[n].height = home_rail_sec_h(a);
+        n++;
+    }
+    if (a->cfg.home_latest && a->home.latest_count > 0) {
+        secs[n].kind = 1;
+        secs[n].items = a->home.latest;
+        secs[n].count = a->home.latest_count;
+        secs[n].label = "Recently added";
+        secs[n].height = home_rail_sec_h(a);
+        n++;
+    }
+    return n;
+}
+
+int page_home_section_count(const App *a)
+{
+    HomeSec secs[4];
+    return home_sections(a, secs);
+}
+
+int page_home_section_items(const App *a, int section, const Item **items,
+                            const char **label)
+{
+    HomeSec secs[4];
+    int n = home_sections(a, secs);
+    if (section < 0 || section >= n) return 0;
+    if (items) *items = secs[section].items;
+    if (label) *label = secs[section].label;
+    return secs[section].count;
+}
+
+void page_home_refresh(App *a)
+{
+    a->home_state = LOAD_IDLE;
+    app_load_home(a);
+}
+
+void page_home_enter(App *a)
+{
+    Page *p = app_page(a);
+    if (p) {
+        p->section = 0;
+        p->focus = 0;
+        p->scroll = 0;
+    }
+    if (a->home_state == LOAD_IDLE) app_load_home(a);
+}
+
+static void home_header(App *a, const Theme *t)
+{
+    char right[128];
+    snprintf(right, sizeof(right), "%s", a->cfg.conn.server_name[0] ? a->cfg.conn.server_name
+                                                              : a->cfg.conn.host);
+    ui_header(t, "Aglantha", right);
+    /* a small accent dot, not a second title */
+    port_rect(UI_MARGIN - 4, 10, 3, 10, t->accent);
+}
+
+void page_home_draw(App *a)
+{
+    const Theme *t = app_theme(a);
+    Page *p = app_page(a);
+    HomeSec secs[4];
+    int n, i, y, start_y;
+    int body_y = UI_BODY_Y;
+    int scroll;
+
+    home_header(a, t);
+    if (!p) return;
+
+    if (a->auth_state == LOADING || (a->home_state == LOADING && !a->home.library_count &&
+                                      !a->home.resume_count && !a->home.nextup_count &&
+                                      !a->home.latest_count)) {
+        ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+                   a->auth_state == LOADING ? "Signing in to Jellyfin..." :
+                                              "Loading your library...", (int)a->frame_no);
+        ui_footer2(t, UI_BTN_SELECT " Settings", UI_BTN_CIRCLE " Stay");
+        return;
+    }
+    if (a->home_state == ERROR || (a->auth_state == ERROR && !a->cfg.token[0])) {
+        char msg[API_ERR_MAX];
+        pf_strlcpy(msg, p->err[0] ? p->err : a->auth_err, sizeof(msg));
+        ui_error(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+                 "Cannot reach Jellyfin", msg,
+                 UI_BTN_CROSS " Retry   " UI_BTN_CIRCLE " Back");
+        ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_CIRCLE " Back");
+        return;
+    }
+
+    n = home_sections(a, secs);
+    if (n == 0) {
+        if (a->home_state == LOADING) {
+            ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+                       "Loading...", (int)a->frame_no);
+        } else {
+            ui_empty(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+                     "Nothing to show yet",
+                     "Add media in Jellyfin, or press Start to refresh.");
+        }
+        ui_footer(t, UI_BTN_START " Refresh  " UI_BTN_SELECT " Settings");
+        return;
+    }
+    if (p->section >= n) p->section = n - 1;
+    if (p->section < 0) p->section = 0;
+    if (p->focus >= secs[p->section].count) p->focus = secs[p->section].count - 1;
+    if (p->focus < 0) p->focus = 0;
+
+    /* Ensure the focused section is visible. */
+    y = 0;
+    for (i = 0; i < n; i++) {
+        if (i == p->section) {
+            if (y < p->scroll) p->scroll = y;
+            if (y + secs[i].height > p->scroll + UI_BODY_H)
+                p->scroll = y + secs[i].height - UI_BODY_H;
+        }
+        y += secs[i].height;
+    }
+    if (p->scroll < 0) p->scroll = 0;
+    if (p->scroll > y - UI_BODY_H) p->scroll = PF_MAXV(0, y - UI_BODY_H);
+    scroll = p->scroll;
+
+    port_clip(0, body_y, PORT_SCREEN_W, UI_BODY_H);
+    start_y = body_y - scroll;
+    y = start_y;
+    for (i = 0; i < n; i++) {
+        HomeSec *s = &secs[i];
+        int focused = i == p->section;
+        int cy = home_content_y(a, y);
+        text_draw(UI_MARGIN, y + home_pad_top(a), s->label, 1,
+                  focused ? t->accent : t->text_dim);
+        if (s->kind == 0) {
+            int j, ax;
+            int cw = home_chip_w(a);
+            int ch = home_chip_h(a);
+            int stride = home_chip_stride(a);
+            int vis = (PORT_SCREEN_W - UI_MARGIN * 2) / stride;
+            int sx;
+            if (vis < 1) vis = 1;
+            sx = PF_MAXV(0, (p->focus - (vis - 1)) * stride);
+            if (!focused) sx = 0;
+            for (j = 0; j < s->count; j++) {
+                const Item *it = &s->items[j];
+                int cx = UI_MARGIN + j * stride - sx;
+                uint16_t fill;
+                if (cx > PORT_SCREEN_W || cx + cw < 0) continue;
+                fill = (focused && j == p->focus) ? t->accent : t->panel_hi;
+                if (focused && j == p->focus) {
+                    int pulse = ui_focus_pulse(40, 36);
+                    port_rect_alpha(cx - 2, cy - 2, cw + 4, ch + 4,
+                                    t->accent, pulse);
+                }
+                ui_round_rect(cx, cy, cw, ch, 3,
+                              (focused && j == p->focus) ? t->selection
+                                                         : t->panel);
+                ui_gradient_round(cx + 1, cy + 1, cw - 2, ch - 2, 2,
+                                  (focused && j == p->focus)
+                                      ? ui_mix(t->accent, 0xFFFF, 1, 5)
+                                      : ui_mix(t->panel_hi, 0xFFFF, 1, 10),
+                                  fill);
+                ax = cx + 8;
+                {
+                    char label[40];
+                    text_ellipsize(label, sizeof(label), it->name, cw - 34, 1);
+                    text_draw(ax, cy + 6, label, 1,
+                              (focused && j == p->focus) ? t->on_accent : t->text);
+                }
+                port_rect(cx + 2, cy + 5, 4, 18,
+                          (focused && j == p->focus) ? t->on_accent : t->accent_dim);
+            }
+        } else {
+            int j;
+            int cw = home_card_w(a);
+            int ch = home_card_h(a);
+            int stride = home_card_stride(a);
+            int vis = (PORT_SCREEN_W - UI_MARGIN * 2) / stride;
+            int sx;
+            if (vis < 1) vis = 1;
+            sx = PF_MAXV(0, (p->focus - (vis - 1)) * stride);
+            if (!focused) sx = 0;
+            for (j = 0; j < s->count; j++) {
+                const Item *it = &s->items[j];
+                int cx = UI_MARGIN + j * stride - sx;
+                int slot;
+                if (cx > PORT_SCREEN_W || cx + cw < 0) continue;
+                slot = app_poster_slot(a, it, (int)a->frame_no);
+                ui_poster(t, slot, cx, cy, cw, ch, it->name,
+                          focused && j == p->focus, it->played, it->favorite,
+                          it->position_ticks > 0 ? item_progress_pct(it) : 0);
+                text_draw_wrapped(cx, cy + ch + 2, cw, 1,
+                                  focused && j == p->focus ? t->accent : t->text_dim,
+                                  it->name, 2);
+                if (it->type == PF_ITEM_EPISODE && it->episode_number > 0) {
+                    char ep[24];
+                    snprintf(ep, sizeof(ep), "S%d E%d", it->season_number,
+                             it->episode_number);
+                    text_draw(cx + 4, cy + ch - 16, ep, 1, 0xFFFF);
+                }
+            }
+        }
+        y += s->height;
+    }
+    port_clip_reset();
+    ui_scrollbar(t, PORT_SCREEN_W - 4, body_y, UI_BODY_H, scroll, y - start_y,
+                 UI_BODY_H);
+
+    ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_SELECT " Settings  " UI_BTN_START " Refresh");
+}
+
+void page_home_input(App *a, PfKey key)
+{
+    Page *p = app_page(a);
+    HomeSec secs[4];
+    int n;
+    if (!p) return;
+    if (a->home_state == ERROR) {
+        if (key == PFK_CROSS) { a->home_state = LOAD_IDLE; app_load_home(a); }
+        return;
+    }
+    n = home_sections(a, secs);
+    if (n == 0) {
+        if (key == PFK_CROSS) { a->home_state = LOAD_IDLE; app_load_home(a); }
+        return;
+    }
+    if (p->section >= n) p->section = n - 1;
+    switch (key) {
+    case PFK_UP:
+        if (p->section > 0) {
+            p->section--;
+            p->focus = 0;
+        }
+        break;
+    case PFK_DOWN:
+        if (p->section + 1 < n) {
+            p->section++;
+            p->focus = 0;
+        }
+        break;
+    case PFK_LEFT:
+        if (p->focus > 0) p->focus--;
+        break;
+    case PFK_RIGHT:
+        if (p->focus + 1 < secs[p->section].count) p->focus++;
+        break;
+    case PFK_CROSS:
+        if (p->focus >= 0 && p->focus < secs[p->section].count) {
+            const Item *it = &secs[p->section].items[p->focus];
+            if (secs[p->section].kind == 0) app_open_library(a, it);
+            else app_open_detail(a, it);
+        }
+        break;
+    case PFK_SQUARE:
+        page_home_refresh(a);
+        break;
+    default:
+        break;
+    }
+}

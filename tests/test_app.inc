@@ -1,0 +1,770 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* End-to-end tests of the portable app, driven headlessly through the same
+ * frame loop as the PSP: navigation, auth, images, marks, restart, offline and
+ * the playback stub. */
+#include "app/app.h"
+#include "page/page.h"
+#include "port/host_api.h"
+
+static int g_app_port;
+
+static void app_pump(App *a, int frames)
+{
+    PortInput in;
+    int i;
+    for (i = 0; i < frames; i++) {
+        memset(&in, 0, sizeof(in));
+        port_input_poll(&in);
+        app_frame(a, &in);
+        if (!a->run) return;
+        port_sleep_ms(2);
+    }
+}
+
+static void app_tap(App *a, PfKey key)
+{
+    PortInput in;
+    memset(&in, 0, sizeof(in));
+    in.pressed = PFK_BIT(key);
+    app_frame(a, &in);
+    port_sleep_ms(2);
+    app_pump(a, 1);
+}
+
+static int app_wait(App *a, int (*pred)(App *), int timeout_ms)
+{
+    int waited = 0;
+    while (waited < timeout_ms) {
+        app_pump(a, 1);
+        if (!a->run) return 0;
+        if (pred(a)) return 1;
+        waited += 2;
+    }
+    return pred(a);
+}
+
+static int pred_home_loaded(App *a) { return a->home_state == LOADED; }
+static int pred_home_error(App *a) { return a->home_state == ERROR; }
+static int pred_list_loaded(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_LIBRARY && p->load == LOADED;
+}
+static int pred_detail_loaded(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_DETAIL && p->load == LOADED && a->detail.item.id[0];
+}
+static int pred_player(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_PLAYER;
+}
+
+static void fake_delay(int ms)
+{
+    PfConnConfig c;
+    PfHttpResult hr;
+    uint8_t buf[256];
+    char err[80];
+    char path[64];
+    fake_conn(&c, g_fake_actual_port ? g_fake_actual_port : fake_port());
+    snprintf(path, sizeof(path), "/__delay?ms=%d", ms);
+    pf_http_request(&c, "GET", path, NULL, NULL, 0, buf, sizeof(buf), &hr, err,
+                    sizeof(err));
+}
+
+static int wait_marks(int baseline, int timeout_ms)
+{
+    int waited = 0;
+    while (waited < timeout_ms) {
+        if (fake_stat("marks", baseline) > baseline) return 1;
+        port_sleep_ms(20);
+        waited += 20;
+    }
+    return 0;
+}
+
+static void nav_fill(App *a, int start, int count, int limit, int total)
+{
+    int i;
+    a->list.start = start;
+    a->list.count = count;
+    a->list.limit = limit;
+    a->list.total = total;
+    for (i = 0; i < count; i++) {
+        snprintf(a->list.items[i].id, sizeof(a->list.items[i].id), "id%d",
+                 start + i);
+        snprintf(a->list.items[i].name, sizeof(a->list.items[i].name),
+                 "Item %d", start + i);
+    }
+}
+
+static void test_library_nav(void)
+{
+    static App a;
+    Page *p;
+    int page;
+    int list_page;
+    int i;
+
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 1;
+    p = &a.pages[0];
+    p->id = PAGE_LIBRARY;
+    p->load = LOADED;
+    p->total = 100;
+    p->view = 0;
+    p->start = 0;
+    p->scroll = 0;
+    p->focus = 0;
+
+    page = page_library_page_size(&a);
+    CHECK_INT(page, 12);
+    nav_fill(&a, 0, PF_LIST_ITEMS, PF_LIST_ITEMS, 100);
+
+    /* Moving across a row keeps the viewport; crossing the bottom row
+     * scrolls one row and starts a slide animation. */
+    page_library_input(&a, PFK_DOWN);
+    CHECK_INT(p->focus, 6);
+    CHECK_INT(p->scroll, 0);
+    page_library_input(&a, PFK_DOWN);
+    CHECK_INT(p->focus, 12);
+    CHECK_INT(p->scroll, 6);
+    CHECK(p->anim_from > 0);
+    page_library_input(&a, PFK_UP);
+    CHECK_INT(p->focus, 6);
+    CHECK_INT(p->scroll, 6);
+    page_library_input(&a, PFK_UP);
+    CHECK_INT(p->focus, 0);
+    CHECK_INT(p->scroll, 0);
+
+    /* First and last items stay put. */
+    p->load = LOADED;
+    p->focus = 99;
+    p->scroll = 96;
+    page_library_input(&a, PFK_DOWN);
+    CHECK_INT(p->focus, 99);
+    CHECK_INT(p->scroll, 96);
+    p->focus = 0;
+    p->scroll = 0;
+    page_library_input(&a, PFK_UP);
+    CHECK_INT(p->focus, 0);
+    CHECK_INT(p->scroll, 0);
+
+    /* Approaching the window end starts a view-preserving window load. */
+    p->load = LOADED;
+    p->total = 200;
+    nav_fill(&a, 0, PF_LIST_ITEMS, PF_LIST_ITEMS, 200);
+    p->start = 0;
+    p->focus = 80;
+    p->scroll = 74;
+    p->fetch_keep = 0;
+    page_library_input(&a, PFK_DOWN);
+    CHECK_INT(p->focus, 86);
+    CHECK_INT(p->scroll, 78);
+    CHECK_INT(p->fetch_keep, 1);
+    CHECK(p->fetch_start > 0);
+    CHECK_INT(p->load, LOADING);
+
+    /* List mode: one column, same viewport rules. */
+    a.cfg.library_view = 1;
+    list_page = page_library_page_size(&a);
+    CHECK(list_page > 0);
+    CHECK(list_page < page);
+    p->view = 1;
+    p->load = LOADED;
+    p->fetch_keep = 0;
+    p->anim_from = 0;
+    p->anim_offset = 0;
+    nav_fill(&a, 0, PF_LIST_ITEMS, PF_LIST_ITEMS, 100);
+    p->start = 0;
+    p->scroll = 0;
+    p->focus = 0;
+    for (i = 0; i < list_page; i++)
+        page_library_input(&a, PFK_DOWN);
+    CHECK_INT(p->focus, list_page);
+    CHECK_INT(p->scroll, 1);
+    CHECK(p->anim_from != 0);
+    for (i = 0; i < list_page; i++)
+        page_library_input(&a, PFK_UP);
+    CHECK_INT(p->focus, 0);
+    CHECK_INT(p->scroll, 0);
+}
+
+/* Series and season pages: Down reaches the seasons row / episode list, Up
+ * reaches the description, and Cross expands it. */
+static void test_detail_nav(void)
+{
+    static App a;
+    Page *p;
+
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 1;
+    p = &a.pages[0];
+    p->id = PAGE_DETAIL;
+    p->load = LOADED;
+    a.detail.item.type = PF_ITEM_SERIES;
+    pf_strlcpy(a.detail.item.id, "s1", sizeof(a.detail.item.id));
+    pf_strlcpy(a.detail.item.name, "Northern Lights", sizeof(a.detail.item.name));
+    pf_strlcpy(a.detail.item.overview, "A meteorologist returns home.",
+               sizeof(a.detail.item.overview));
+    a.season_count = 3;
+    a.season_state = LOADED;
+
+    page_detail_input(&a, PFK_DOWN);
+    CHECK_INT(p->detail_zone, 1);
+    page_detail_input(&a, PFK_RIGHT);
+    CHECK_INT(p->season_focus, 1);
+    page_detail_input(&a, PFK_DOWN);
+    CHECK_INT(p->detail_zone, 1);
+    page_detail_input(&a, PFK_UP);
+    CHECK_INT(p->detail_zone, 0);
+    page_detail_input(&a, PFK_UP);
+    CHECK_INT(p->desc_focus, 1);
+    page_detail_input(&a, PFK_CROSS);
+    CHECK_INT(p->desc_open, 1);
+    page_detail_input(&a, PFK_CROSS);
+    CHECK_INT(p->desc_open, 0);
+    page_detail_input(&a, PFK_DOWN);
+    CHECK_INT(p->desc_focus, 0);
+
+    /* Season page: the episode list is reachable and scrolls. */
+    p->detail_zone = 0;
+    a.detail.item.type = PF_ITEM_SEASON;
+    a.episode_count = 8;
+    a.episode_state = LOADED;
+    page_detail_input(&a, PFK_DOWN);
+    CHECK_INT(p->detail_zone, 1);
+    page_detail_input(&a, PFK_DOWN);
+    CHECK_INT(p->episode_focus, 1);
+    page_detail_input(&a, PFK_UP);
+    CHECK_INT(p->episode_focus, 0);
+    page_detail_input(&a, PFK_UP);
+    CHECK_INT(p->detail_zone, 0);
+}
+
+static void test_player_osd(void)
+{
+    static App a;
+    memset(&a, 0, sizeof(a));
+    a.video_state = 2;
+    a.video_osd_sel = PF_OSD_PLAY;
+    a.player_item.runtime_ticks = 3600LL * 10000000LL;
+    a.cfg.sub_render = PF_SUB_RENDER_LOCAL;
+    a.video_start_sub_render = PF_SUB_RENDER_LOCAL;
+    a.playback.track_count = 2;
+    a.playback.tracks[0].type = 0;
+    a.playback.tracks[0].index = 1;
+    pf_strlcpy(a.playback.tracks[0].language, "eng",
+               sizeof(a.playback.tracks[0].language));
+    a.playback.tracks[1].type = 1;
+    a.playback.tracks[1].index = 2;
+    pf_strlcpy(a.playback.tracks[1].language, "eng",
+               sizeof(a.playback.tracks[1].language));
+    pf_strlcpy(a.playback.tracks[1].codec, "subrip",
+               sizeof(a.playback.tracks[1].codec));
+    a.server_sub_stream = -1;
+    a.sub_local_active = 1;
+    a.play_sub_stream = 2;
+
+    page_player_input(&a, PFK_TRIANGLE);
+    CHECK_INT(a.video_osd, 1);
+    CHECK_INT(a.video_osd_sel, PF_OSD_PLAY);
+    page_player_input(&a, PFK_LEFT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_REW10);
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_PLAY);
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_paused, 1);
+
+    /* The deck reaches the new subtitle and video buttons with Right. */
+    page_player_input(&a, PFK_RIGHT);
+    page_player_input(&a, PFK_RIGHT);
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_SUBS);
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_SUBS);
+    CHECK_INT(a.video_panel_focus, 0);   /* Track */
+
+    /* A text track can be switched live; Auto needs a restart. */
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.sub_local_active, 0);
+    CHECK_INT(app_player_active_sub(&a), -1);
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_pending_sub_set, 1);
+    CHECK_INT(a.video_pending_sub, -2);
+    CHECK_INT(app_player_pending(&a), 1);
+    page_player_input(&a, PFK_CIRCLE);
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
+    CHECK_INT(a.video_osd, 1);
+
+    /* Subtitle style rows are live, and Reset restores defaults. */
+    a.video_pending_sub_set = 0;
+    a.video_osd_sel = PF_OSD_SUBS;
+    page_player_input(&a, PFK_CROSS);
+    page_player_input(&a, PFK_DOWN);
+    page_player_input(&a, PFK_DOWN);
+    CHECK_INT(a.video_panel_focus, 2);   /* Size */
+    {
+        int size0 = a.cfg.sub_size;
+        page_player_input(&a, PFK_RIGHT);
+        CHECK(a.cfg.sub_size != size0);
+        CHECK_INT(a.cfg.dirty, 1);
+    }
+    page_player_input(&a, PFK_CIRCLE);
+
+    /* Quality changes are staged; Apply & restart is the first focus. */
+    a.video_osd_sel = PF_OSD_VIDEO;
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_VIDEO);
+    CHECK_INT(a.video_panel_focus, 0);   /* Stream quality */
+    {
+        int rate0 = a.cfg.bitrate_kbps;
+        page_player_input(&a, PFK_RIGHT);
+        CHECK(a.cfg.bitrate_kbps != rate0);
+        CHECK_INT(app_player_pending(&a), 1);
+    }
+    page_player_input(&a, PFK_CIRCLE);
+    page_player_input(&a, PFK_TRIANGLE);
+    CHECK_INT(a.video_osd, 0);
+
+    /* Square toggles local text subtitles without a restart. */
+    a.sub_local_active = 1;
+    a.play_sub_stream = 2;
+    a.server_sub_stream = -1;
+    a.video_osd = 0;
+    page_player_input(&a, PFK_SQUARE);
+    CHECK_INT(a.sub_local_active, 0);
+    CHECK_INT(app_player_active_sub(&a), -1);
+    page_player_input(&a, PFK_SQUARE);
+    CHECK_INT(a.sub_local_active, 1);
+    CHECK_INT(app_player_active_sub(&a), 2);
+
+    /* Discarding pending restart changes restores the stream-start values. */
+    a.video_start_bitrate = 2800;
+    a.video_start_buffer = PF_BUFFER_RAM;
+    a.video_start_cache = 512;
+    a.video_start_sub_render = PF_SUB_RENDER_LOCAL;
+    a.cfg.bitrate_kbps = 1500;
+    a.cfg.video_buffer = PF_BUFFER_SD;
+    a.cfg.video_cache_mb = 1024;
+    a.cfg.sub_render = PF_SUB_RENDER_SERVER;
+    a.video_pending_audio_set = 1;
+    a.video_pending_audio = 1;
+    app_player_discard_pending(&a);
+    CHECK_INT(a.cfg.bitrate_kbps, 2800);
+    CHECK_INT(a.cfg.video_buffer, PF_BUFFER_RAM);
+    CHECK_INT(a.cfg.video_cache_mb, 512);
+    CHECK_INT(a.cfg.sub_render, PF_SUB_RENDER_LOCAL);
+    CHECK_INT(a.video_pending_audio_set, 0);
+    CHECK_INT(app_player_pending(&a), 0);
+
+    /* Volume boost is a live output change, so it never restarts the stream. */
+    a.cfg.audio_boost_db = 6;
+    CHECK_INT(app_player_pending(&a), 0);
+
+    /* Up/Down change it in 3 dB steps up to +18 and raise the deck. */
+    {
+        int i;
+        a.cfg.audio_boost_db = 0;
+        a.video_boost_at = 0;
+        a.video_osd = 0;
+        page_player_input(&a, PFK_UP);
+        CHECK_INT(a.cfg.audio_boost_db, 3);
+        CHECK_INT(a.video_osd, 1);
+        CHECK(a.video_boost_at != 0);
+        CHECK_INT(app_player_pending(&a), 0);
+        for (i = 0; i < 10; i++) page_player_input(&a, PFK_UP);
+        CHECK_INT(a.cfg.audio_boost_db, 18);
+        page_player_input(&a, PFK_DOWN);
+        CHECK_INT(a.cfg.audio_boost_db, 15);
+    }
+
+    /* The deck hides itself while playing, but not while paused. */
+    a.video_osd = 1;
+    a.video_paused = 0;
+    a.video_osd_panel = PF_OSD_PANEL_NONE;
+    a.video_seeking = 0;
+    a.video_seek_pending = 0;
+    a.video_osd_at = port_now_ms() - 5000;
+    page_player_tick(&a);
+    CHECK_INT(a.video_osd, 0);
+    a.video_paused = 1;
+    a.video_osd = 1;
+    a.video_osd_at = port_now_ms() - 5000;
+    page_player_tick(&a);
+    CHECK_INT(a.video_osd, 1);
+}
+
+static void test_app(void)
+{
+    static App app;
+    int port = fake_port() + 2;
+    char host[64];
+    int marks0, auths0;
+    int requests0;
+    long long resume0;
+    uint32_t seek_deadline;
+    int i;
+
+    g_app_port = port;
+    if (fake_start(port, "normal") != 0) { CHECK(0); return; }
+    system("rm -rf build/test-app");
+    snprintf(host, sizeof(host), "http://127.0.0.1:%d", port);
+    setenv("JELLYFIN_HOST", host, 1);
+    setenv("JELLYFIN_USER", "admin", 1);
+    setenv("JELLYFIN_PASSWORD", "secret", 1);
+    unsetenv("AGLANTHA_NO_AUTOCONN");
+    unsetenv("AGLANTHA_OSK_TEXT");
+
+    CHECK_INT(port_gfx_init(), PF_OK);
+    CHECK_INT(app_init(&app, "build/test-app"), PF_OK);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+    CHECK_INT(app.home.library_count, 2);
+    CHECK_INT(app.home.resume_count, 2);
+    CHECK_INT(app.home.nextup_count, 1);
+    CHECK_INT(app.home.latest_count, 4);
+    CHECK(strlen(app.cfg.token) > 0);
+
+    marks0 = fake_stat("marks", 0);
+    resume0 = fake_resume("m1");
+    CHECK(resume0 > 0);
+
+    /* Open the Movies library. */
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_list_loaded, 12000));
+    CHECK_INT(app_page(&app)->id, PAGE_LIBRARY);
+    CHECK_INT(app.list.count, 3);
+
+    /* Text search narrows the library and clearing it restores the list. */
+    setenv("AGLANTHA_OSK_TEXT", "Quiet", 1);
+    app_tap(&app, PFK_START);
+    for (i = 0; i < 300; i++) {
+        app_pump(&app, 1);
+        if (app.list_state == LOADED && app.list.count == 1 &&
+            !strcmp(app_page(&app)->query, "Quiet")) break;
+    }
+    CHECK_INT(app.list.count, 1);
+    CHECK_STR(app.list.items[0].name, "The Quiet Harbour");
+    setenv("AGLANTHA_OSK_TEXT", "", 1);
+    app_tap(&app, PFK_START);
+    for (i = 0; i < 300; i++) {
+        app_pump(&app, 1);
+        if (app.list_state == LOADED && app.list.count == 3 &&
+            !app_page(&app)->query[0]) break;
+    }
+    CHECK_INT(app.list.count, 3);
+    unsetenv("AGLANTHA_OSK_TEXT");
+
+    /* Move to The Quiet Harbour (index 2, has a resume point). */
+    app_tap(&app, PFK_RIGHT);
+    app_tap(&app, PFK_RIGHT);
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_detail_loaded, 12000));
+    CHECK_STR(app.detail.item.name, "The Quiet Harbour");
+    CHECK(app.detail.item.position_ticks > 0);
+
+    /* Play must open the stub without touching marks, resume or decoders. */
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_player, 1000));
+    app_pump(&app, 5);
+    CHECK_INT(fake_stat("marks", 0), marks0);
+    CHECK_INT(fake_resume("m1"), resume0);
+    CHECK_INT(app.detail.item.played, 0);
+    CHECK_INT(port_decode_calls(), 0);
+    CHECK_INT(port_audio_calls(), 0);
+    app_tap(&app, PFK_CIRCLE);
+    app_pump(&app, 3);
+    CHECK_INT(app_page(&app)->id, PAGE_DETAIL);
+
+    /* Watched and favourite marks (fake server only). */
+    app_tap(&app, PFK_SQUARE);
+    CHECK(wait_marks(marks0, 4000));
+    app_pump(&app, 3);
+    CHECK_INT(app.detail.item.played, 1);
+    app_tap(&app, PFK_SQUARE);
+    CHECK(wait_marks(marks0 + 1, 4000));
+    app_pump(&app, 3);
+    CHECK_INT(app.detail.item.played, 0);
+    app_tap(&app, PFK_TRIANGLE);
+    CHECK(wait_marks(marks0 + 2, 4000));
+    app_pump(&app, 3);
+    CHECK_INT(app.detail.item.favorite, 1);
+    app_tap(&app, PFK_TRIANGLE);
+    CHECK(wait_marks(marks0 + 3, 4000));
+
+    /* Arrow keys move through the action grid, skipping empty tiles. */
+    CHECK_INT(app_page(&app)->detail_focus, 0);
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app_page(&app)->detail_focus, 3);   /* Watched */
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->detail_focus, 2);   /* Subtitles */
+    app_tap(&app, PFK_UP);
+    CHECK_INT(app_page(&app)->detail_focus, 3);   /* Watched */
+    app_tap(&app, PFK_LEFT);
+    CHECK_INT(app_page(&app)->detail_focus, 0);   /* Play */
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->detail_focus, 1);   /* Audio */
+
+    /* Audio button opens a track popup; choose the second track. */
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->menu, 1);
+    CHECK_INT(app_page(&app)->menu_focus, 0);
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->menu_focus, 1);
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->menu, 0);
+    CHECK(app.detail.track_count >= 2);
+    CHECK(strcmp(app.cfg.audio_lang, "eng") != 0);
+
+    /* Subtitles button opens its own popup including an Off entry. */
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app_page(&app)->detail_focus, 2);   /* Subtitles */
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->menu, 2);
+    CHECK_INT(app_page(&app)->menu_focus, 0);
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->menu_focus, 1);
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->menu, 0);
+    CHECK_STR(app.cfg.sub_lang, "eng");
+
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_LIBRARY);
+
+    /* Settings tabs: switch from Account to System and change the theme. */
+    app_tap(&app, PFK_SELECT);
+    CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+    CHECK_INT(app.settings_tab, 0);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app.settings_tab, 1);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app.settings_tab, 2);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app.settings_tab, 3);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app.settings_tab, 4);
+    app_tap(&app, PFK_L);
+    CHECK_INT(app.settings_tab, 3);
+    app_tap(&app, PFK_R);
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app.cfg.theme, PF_THEME_MIDNIGHT);
+    app_tap(&app, PFK_DOWN);
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app.cfg.ui_size, 1);
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app.cfg.ui_size, 2);
+    app_tap(&app, PFK_RIGHT);
+    CHECK_INT(app.cfg.ui_size, 0);
+    app_pump(&app, 40);
+    app_tap(&app, PFK_SELECT);
+    CHECK_INT(app_page(&app)->id, PAGE_LIBRARY);
+    app_pump(&app, 30);
+
+    /* Restart the app from disk: theme, token and cache survive. */
+    auths0 = fake_stat("auths", 0);
+    app_shutdown(&app);
+    CHECK_INT(port_thread_count(), 0);
+    memset(&app, 0, sizeof(app));
+    CHECK_INT(app_init(&app, "build/test-app"), PF_OK);
+    CHECK_INT(app.cfg.theme, PF_THEME_MIDNIGHT);
+    CHECK(strlen(app.cfg.token) > 0);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+    CHECK_INT(fake_stat("auths", 0), auths0);
+
+    /* Suspend/resume refreshes the current screen. */
+    host_suspend_simulate();
+    app_pump(&app, 1);
+    CHECK_INT(app.home_state, LOADING);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+
+    /* In-app server editing through the system keyboard path. */
+    app_tap(&app, PFK_SELECT);
+    CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app.settings_tab, 1);
+    setenv("AGLANTHA_OSK_TEXT", "10.9.8.7", 1);
+    app_tap(&app, PFK_CROSS);
+    app_pump(&app, 3);
+    CHECK_STR(app.cfg.conn.host, "10.9.8.7");
+    setenv("AGLANTHA_OSK_TEXT", "127.0.0.1", 1);
+    app_tap(&app, PFK_CROSS);
+    app_pump(&app, 3);
+    CHECK_STR(app.cfg.conn.host, "127.0.0.1");
+    unsetenv("AGLANTHA_OSK_TEXT");
+
+    /* Save the edited server settings and reconnect from the same screen. */
+    auths0 = fake_stat("auths", 0);
+    app_tap(&app, PFK_L);
+    CHECK_INT(app.settings_tab, 0);
+    for (i = 0; i < 2; i++) app_tap(&app, PFK_DOWN);
+    app_tap(&app, PFK_CROSS);
+    for (i = 0; i < 300; i++) {
+        app_pump(&app, 1);
+        if (fake_stat("auths", 0) > auths0) break;
+    }
+    app_pump(&app, 5);
+    CHECK(fake_stat("auths", 0) > auths0);
+    CHECK(strlen(app.cfg.token) > 0);
+    app_tap(&app, PFK_SELECT);
+    CHECK_INT(app_page(&app)->id, PAGE_HOME);
+
+    /* The UI stays responsive while a slow network request is in flight. */
+    fake_delay(400);
+    app.frame_ms_max = 0;
+    app_tap(&app, PFK_START);
+    CHECK_INT(app.home_state, LOADING);
+    for (i = 0; i < 30; i++) app_pump(&app, 1);
+    CHECK(app.frame_ms_max < 60);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+    CHECK_INT(app.home.library_count, 2);
+    fake_delay(0);
+
+    /* Steady-state frames do not allocate. */
+    app_pump(&app, 90);
+    pf_mem_reset_stats();
+    app_pump(&app, 60);
+    CHECK_INT(pf_mem_stats().allocs, 0);
+
+    /* Wi-Fi/server loss: a clear error, then a retry that re-authenticates. */
+    fake_stop();
+    app_tap(&app, PFK_START);
+    CHECK(app_wait(&app, pred_home_error, 15000));
+    CHECK_INT(app_page(&app)->id, PAGE_HOME);
+    if (fake_start(port, "normal") != 0) { CHECK(0); app_shutdown(&app); return; }
+    auths0 = fake_stat("auths", 0);
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_home_loaded, 15000));
+    CHECK(fake_stat("auths", 0) > auths0);
+    CHECK(strlen(app.cfg.token) > 0);
+
+    CHECK_INT(port_decode_calls(), 0);
+    CHECK_INT(port_audio_calls(), 0);
+
+    /* Repeated seek presses update the preview target without restarting the
+     * stream until the debounce interval has elapsed. */
+    pf_strlcpy(app.player_item.id, "m1", sizeof(app.player_item.id));
+    app.player_item.runtime_ticks = 3600LL * 10000000LL;
+    app.video_state = 2;
+    requests0 = fake_stat("requests", 0);
+    app_seek_playback(&app, 10LL * 10000000LL);
+    seek_deadline = app.video_seek_at;
+    app_seek_playback(&app, 20LL * 10000000LL);
+    CHECK_INT(app.video_seek_pending, 1);
+    CHECK_INT(app.video_seeking, 0);
+    CHECK_INT(app.video_seek_ticks, 20LL * 10000000LL);
+    CHECK((int32_t)(app.video_seek_at - seek_deadline) >= 0);
+    CHECK_INT(fake_stat("requests", 0), requests0);
+
+    /* Playback reporting: start, periodic progress, and stop on leaving the
+     * player all reach the server and update the resume point. */
+    {
+        int playing0 = fake_stat("playing", 0);
+        int progress0 = fake_stat("progress", 0);
+        int stopped0 = fake_stat("stopped", 0);
+
+        memset(&app.report, 0, sizeof(app.report));
+        pf_strlcpy(app.report.item_id, "m1", sizeof(app.report.item_id));
+        pf_strlcpy(app.report.media_source_id, "m1",
+                   sizeof(app.report.media_source_id));
+        pf_strlcpy(app.report.play_session_id, "session-1",
+                   sizeof(app.report.play_session_id));
+        app.report.direct = 0;
+        app.report.audio_stream = 1;
+        app.report.sub_stream = -1;
+        app.report_active = 1;
+        app.report_started = 0;
+        app.report_runtime = 3600LL * 10000000LL;
+        app.report_at = port_now_ms();
+        app.playback.start_ticks = 10LL * 10000000LL;
+        app.video_state = 2;
+        app.video_paused = 0;
+        app.video_seek_pending = 0;
+        app.video_seeking = 0;
+        app_pump(&app, 2);
+        for (i = 0; i < 250 && fake_stat("playing", 0) <= playing0; i++)
+            port_sleep_ms(20);
+        CHECK_INT(fake_stat("playing", 0), playing0 + 1);
+
+        app.report_at = port_now_ms() - 1;
+        app_pump(&app, 1);
+        for (i = 0; i < 250 && fake_stat("progress", 0) <= progress0; i++)
+            port_sleep_ms(20);
+        CHECK_INT(fake_stat("progress", 0), progress0 + 1);
+
+        app.playback.start_ticks = 20LL * 10000000LL;
+        app.report_position = 20LL * 10000000LL;
+        app_push(&app, PAGE_PLAYER, "Playback");
+        app_pop(&app);
+        for (i = 0; i < 250 && fake_stat("stopped", 0) <= stopped0; i++)
+            port_sleep_ms(20);
+        CHECK_INT(fake_stat("stopped", 0), stopped0 + 1);
+        CHECK_INT(fake_resume("m1"), 20LL * 10000000LL);
+        CHECK_INT(app.report_active, 0);
+        CHECK_INT(app.video_state, 0);
+    }
+
+    app_shutdown(&app);
+    CHECK_INT(port_thread_count(), 0);
+    fake_stop();
+    unsetenv("JELLYFIN_HOST");
+    unsetenv("JELLYFIN_USER");
+    unsetenv("JELLYFIN_PASSWORD");
+}
+
+static void test_integration(void)
+{
+    PfConnConfig c;
+    const char *const files[] = { "run/jellyfin.txt", ".jellyfin", "jellyfin.txt" };
+    const char *source = NULL;
+    Settings s;
+    ApiCtx ctx;
+    char err[API_ERR_MAX];
+    HomeData home;
+    ListData list;
+    ItemDetail detail;
+
+    if (pf_conn_load_auto(&c, files, 3, &source) != PF_OK) {
+        printf("integration: skipped (no JELLYFIN_HOST or connection file)\n");
+        return;
+    }
+    settings_defaults(&s);
+    s.conn = c;
+    pf_strlcpy(s.conn.device_name, "aglantha-integration", sizeof(s.conn.device_name));
+    /* A stable id: every run must reuse one Jellyfin device instead of
+     * creating a new random one in the account each `make test`. */
+    pf_strlcpy(s.device_id, "aglantha-integration", sizeof(s.device_id));
+    api_init(&ctx, &s);
+    err[0] = 0;
+    CHECK_INT(api_public_info(&ctx, err, sizeof(err)), PF_OK);
+    printf("integration: %s %s (%s)\n", ctx.server_name, ctx.server_version,
+           source ? source : "environment");
+    CHECK_INT(api_authenticate(&ctx, err, sizeof(err)), PF_OK);
+    CHECK(ctx.token[0] != 0);
+    {
+        PfResult hr = api_home(&ctx, &home, API_HOME_LIBS | API_HOME_RESUME |
+                               API_HOME_NEXTUP | API_HOME_LATEST, err, sizeof(err));
+        if (hr != PF_OK) fprintf(stderr, "integration home error: %s\n", err);
+        CHECK_INT(hr, PF_OK);
+    }
+    printf("integration: %d libraries, %d resume, %d next up, %d latest\n",
+           home.library_count, home.resume_count, home.nextup_count, home.latest_count);
+    CHECK(home.library_count > 0);
+    if (home.library_count > 0) {
+        CHECK_INT(api_list(&ctx, home.libraries[0].id, 1, "Movie,Series", NULL,
+                           0, 8, PF_SORT_NAME, PF_FILTER_ALL, &list, err,
+                           sizeof(err)), PF_OK);
+        printf("integration: %d items in %s\n", list.count, home.libraries[0].name);
+    }
+    if (home.resume_count > 0) {
+        CHECK_INT(api_detail(&ctx, home.resume[0].id, &detail, err, sizeof(err)), PF_OK);
+        CHECK(detail.item.id[0] != 0);
+        printf("integration: detail '%s' with %d tracks\n", detail.item.name,
+               detail.track_count);
+    }
+    CHECK_INT(port_decode_calls(), 0);
+    CHECK_INT(port_audio_calls(), 0);
+}
