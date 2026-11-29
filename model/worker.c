@@ -1446,6 +1446,20 @@ static void job_stream(NetWorker *w, NetJob *j)
 
         if (deep) {
             int fed = 0;
+            {
+                static uint32_t cache_log_at;
+                uint32_t now = port_now_ms();
+                if (!cache_log_at ||
+                    (uint32_t)(now - cache_log_at) >= 5000) {
+                    cache_log_at = now;
+                    pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms, "
+                            "end %u ms", cache->count,
+                            (unsigned)(cache->bytes_ahead / 1024u),
+                            (unsigned)(cache->cap_bytes / 1024u), read_idx,
+                            (int)pf_vstream_buffered_ms(stream),
+                            pf_cache_end_ms(cache));
+                }
+            }
             /* A cached seek keeps the stream job and the card file; only the
              * decoder and the read position move. */
             if (want_seek) {
@@ -1487,7 +1501,8 @@ static void job_stream(NetWorker *w, NetJob *j)
                  * enough.  The segment is still on the card. */
                 if (pf_vstream_room(stream) < len + 65536u) break;
                 if (astream &&
-                    pf_astream_buffered_ms(astream) >= NW_STREAM_TARGET_MS)
+                    (pf_astream_buffered_ms(astream) >= NW_STREAM_TARGET_MS ||
+                     pf_astream_room(astream) < 192u * 1024u))
                     break;
                 append_segment(w, stream, astream, video.track_id,
                                audio.track_id, w->seg, len);
