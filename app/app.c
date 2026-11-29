@@ -312,10 +312,6 @@ void app_suspend_resume(App *a)
     pf_logf("lifecycle: resumed");
     app_toast(a, "Resumed — reconnecting VPN", 0);
     app_report_progress(a);
-    /* PSP sleep invalidates open Memory Stick handles. Ask the playback
-     * worker to reopen the live SD cache before it next reads or writes it. */
-    if (a->worker && a->cfg.video_buffer == PF_BUFFER_SD)
-        nw_request_cache_reopen(a->worker);
     /* Sockets and NAT mappings do not survive suspend.  Reset the tunnel and
      * let the worker rebuild it without blocking the UI. */
     if (a->worker && a->cfg.vpn_enabled) nw_request_vpn_retry(a->worker);

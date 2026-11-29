@@ -390,8 +390,11 @@ static void test_playback_cache(void)
     const char b[] = "BBBBBB";
     port_fs_remove(path);
     CHECK_INT(pf_cache_open(&c, path, 1024 * 1024, "init", 4), 1);
+    CHECK_INT(c.fd, -1);
     CHECK_INT(pf_cache_add(&c, a, sizeof(a) - 1, 0, 3000, 0), 1);
+    CHECK_INT(c.fd, -1);
     CHECK_INT(pf_cache_add(&c, b, sizeof(b) - 1, 3000, 3000, 1), 1);
+    CHECK_INT(c.fd, -1);
     CHECK_INT(c.count, 2);
     CHECK_INT(pf_cache_find(&c, 0), 0);
     CHECK_INT(pf_cache_find(&c, 2999), 0);
@@ -405,6 +408,7 @@ static void test_playback_cache(void)
     CHECK_INT(pf_cache_read(&c, 1, out, sizeof(out), &len), 1);
     CHECK_INT(len, sizeof(b) - 1);
     CHECK(memcmp(out, b, sizeof(b) - 1) == 0);
+    CHECK_INT(c.fd, -1);
     pf_cache_close(&c, 1);
     CHECK_INT(port_fs_exists(path), 0);
 

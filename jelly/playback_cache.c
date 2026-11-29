@@ -21,6 +21,23 @@ const PfPlaybackCacheSegment *pf_cache_at(const PfPlaybackCache *c, int index)
     return &c->seg[slot];
 }
 
+static int cache_open_fd(PfPlaybackCache *c)
+{
+    if (!c || !c->path[0]) return 0;
+    if (c->fd >= 0) return 1;
+    c->fd = port_fs_open(c->path, PORT_OPEN_READ | PORT_OPEN_WRITE, 0777);
+    return c->fd >= 0;
+}
+
+static int cache_close_fd(PfPlaybackCache *c)
+{
+    int ret;
+    if (!c || c->fd < 0) return PF_OK;
+    ret = port_fs_close(c->fd);
+    c->fd = -1;
+    return ret;
+}
+
 int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
                   const void *init, size_t init_len)
 {
@@ -44,25 +61,21 @@ int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
         return 0;
     }
     c->data_off = (uint32_t)(sizeof(h) + init_len);
-    return 1;
+    return cache_close_fd(c) == PF_OK;
 }
 
 int pf_cache_reopen(PfPlaybackCache *c)
 {
-    int fd;
+    int64_t size;
     if (!c || !c->path[0]) return 0;
-    if (c->fd >= 0) {
-        port_fs_close(c->fd);
-        c->fd = -1;
-    }
-    fd = port_fs_open(c->path, PORT_OPEN_READ | PORT_OPEN_WRITE, 0777);
-    if (fd < 0) {
+    cache_close_fd(c);
+    if (!cache_open_fd(c)) {
         pf_logf("cache: reopen failed for %s", c->path);
         return 0;
     }
-    c->fd = fd;
-    pf_logf("cache: reopened %s (%d segments, %u bytes)", c->path,
-            c->count, c->bytes_ahead);
+    size = port_fs_seek(c->fd, 0, 2);
+    pf_logf("cache: reopened %s (%d segments, %u bytes; file %lld bytes)",
+            c->path, c->count, c->bytes_ahead, (long long)size);
     return 1;
 }
 
@@ -90,10 +103,11 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
 {
     PfPlaybackCacheSegment *s;
     int slot;
-    if (!c || c->fd < 0 || !data || len == 0) return 0;
+    if (!c || !data || len == 0) return 0;
     if (c->count >= PF_PBC_SEGMENTS) return 0;
     if (len > 0x7FFFFFFFu || len > c->cap_bytes) return 0;
     if (len > pf_cache_room(c)) return 0;
+    if (!cache_open_fd(c)) return 0;
     {
         /* A segment may straddle the end of the data area: write the tail at
          * the end and the rest at the start, and read it back in two pieces. */
@@ -108,12 +122,12 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                         (long long)actual);
                 if (!pf_cache_reopen(c) ||
                     port_fs_seek(c->fd, target, 0) != target)
-                    return 0;
+                    goto fail;
             }
         }
         if (first > 0 &&
             port_fs_write(c->fd, src, (int)first) != (int)first)
-            return 0;
+            goto fail;
         if (first < len) {
             uint32_t rest = (uint32_t)len - first;
             {
@@ -124,13 +138,15 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                     if (!pf_cache_reopen(c) ||
                         port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
                             (int64_t)c->data_off)
-                        return 0;
+                        goto fail;
                 }
             }
             if (port_fs_write(c->fd, src + first, (int)rest) != (int)rest)
-                return 0;
+                goto fail;
         }
     }
+    /* Avoid keeping an ms0 descriptor alive across PSP suspend. */
+    if (cache_close_fd(c) != PF_OK) return 0;
     slot = (c->start + c->count) % PF_PBC_SEGMENTS;
     s = &c->seg[slot];
     s->off = c->write_pos;
@@ -142,6 +158,10 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
     c->bytes_ahead += (uint32_t)len;
     c->count++;
     return 1;
+
+fail:
+    cache_close_fd(c);
+    return 0;
 }
 
 int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
@@ -152,6 +172,7 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
     uint32_t first;
     if (!c || !s || !out) return 0;
     if (s->size > cap) return 0;
+    if (!cache_open_fd(c)) return 0;
     first = c->cap_bytes - s->off;
     if (first > s->size) first = s->size;
     {
@@ -165,7 +186,7 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
             if (actual != target) {
                 pf_logf("cache: read seek after reopen failed (%lld)",
                         (long long)actual);
-                return 0;
+                goto fail;
             }
         }
     }
@@ -174,9 +195,11 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
         while (done < first) {
             int r = port_fs_read(c->fd, dst + done, (int)(first - done));
             if (r <= 0) {
-                pf_logf("cache: read %u at %u returned %d after %u",
-                        first, s->off, r, done);
-                return 0;
+                int64_t end = port_fs_seek(c->fd, 0, 2);
+                pf_logf("cache: read %u at %u returned %d after %u "
+                        "(file %lld bytes)", first, s->off, r, done,
+                        (long long)end);
+                goto fail;
             }
             done += (uint32_t)r;
         }
@@ -191,7 +214,7 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
             if (!pf_cache_reopen(c) ||
                 port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
                     (int64_t)c->data_off)
-                return 0;
+                goto fail;
         }
         while (done < rest) {
             int r = port_fs_read(c->fd, dst + first + done,
@@ -199,13 +222,18 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
             if (r <= 0) {
                 pf_logf("cache: wrap read %u returned %d after %u",
                         rest, r, done);
-                return 0;
+                goto fail;
             }
             done += (uint32_t)r;
         }
     }
     if (out_len) *out_len = s->size;
+    cache_close_fd(c);
     return 1;
+
+fail:
+    cache_close_fd(c);
+    return 0;
 }
 
 void pf_cache_drop(PfPlaybackCache *c, int n)
