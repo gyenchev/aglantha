@@ -12,6 +12,14 @@ typedef struct PfPlaybackCacheHeader {
     uint32_t count;
 } PfPlaybackCacheHeader;
 
+const PfPlaybackCacheSegment *pf_cache_at(const PfPlaybackCache *c, int index)
+{
+    int slot;
+    if (!c || index < 0 || index >= c->count) return NULL;
+    slot = (c->start + index) % PF_PBC_SEGMENTS;
+    return &c->seg[slot];
+}
+
 int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
                   const void *init, size_t init_len)
 {
@@ -44,30 +52,58 @@ void pf_cache_close(PfPlaybackCache *c, int remove_file)
     if (c->fd >= 0) port_fs_close(c->fd);
     c->fd = -1;
     c->count = 0;
-    c->bytes = 0;
+    c->bytes_ahead = 0;
+    c->start = 0;
+    c->write_pos = 0;
     if (remove_file && c->path[0]) port_fs_remove(c->path);
     c->path[0] = 0;
+}
+
+uint32_t pf_cache_room(const PfPlaybackCache *c)
+{
+    if (!c || c->bytes_ahead >= c->cap_bytes) return 0;
+    return c->cap_bytes - c->bytes_ahead;
 }
 
 int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                  uint32_t start_ms, uint32_t dur_ms, int seg_no)
 {
     PfPlaybackCacheSegment *s;
-    uint32_t off;
+    int slot;
     if (!c || c->fd < 0 || !data || len == 0) return 0;
     if (c->count >= PF_PBC_SEGMENTS) return 0;
-    if (len > 0x7FFFFFFFu || c->bytes + (uint32_t)len > c->cap_bytes)
-        return 0;
-    off = c->data_off + c->bytes;
-    if (port_fs_seek(c->fd, (int64_t)off, 0) != (int64_t)off) return 0;
-    if (port_fs_write(c->fd, data, (int)len) != (int)len) return 0;
-    s = &c->seg[c->count];
-    s->off = off;
+    if (len > 0x7FFFFFFFu || len > c->cap_bytes) return 0;
+    if (len > pf_cache_room(c)) return 0;
+    {
+        /* A segment may straddle the end of the data area: write the tail at
+         * the end and the rest at the start, and read it back in two pieces. */
+        uint32_t first = c->cap_bytes - c->write_pos;
+        const uint8_t *src = (const uint8_t *)data;
+        if (first > len) first = (uint32_t)len;
+        if (port_fs_seek(c->fd, (int64_t)(c->data_off + c->write_pos), 0) !=
+            (int64_t)(c->data_off + c->write_pos))
+            return 0;
+        if (first > 0 &&
+            port_fs_write(c->fd, src, (int)first) != (int)first)
+            return 0;
+        if (first < len) {
+            uint32_t rest = (uint32_t)len - first;
+            if (port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
+                (int64_t)c->data_off)
+                return 0;
+            if (port_fs_write(c->fd, src + first, (int)rest) != (int)rest)
+                return 0;
+        }
+    }
+    slot = (c->start + c->count) % PF_PBC_SEGMENTS;
+    s = &c->seg[slot];
+    s->off = c->write_pos;
     s->size = (uint32_t)len;
     s->start_ms = start_ms;
     s->dur_ms = dur_ms;
     s->seg_no = seg_no;
-    c->bytes += (uint32_t)len;
+    c->write_pos = (c->write_pos + (uint32_t)len) % c->cap_bytes;
+    c->bytes_ahead += (uint32_t)len;
     c->count++;
     return 1;
 }
@@ -75,16 +111,39 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
 int pf_cache_read(const PfPlaybackCache *c, int index, void *out, size_t cap,
                   size_t *out_len)
 {
-    const PfPlaybackCacheSegment *s;
-    if (!c || c->fd < 0 || index < 0 || index >= c->count || !out)
-        return 0;
-    s = &c->seg[index];
+    const PfPlaybackCacheSegment *s = pf_cache_at(c, index);
+    uint8_t *dst = (uint8_t *)out;
+    uint32_t first;
+    if (!c || !s || !out) return 0;
     if (s->size > cap) return 0;
-    if (port_fs_seek(c->fd, (int64_t)s->off, 0) != (int64_t)s->off)
+    first = c->cap_bytes - s->off;
+    if (first > s->size) first = s->size;
+    if (port_fs_seek(c->fd, (int64_t)(c->data_off + s->off), 0) !=
+        (int64_t)(c->data_off + s->off))
         return 0;
-    if (port_fs_read(c->fd, out, (int)s->size) != (int)s->size) return 0;
+    if (first > 0 &&
+        port_fs_read(c->fd, dst, (int)first) != (int)first)
+        return 0;
+    if (first < s->size) {
+        uint32_t rest = s->size - first;
+        if (port_fs_seek(c->fd, (int64_t)c->data_off, 0) !=
+            (int64_t)c->data_off)
+            return 0;
+        if (port_fs_read(c->fd, dst + first, (int)rest) != (int)rest)
+            return 0;
+    }
     if (out_len) *out_len = s->size;
     return 1;
+}
+
+void pf_cache_drop(PfPlaybackCache *c, int n)
+{
+    if (!c) return;
+    while (n-- > 0 && c->count > 0) {
+        c->bytes_ahead -= c->seg[c->start].size;
+        c->start = (c->start + 1) % PF_PBC_SEGMENTS;
+        c->count--;
+    }
 }
 
 int pf_cache_find(const PfPlaybackCache *c, uint32_t target_ms)
@@ -92,16 +151,27 @@ int pf_cache_find(const PfPlaybackCache *c, uint32_t target_ms)
     int i, found = -1;
     if (!c) return -1;
     for (i = 0; i < c->count; i++) {
-        uint32_t end = c->seg[i].start_ms + c->seg[i].dur_ms;
-        if (target_ms >= c->seg[i].start_ms && target_ms < end)
+        const PfPlaybackCacheSegment *s = pf_cache_at(c, i);
+        uint32_t end;
+        if (!s) break;
+        end = s->start_ms + s->dur_ms;
+        if (target_ms >= s->start_ms && target_ms < end)
             return i;
         if (target_ms >= end) found = i;
     }
     return found;
 }
 
+uint32_t pf_cache_start_ms(const PfPlaybackCache *c)
+{
+    const PfPlaybackCacheSegment *s = pf_cache_at(c, 0);
+    return s ? s->start_ms : 0;
+}
+
 uint32_t pf_cache_end_ms(const PfPlaybackCache *c)
 {
+    const PfPlaybackCacheSegment *s;
     if (!c || c->count == 0) return 0;
-    return c->seg[c->count - 1].start_ms + c->seg[c->count - 1].dur_ms;
+    s = pf_cache_at(c, c->count - 1);
+    return s ? s->start_ms + s->dur_ms : 0;
 }

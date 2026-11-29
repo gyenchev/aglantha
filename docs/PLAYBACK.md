@@ -95,18 +95,19 @@ release plus a short delay before repositioning.
 Settings → Playback exposes a **Playback buffer** choice:
 
 - **RAM** (default): the decode window and the normal Jellyfin seek path.
-- **SD card**: the worker also appends each fetched fMP4 segment to
-  `cache/playback.pak`. A seek inside the cached range replays those segments
-  locally, restarts the decoder at the nearest segment keyframe, fast-forwards
-  to the requested position and then continues from the network. A seek outside
-  the range falls back to a fresh `PlaybackInfo` request.
+- **SD card**: the worker downloads ahead into `cache/playback.pak` and feeds
+  the decoder's 30 s ring from the card, so the network can keep filling the
+  buffer instead of stopping at 30 s. The file grows to the **Buffer size**
+  setting; when it is full the oldest already-played segments are dropped, so
+  it becomes a rolling window. A seek inside that window replays the cached
+  segments locally, restarts the decoder at the nearest segment keyframe and
+  fast-forwards to the requested position. A seek outside the window falls
+  back to a fresh `PlaybackInfo` request.
 
-The **Buffer size** setting caps the SD cache (128 MB–2 GB). The cache belongs
-to the current playback session and is removed when the stream ends or the next
-title starts. A seek outside the cached range falls back to a server seek and
-starts a new cache, so earlier history is discarded. It does not backfill
-content from before the initial `PlaybackInfo` position. SD writes are opt-in
-because of card wear and latency.
+The cache belongs to the current playback session and is removed when the
+stream ends or the next title starts. It does not backfill content from before
+the initial `PlaybackInfo` position. SD writes are opt-in because of card wear
+and latency; the default RAM mode is unchanged.
 
 A cached seek still sends a progress report and keeps the same Jellyfin
 `PlaySessionId`; only the stream job and decoder are repositioned.

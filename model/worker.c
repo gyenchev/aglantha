@@ -1113,14 +1113,18 @@ static int stream_error_is_transient(PfResult r)
 static PfResult stream_fetch_window(NetWorker *w, const char *url,
                                     PfHlsWindow *win, char *arena, size_t cap,
                                     int skip_index, int skip_ms,
+                                    uint32_t deadline_ms,
                                     char *err, size_t errcap)
 {
     int announced = 0;
+    uint32_t began = port_now_ms();
     for (;;) {
         PfResult r;
         PortNetState ns;
 
         if (w->stop || w->stream_abort) return PF_E_CANCEL;
+        if (deadline_ms && (uint32_t)(port_now_ms() - began) >= deadline_ms)
+            return PF_E_TIMEOUT;
         ns = port_net_state();
         if (vpn_started() && ns == PORT_NET_CONNECTED)
             vpn_maintenance();
@@ -1156,15 +1160,19 @@ static PfResult stream_fetch_window(NetWorker *w, const char *url,
 
 static PfResult stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
                                      const char *url, size_t *len,
+                                     uint32_t deadline_ms,
                                      char *err, size_t errcap)
 {
     int announced = 0;
+    uint32_t began = port_now_ms();
     for (;;) {
         PfResult r;
         PortNetState ns;
         int buffered = stream ? (int)pf_vstream_buffered_ms(stream) : 0;
 
         if (w->stop || w->stream_abort) return PF_E_CANCEL;
+        if (deadline_ms && (uint32_t)(port_now_ms() - began) >= deadline_ms)
+            return PF_E_TIMEOUT;
         ns = port_net_state();
         /* Keep WireGuard's own retries alive while we wait; this job owns the
          * worker thread, so the main worker loop cannot tick it. */
@@ -1202,6 +1210,26 @@ static PfResult stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
     }
 }
 
+/* Publishes the part of the cache the user can still seek into.  It keeps
+ * played-but-not-yet-dropped segments as history, so a short seek back stays
+ * on the card instead of starting a new server transcode. */
+static void cache_publish(NetWorker *w, PfPlaybackCache *c, long long base)
+{
+    int active = c && c->count > 0;
+    long long start = 0, end = 0;
+    if (active) {
+        start = base + (long long)pf_cache_start_ms(c) * 10000LL;
+        end = base + (long long)pf_cache_end_ms(c) * 10000LL;
+    }
+    lock(w);
+    w->cache_active = active;
+    if (active) {
+        w->cache_start_ticks = start;
+        w->cache_end_ticks = end;
+    }
+    unlock(w);
+}
+
 static void job_stream(NetWorker *w, NetJob *j)
 {
     char err[API_ERR_MAX] = "";
@@ -1215,16 +1243,16 @@ static void job_stream(NetWorker *w, NetJob *j)
     size_t len = 0;
     int ret = 0, truncated = 0;
     int interrupted = 0, started = 0, refreshes = 0;
-    int win_pos = 0, seg = 0, resume_live = -1;
+    int win_pos = 0, seg = 0;
     char stream_err[160] = "";
-    int replay_idx = -1, replay_req = 0;
-    int replay_seek_ms = 0;
-    long long replay_start_ticks = 0;
     long long want_ms;
     long long stream_start_ticks = 0;
     int stream_seek_ms = 0;
     int playlist_start = 0;
     uint32_t stream_ms = 0;
+    int deep = 0, read_idx = 0, playlist_done = 0;
+    long long pending_ticks = 0;
+    int pending_seek_ms = 0, pending_req = 0;
 
     memset(&video, 0, sizeof(video));
     memset(&audio, 0, sizeof(audio));
@@ -1287,7 +1315,7 @@ static void job_stream(NetWorker *w, NetJob *j)
     want_ms = j->ticks > 0 ? j->ticks / 10000 : 0;
     ret = stream_fetch_window(w, base, &win, (char *)w->plist,
                               w->plist_cap, -1,
-                              want_ms > 0 ? (int)want_ms : -1, err,
+                              want_ms > 0 ? (int)want_ms : -1, 0, err,
                               sizeof(err));
     if (ret == PF_E_CANCEL) return;
     if (ret != PF_OK) {
@@ -1317,7 +1345,7 @@ static void job_stream(NetWorker *w, NetJob *j)
                 playlist_start, win.start_ms, stream_seek_ms);
 
     pf_hls_resolve(base, win.init_uri, next, sizeof(next));
-    ret = stream_fetch_segment(w, NULL, next, &len, err, sizeof(err));
+    ret = stream_fetch_segment(w, NULL, next, &len, 0, err, sizeof(err));
     if (ret != PF_OK) { stream_fail(w, j->req, err); return; }
     if (pf_mp4_parse_init(w->seg, len, &video, &audio) != PF_OK ||
         video.track_id == 0) {
@@ -1362,6 +1390,11 @@ static void job_stream(NetWorker *w, NetJob *j)
         unlock(w);
     }
 
+    deep = cache != NULL;
+    pending_ticks = stream_start_ticks;
+    pending_seek_ms = stream_seek_ms;
+    pending_req = j->req;
+
     for (;;) {
         int buffered;
         int want_seek = 0;
@@ -1380,86 +1413,207 @@ static void job_stream(NetWorker *w, NetJob *j)
             }
             unlock(w);
         }
-        if (want_seek && cache) {
-            uint32_t target_ms = seek_ticks > w->cache_base_ticks
-                ? (uint32_t)((seek_ticks - w->cache_base_ticks) / 10000) : 0;
-            int ci = pf_cache_find(cache, target_ms);
-            if (ci >= 0) {
-                stream = pf_vstream_init(w->psmf, w->psmf_cap, &video);
-                if (audio.track_id && audio.asc_len > 0 && w->abuf)
-                    astream = pf_astream_init(w->abuf, w->abuf_cap, &audio);
-                if (!stream) break;
-                replay_idx = ci;
-                replay_req = seek_req_id;
-                replay_start_ticks = w->cache_base_ticks +
-                    (long long)cache->seg[ci].start_ms * 10000LL;
-                replay_seek_ms = (int)(target_ms - cache->seg[ci].start_ms);
-                started = 0;
-                stream_ms = cache->seg[ci].start_ms;
-                lock(w);
-                w->stream_start_ticks = replay_start_ticks;
-                unlock(w);
-                pf_logf("cache: replay at %u ms (segment %d)", target_ms,
-                        cache->seg[ci].seg_no);
-                stream_stage(w, 0, 0, "");
-            }
-        }
 
-        if (replay_idx >= 0) {
+        if (deep) {
+            int fed = 0;
+            /* A cached seek keeps the stream job and the card file; only the
+             * decoder and the read position move. */
+            if (want_seek) {
+                uint32_t target_ms = seek_ticks > w->cache_base_ticks
+                    ? (uint32_t)((seek_ticks - w->cache_base_ticks) / 10000) : 0;
+                int ci = pf_cache_find(cache, target_ms);
+                if (ci >= 0) {
+                    const PfPlaybackCacheSegment *cs = pf_cache_at(cache, ci);
+                    stream = pf_vstream_init(w->psmf, w->psmf_cap, &video);
+                    if (audio.track_id && audio.asc_len > 0 && w->abuf)
+                        astream = pf_astream_init(w->abuf, w->abuf_cap, &audio);
+                    if (!stream) break;
+                    read_idx = ci;
+                    pending_ticks = w->cache_base_ticks +
+                        (long long)cs->start_ms * 10000LL;
+                    pending_seek_ms = (int)(target_ms - cs->start_ms);
+                    pending_req = seek_req_id;
+                    started = 0;
+                    lock(w);
+                    w->stream_start_ticks = pending_ticks;
+                    unlock(w);
+                    stream_stage(w, 0, 0, "");
+                    pf_logf("cache: seek to %u ms (segment %d)", target_ms,
+                            cs->seg_no);
+                }
+            }
+
+            /* Feed the decoder's 30 s ring from the card, then use the rest
+             * of the loop for downloading ahead. */
             buffered = (int)pf_vstream_buffered_ms(stream);
-            if (buffered >= NW_STREAM_TARGET_MS) {
-                drain_reports(w);
-                port_sleep_ms(50);
-                continue;
+            while (read_idx < cache->count && fed < 4 &&
+                   buffered < NW_STREAM_TARGET_MS) {
+                if (!pf_cache_read(cache, read_idx, w->seg, NW_SEG_CAP, &len)) {
+                    pf_logf("cache: read failed at %d", read_idx);
+                    break;
+                }
+                /* Do not block on a full ring: leave the rest of the loop to
+                 * the downloader and come back once the decoder has drained
+                 * enough.  The segment is still on the card. */
+                if (pf_vstream_room(stream) < len + 65536u) break;
+                if (astream &&
+                    pf_astream_buffered_ms(astream) >= NW_STREAM_TARGET_MS)
+                    break;
+                append_segment(w, stream, astream, video.track_id,
+                               audio.track_id, w->seg, len);
+                if (w->cache_seek_req) break;
+                if (!started && stream->write_samples > 0) {
+                    lock(w);
+                    memset(&w->video, 0, sizeof(w->video));
+                    w->video.req = pending_req;
+                    w->video.ok = 1;
+                    w->video.data = stream;
+                    w->video.audio = astream;
+                    w->video.len = w->psmf_cap;
+                    w->video.width = stream->width;
+                    w->video.height = stream->height;
+                    w->video.frames = (int)stream->write_samples;
+                    w->video.start_ticks = pending_ticks;
+                    w->video.seek_ms = pending_seek_ms;
+                    w->video.from_cache = 1;
+                    w->video_ready = 1;
+                    unlock(w);
+                    started = 1;
+                    pf_logf("stream: started from card at %lld ticks (+%d ms)",
+                            pending_ticks, pending_seek_ms);
+                    pf_log_flush();
+                }
+                read_idx++;
+                fed++;
+                buffered = (int)pf_vstream_buffered_ms(stream);
             }
-            if (replay_idx >= cache->count) {
-                replay_idx = -1;
-                seg = cache->count;
-                resume_live = playlist_start + seg;
-                win_pos = win.count;
-                stream_ms = pf_cache_end_ms(cache);
-                continue;
-            }
-            if (!pf_cache_read(cache, replay_idx, w->seg, NW_SEG_CAP, &len)) {
-                pf_logf("cache: read failed at segment %d", replay_idx);
-                replay_idx = -1;
-                seg = cache->count;
-                resume_live = playlist_start + seg;
-                win_pos = win.count;
-                stream_ms = pf_cache_end_ms(cache);
-                continue;
-            }
-            append_segment(w, stream, astream, video.track_id, audio.track_id,
-                           w->seg, len);
-            replay_idx++;
-            if (!started && stream->write_samples > 0) {
-                lock(w);
-                memset(&w->video, 0, sizeof(w->video));
-                w->video.req = replay_req;
-                w->video.ok = 1;
-                w->video.data = stream;
-                w->video.audio = astream;
-                w->video.len = w->psmf_cap;
-                w->video.width = stream->width;
-                w->video.height = stream->height;
-                w->video.frames = (int)stream->write_samples;
-                w->video.start_ticks = replay_start_ticks;
-                w->video.seek_ms = replay_seek_ms;
-                w->video.from_cache = 1;
-                w->video_ready = 1;
-                unlock(w);
-                started = 1;
-                pf_logf("cache: replay started at %lld ticks (+%d ms)",
-                        replay_start_ticks, replay_seek_ms);
-                pf_log_flush();
-            }
-            buffered = (int)pf_vstream_buffered_ms(stream);
+            if (w->cache_seek_req) continue;
             if (buffered > NW_STREAM_TARGET_MS) buffered = NW_STREAM_TARGET_MS;
             stream_stage(w, 1, buffered, "");
+
+            if (playlist_done && read_idx >= cache->count && buffered == 0)
+                break;
+
+            /* Keep downloading ahead.  When the file is full, drop only the
+             * segments behind the reader, so the card holds a rolling window. */
+            if (!playlist_done) {
+                while (read_idx > 0 &&
+                       (cache->count >= PF_PBC_SEGMENTS ||
+                        pf_cache_room(cache) < NW_SEG_CAP)) {
+                    pf_cache_drop(cache, 1);
+                    read_idx--;
+                    cache_publish(w, cache, w->cache_base_ticks);
+                }
+                if (cache->count < PF_PBC_SEGMENTS &&
+                    pf_cache_room(cache) >= NW_SEG_CAP) {
+                    if (win_pos >= win.count) {
+                        int skip = win.first_index >= 0
+                            ? win.first_index + win.count
+                            : playlist_start + seg;
+                        if (win.end) {
+                            playlist_done = 1;
+                        } else {
+                            ret = stream_fetch_window(w, base, &win,
+                                                      (char *)w->plist,
+                                                      w->plist_cap, skip, -1,
+                                                      1500, err, sizeof(err));
+                            if (ret == PF_E_TIMEOUT) {
+                                drain_reports(w);
+                                port_sleep_ms(20);
+                                continue;
+                            }
+                            if (ret == PF_E_CANCEL) break;
+                            if (ret != PF_OK) {
+                                snprintf(stream_err, sizeof(stream_err),
+                                         "playlist refresh failed: %s",
+                                         err[0] ? err : "network error");
+                                pf_logf("stream: %s", stream_err);
+                                interrupted = 1;
+                                break;
+                            }
+                            win_pos = 0;
+                            pf_logf("stream: window %d segments at %d%s",
+                                    win.count, win.first_index,
+                                    win.end ? " (endlist)" : "");
+                            if (win.count <= 0) {
+                                if (win.end) {
+                                    playlist_done = 1;
+                                } else {
+                                    snprintf(stream_err, sizeof(stream_err),
+                                             "the playlist ended without an end marker");
+                                    pf_logf("stream: %s", stream_err);
+                                    interrupted = 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!playlist_done) {
+                        pf_hls_resolve(base, pf_hls_window_uri(&win, win_pos),
+                                       next, sizeof(next));
+                        ret = stream_fetch_segment(w, stream, next, &len,
+                                                   1500, err, sizeof(err));
+                        if (ret == PF_E_TIMEOUT) {
+                            drain_reports(w);
+                            port_sleep_ms(20);
+                            continue;
+                        }
+                        if (ret == PF_E_NOTFOUND && refreshes < 3) {
+                            int skip = win.first_index + win_pos;
+                            refreshes++;
+                            ret = stream_fetch_window(w, base, &win,
+                                                      (char *)w->plist,
+                                                      w->plist_cap, skip, -1,
+                                                      1500, err, sizeof(err));
+                            if (ret == PF_E_TIMEOUT) continue;
+                            if (ret == PF_E_CANCEL) break;
+                            if (ret != PF_OK || win.count <= 0) {
+                                snprintf(stream_err, sizeof(stream_err), "%s",
+                                         err[0] ? err
+                                                : "the segment is no longer available");
+                                pf_logf("stream: %s", stream_err);
+                                interrupted = 1;
+                                break;
+                            }
+                            win_pos = 0;
+                            pf_logf("stream: playlist refreshed at segment %d",
+                                    skip);
+                            continue;
+                        }
+                        if (ret != PF_OK) {
+                            if (ret == PF_E_CANCEL) break;
+                            snprintf(stream_err, sizeof(stream_err), "%s",
+                                     err[0] ? err : pf_result_str(ret));
+                            pf_logf("stream: segment %d failed: %s", seg,
+                                    stream_err);
+                            interrupted = 1;
+                            break;
+                        }
+                        refreshes = 0;
+                        {
+                            uint32_t seg_dur = win.ms[win_pos] ? win.ms[win_pos]
+                                                               : 3000;
+                            if (!pf_cache_add(cache, w->seg, len, stream_ms,
+                                              seg_dur, seg)) {
+                                pf_logf("cache: add failed at segment %d", seg);
+                                port_sleep_ms(20);
+                                continue;
+                            }
+                            stream_ms += seg_dur;
+                            seg++;
+                            win_pos++;
+                            cache_publish(w, cache, w->cache_base_ticks);
+                        }
+                        continue;
+                    }
+                }
+            }
+            drain_reports(w);
+            port_sleep_ms(20);
             continue;
         }
 
-        /* Fill at most NW_STREAM_TARGET_MS ahead of the decoder. */
+        /* RAM mode: fill at most NW_STREAM_TARGET_MS ahead of the decoder. */
         buffered = (int)pf_vstream_buffered_ms(stream);
         if (buffered >= NW_STREAM_TARGET_MS) {
             drain_reports(w);
@@ -1471,13 +1625,12 @@ static void job_stream(NetWorker *w, NetJob *j)
          * is streamed and skipped, never held in full, so film length does
          * not matter. */
         if (win_pos >= win.count) {
-            int skip = resume_live >= 0 ? resume_live
-                       : (win.first_index >= 0 ? win.first_index + win.count
-                                               : playlist_start + seg);
-            if (resume_live < 0 && win.end) break;
-            resume_live = -1;
+            int skip = win.first_index >= 0
+                       ? win.first_index + win.count
+                       : playlist_start + seg;
+            if (win.end) break;
             ret = stream_fetch_window(w, base, &win, (char *)w->plist,
-                                      w->plist_cap, skip, -1, err,
+                                      w->plist_cap, skip, -1, 0, err,
                                       sizeof(err));
             if (ret == PF_E_CANCEL) break;
             if (ret != PF_OK) {
@@ -1503,12 +1656,12 @@ static void job_stream(NetWorker *w, NetJob *j)
 
         pf_hls_resolve(base, pf_hls_window_uri(&win, win_pos), next,
                        sizeof(next));
-        ret = stream_fetch_segment(w, stream, next, &len, err, sizeof(err));
+        ret = stream_fetch_segment(w, stream, next, &len, 0, err, sizeof(err));
         if (ret == PF_E_NOTFOUND && refreshes < 3) {
             int skip = win.first_index + win_pos;
             refreshes++;
             ret = stream_fetch_window(w, base, &win, (char *)w->plist,
-                                      w->plist_cap, skip, -1, err,
+                                      w->plist_cap, skip, -1, 0, err,
                                       sizeof(err));
             if (ret == PF_E_CANCEL) break;
             if (ret != PF_OK || win.count <= 0) {
@@ -1531,17 +1684,7 @@ static void job_stream(NetWorker *w, NetJob *j)
             break;
         }
         refreshes = 0;
-        {
-            uint32_t seg_dur = win.ms[win_pos] ? win.ms[win_pos] : 3000;
-            if (cache && pf_cache_add(cache, w->seg, len,
-                                      stream_ms, seg_dur, seg)) {
-                lock(w);
-                w->cache_end_ticks = w->cache_base_ticks +
-                    (long long)pf_cache_end_ms(cache) * 10000LL;
-                unlock(w);
-            }
-            stream_ms += seg_dur;
-        }
+        stream_ms += win.ms[win_pos] ? win.ms[win_pos] : 3000;
         append_segment(w, stream, astream, video.track_id, audio.track_id,
                        w->seg, len);
         seg++;

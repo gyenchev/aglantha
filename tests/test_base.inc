@@ -404,6 +404,35 @@ static void test_playback_cache(void)
     CHECK(memcmp(out, b, sizeof(b) - 1) == 0);
     pf_cache_close(&c, 1);
     CHECK_INT(port_fs_exists(path), 0);
+
+    /* The card file is a rolling window: once full it refuses new segments
+     * until the oldest ones are dropped, then wraps around the data area. */
+    {
+        char s1[10], s2[8], s3[4];
+        memset(s1, '1', sizeof(s1));
+        memset(s2, '2', sizeof(s2));
+        memset(s3, '3', sizeof(s3));
+        CHECK_INT(pf_cache_open(&c, path, 20, "init", 4), 1);
+        CHECK_INT(pf_cache_add(&c, s1, sizeof(s1), 0, 3000, 0), 1);
+        CHECK_INT(pf_cache_add(&c, s2, sizeof(s2), 3000, 3000, 1), 1);
+        CHECK_INT(pf_cache_room(&c), 2);
+        CHECK_INT(pf_cache_add(&c, s3, sizeof(s3), 6000, 3000, 2), 0);
+        pf_cache_drop(&c, 1);
+        CHECK_INT(pf_cache_room(&c), 12);
+        CHECK_INT(pf_cache_add(&c, s3, sizeof(s3), 6000, 3000, 2), 1);
+        CHECK_INT(c.count, 2);
+        CHECK_INT(pf_cache_start_ms(&c), 3000);
+        CHECK_INT(pf_cache_end_ms(&c), 9000);
+        CHECK_INT(pf_cache_find(&c, 0), -1);
+        CHECK_INT(pf_cache_find(&c, 3000), 0);
+        CHECK_INT(pf_cache_find(&c, 6000), 1);
+        memset(out, 0, sizeof(out));
+        CHECK_INT(pf_cache_read(&c, 1, out, sizeof(out), &len), 1);
+        CHECK_INT(len, sizeof(s3));
+        CHECK(memcmp(out, s3, sizeof(s3)) == 0);
+        pf_cache_close(&c, 1);
+    }
+
     CHECK_STR(settings_buffer_name(PF_BUFFER_RAM), "RAM");
     CHECK_STR(settings_buffer_name(PF_BUFFER_SD), "SD card");
 }
