@@ -1198,6 +1198,7 @@ static PfResult stream_fetch_window(NetWorker *w, const char *url,
                          w->vpn_enabled && !vpn_up() ? "Reconnecting VPN"
                                                      : "Waiting for network");
         }
+        port_wait_hook();
         port_sleep_ms(NW_SEGMENT_RETRY_MS);
     }
 }
@@ -1250,6 +1251,7 @@ static PfResult stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
                          w->vpn_enabled && !vpn_up() ? "Reconnecting VPN"
                                                      : "Waiting for network");
         }
+        port_wait_hook();
         port_sleep_ms(NW_SEGMENT_RETRY_MS);
     }
 }
@@ -1400,9 +1402,28 @@ static int stream_feed_one(StreamFeedCtx *c)
 static void stream_wait_feed(void *arg)
 {
     StreamFeedCtx *c = (StreamFeedCtx *)arg;
-    int i;
+    static uint32_t last_log;
+    int i, fed = 0;
+    if (!c) return;
     for (i = 0; i < 4 && stream_feed_one(c); i++)
-        ;
+        fed++;
+    {
+        uint32_t now = port_now_ms();
+        if ((!last_log || (uint32_t)(now - last_log) >= 2000) &&
+            (fed || *c->read_idx >= c->cache->count)) {
+            last_log = now;
+            if (fed) {
+                pf_logf("cache: wait hook fed %d segment(s), read %d/%d, "
+                        "ring %u ms", fed, *c->read_idx, c->cache->count,
+                        (unsigned)pf_vstream_buffered_ms(c->stream));
+            } else {
+                pf_logf("cache: wait hook found no unread segments "
+                        "(read %d/%d, ring %u ms)", *c->read_idx,
+                        c->cache->count,
+                        (unsigned)pf_vstream_buffered_ms(c->stream));
+            }
+        }
+    }
 }
 
 static void job_stream(NetWorker *w, NetJob *j)
