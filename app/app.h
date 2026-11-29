@@ -329,6 +329,7 @@ enum {
 const Theme *app_theme(const App *a);
 void    app_begin_edit(App *a, int field);
 void    app_open_player(App *a, const Item *item);
+void    app_open_player_from_start(App *a, const Item *item);
 Page   *app_page(App *a);
 Page   *app_push(App *a, PageId id, const char *title);
 void    app_pop(App *a);

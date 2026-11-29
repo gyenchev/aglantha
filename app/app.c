@@ -1367,6 +1367,17 @@ void app_open_player(App *a, const Item *item)
     app_start_playback(a);
 }
 
+/* "Start over" plays the same item but ignores the saved position; the start
+ * report at 0 lets the server move the resume point too. */
+void app_open_player_from_start(App *a, const Item *item)
+{
+    Item start;
+    if (!item) return;
+    start = *item;
+    start.position_ticks = 0;
+    app_open_player(a, &start);
+}
+
 long long app_video_position_ticks(const App *a)
 {
     if (!a) return 0;

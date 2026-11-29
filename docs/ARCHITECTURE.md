@@ -119,16 +119,18 @@ metadata; other rows are ellipsized.
 Movies, episodes, series and seasons share `PAGE_DETAIL` but not one layout:
 
 - **Series**: a compact hero (poster, title, meta, one-line overview), Play
-  Next, Watched and Favourite, then a horizontal row of season posters with
+  Next (and Start over when the next-up episode has a saved position), Watched
+  and Favourite, then a horizontal row of season posters with
   names. Down moves from the buttons to the row, Left/Right scroll it, Cross
   opens the season. Play Next asks `api_play_next`, which returns the series
   next-up episode and falls back to the first episode in index order.
-- **Season**: the same hero, Play Next (first unwatched episode in the season),
-  Watched and Favourite, then the episode list: `S1E3`, title, saved progress
+- **Season**: the same hero, Play Next (first unwatched episode in the season)
+  with the same optional Start over, Watched and Favourite, then the episode
+  list: `S1E3`, title, saved progress
   and a watched tick, five rows visible and scrolled by the D-pad. Cross opens
   the episode page.
-- **Movie / episode**: the original layout; Play/Resume, Watched, Favourite and
-  optional audio/subtitle rows.
+- **Movie / episode**: the original layout; Resume (or Play), Start over while a
+  position is saved, Watched, Favourite and optional audio/subtitle rows.
 
 ## Playback seam
 
