@@ -41,7 +41,7 @@ void pf_cache_close(PfPlaybackCache *c, int remove_file);
  * with pf_cache_drop() and retry. */
 int  pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                   uint32_t start_ms, uint32_t dur_ms, int seg_no);
-int  pf_cache_read(const PfPlaybackCache *c, int index, void *out, size_t cap,
+int  pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
                    size_t *out_len);
 /* Segment containing target_ms, or -1 when outside the cached range. */
 int  pf_cache_find(const PfPlaybackCache *c, uint32_t target_ms);

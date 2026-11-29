@@ -1281,7 +1281,7 @@ static int cache_reopen_if_requested(NetWorker *w, PfPlaybackCache *cache)
     int requested;
     if (!w || !cache) return 0;
     lock(w);
-    requested = w->cache_reopen_req;
+    requested = w->cache_reopen_req || cache->fd < 0;
     if (requested && (int32_t)(now - w->cache_reopen_retry_at) >= 0) {
         w->cache_reopen_req = 0;
         w->cache_reopen_retry_at = now + 500;
@@ -1318,10 +1318,19 @@ static int stream_feed_one(StreamFeedCtx *c)
 {
     size_t len = 0;
     NetWorker *w;
+    static uint32_t last_wait_log;
     if (!c || !c->cache || !c->stream) return 0;
     w = c->w;
     if (!w->fseg) return 0;
-    if (!cache_reopen_if_requested(w, c->cache)) return 0;
+    if (!cache_reopen_if_requested(w, c->cache)) {
+        uint32_t now = port_now_ms();
+        if (!last_wait_log || (uint32_t)(now - last_wait_log) >= 2000) {
+            last_wait_log = now;
+            pf_logf("cache: feeder held on file reopen (fd %d)",
+                    c->cache->fd);
+        }
+        return 0;
+    }
     if (*c->read_idx >= c->cache->count) return 0;
     if (pf_vstream_buffered_ms(c->stream) >= NW_STREAM_TARGET_MS) return 0;
     if (!pf_cache_read(c->cache, *c->read_idx, w->fseg, NW_SEG_CAP, &len)) {
@@ -1339,11 +1348,27 @@ static int stream_feed_one(StreamFeedCtx *c)
         }
         return 0;
     }
-    if (pf_vstream_room(c->stream) < len + 65536u) return 0;
+    if (pf_vstream_room(c->stream) < len + 65536u) {
+        uint32_t now = port_now_ms();
+        if (!last_wait_log || (uint32_t)(now - last_wait_log) >= 2000) {
+            last_wait_log = now;
+            pf_logf("cache: feeder held on video room (%u bytes; segment %u)",
+                    (unsigned)pf_vstream_room(c->stream), (unsigned)len);
+        }
+        return 0;
+    }
     if (c->astream &&
         (pf_astream_buffered_ms(c->astream) >= NW_STREAM_TARGET_MS ||
-         pf_astream_room(c->astream) < 192u * 1024u))
+         pf_astream_room(c->astream) < 192u * 1024u)) {
+        uint32_t now = port_now_ms();
+        if (!last_wait_log || (uint32_t)(now - last_wait_log) >= 2000) {
+            last_wait_log = now;
+            pf_logf("cache: feeder held on audio (queued %u ms, room %u bytes)",
+                    (unsigned)pf_astream_buffered_ms(c->astream),
+                    (unsigned)pf_astream_room(c->astream));
+        }
         return 0;
+    }
     append_segment(w, c->stream, c->astream, c->video_id, c->audio_id,
                    w->fseg, len);
     if (w->cache_seek_req) return 0;
@@ -1601,11 +1626,15 @@ static void job_stream(NetWorker *w, NetJob *j)
                 if (!cache_log_at ||
                     (uint32_t)(now - cache_log_at) >= 5000) {
                     cache_log_at = now;
-                    pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms, "
-                            "end %u ms", cache->count,
+                    pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms "
+                            "(room %u), audio %u ms (room %u), end %u ms",
+                            cache->count,
                             (unsigned)(cache->bytes_ahead / 1024u),
                             (unsigned)(cache->cap_bytes / 1024u), read_idx,
                             (int)pf_vstream_buffered_ms(stream),
+                            (unsigned)pf_vstream_room(stream),
+                            astream ? (unsigned)pf_astream_buffered_ms(astream) : 0,
+                            astream ? (unsigned)pf_astream_room(astream) : 0,
                             pf_cache_end_ms(cache));
                 }
             }
