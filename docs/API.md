@@ -100,7 +100,7 @@ clients use:
 |---|---|---|
 | Start | `POST /Sessions/Playing` | Once, when the stream starts |
 | Progress | `POST /Sessions/Playing/Progress` | Every 10 s, and on pause / unpause / seek |
-| Stop | `POST /Sessions/Playing/Stopped` | On exit, natural finish, or failure |
+| Stop | `POST /Sessions/Playing/Stopped` | On exit, natural finish, failure, or suspend |
 
 Reports carry `ItemId`, `MediaSourceId`, `PlaySessionId`, `PositionTicks`,
 `PlaybackStartTimeTicks`, `IsPaused`, `CanSeek`, `PlayMethod`
@@ -109,6 +109,18 @@ report adds `Failed` when playback could not continue. Jellyfin uses these to
 show “Now Playing”, update the resume point, mark finished items played, and
 stop the server transcode job. Reports are best-effort: they never raise a UI
 error and are skipped while the network is down.
+
+A stop report must be flushed before the process may die. On the PSP the exit
+callback leaves for the XMB as soon as `port_exit_saved()` runs, so
+`app_shutdown()` stops the video and waits for the report first. Otherwise the
+server keeps the item in Now Playing until its own idle timer (5 minutes,
+checked every 5) clears it.
+
+Suspending is reported too: the power callback's `PSP_POWER_CB_SUSPENDING`
+fires while the WLAN is still up, so the app sends the stop and waits up to
+1.2 s for it. Playback continues after resume, and the progress report that
+`app_suspend_resume()` already sends puts the item back into Now Playing
+without counting a second play.
 
 ## Subtitles
 

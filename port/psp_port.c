@@ -63,10 +63,24 @@ static int  g_cpu = 222;
 static uint32_t g_last_input_ms;
 static unsigned g_threads;
 
+static PortSuspendHook g_suspend_hook;
+static void *g_suspend_ctx;
+
+void port_set_suspend_hook(PortSuspendHook fn, void *ctx)
+{
+    g_suspend_hook = fn;
+    g_suspend_ctx = ctx;
+}
+
 static int power_callback(int unknown, int flags, void *arg)
 {
     (void)unknown;
     (void)arg;
+    if (flags & PSP_POWER_CB_SUSPENDING) {
+        /* The WLAN is still up here and goes down with the suspend, so this is
+         * the last chance to report that playback stopped. */
+        if (g_suspend_hook) g_suspend_hook(g_suspend_ctx);
+    }
     if (flags & (PSP_POWER_CB_RESUME_COMPLETE | PSP_POWER_CB_RESUMING))
         g_resumed = 1;
     return 0;

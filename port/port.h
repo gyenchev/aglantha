@@ -89,6 +89,11 @@ int      port_exit_requested(void);
 int      port_wants_quit(void);
 void     port_exit_saved(void);       /* settings are on disk; leave promptly */
 int      port_suspend_resumed(void);  /* consumes the flag */
+/* Called from the power callback just before the system sleeps: the network is
+ * still up, so the app can tell the server playback stopped.  The console
+ * suspends once it returns, so the hook should be quick (a second is fine). */
+typedef void (*PortSuspendHook)(void *ctx);
+void     port_set_suspend_hook(PortSuspendHook fn, void *ctx);
 int      port_on_psp(void);
 
 /* ------------------------------------------------------------------- time */

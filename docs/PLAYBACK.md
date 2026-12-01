@@ -38,6 +38,10 @@ from the network.
   item in “Now Playing”, updates the resume point, marks finished items played
   and stops the transcode job. Reporting is best-effort and skipped while the
   network is down.
+- Quitting while a film runs sends the stop before the PSP exit callback can
+  end the process (`port_exit_saved()`), and suspending reports a stop from the
+  power callback before the WLAN goes down. Resuming sends a progress report,
+  which restores Now Playing without counting another play.
 
 ## Buffers
 

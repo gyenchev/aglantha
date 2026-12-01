@@ -807,12 +807,43 @@ static void app_report_update_source(App *a)
     a->report_runtime = a->player_item.runtime_ticks;
 }
 
+/* The suspend hook runs on the power callback thread after the main loop has
+ * been parked, so it sends this snapshot instead of reading live state. */
+static void app_report_snapshot(App *a)
+{
+    a->suspend_report = a->report;
+    a->suspend_report.kind = 2;
+    a->suspend_report.failed = 0;
+    a->suspend_report.paused = a->video_paused;
+    a->suspend_report.position_ticks = app_report_clamp(a, a->report_position);
+}
+
+/* Runs just before the console sleeps: stop the server's session now instead
+ * of letting it guess playback is still running until its idle timer fires.
+ * Playback continues after resume, so the app's own report state is left
+ * alone; app_suspend_resume() sends a progress report that brings the item
+ * back to Now Playing. */
+static void app_suspend_hook(void *ctx)
+{
+    App *a = (App *)ctx;
+    PfPlaybackReport r;
+    if (!a || !a->worker || !a->report_active || !a->report_started) return;
+    r = a->suspend_report;
+    r.kind = 2;
+    r.seq = ++a->report_seq;
+    nw_request_report(a->worker, &r);
+    pf_logf("report: suspend stop seq %u at %lld ticks", (unsigned)r.seq,
+            r.position_ticks);
+    nw_wait_reports(a->worker, 1200);
+}
+
 static void app_report_begin(App *a)
 {
     a->report_active = 1;
     a->report_started = 0;
     a->report_position = a->playback.start_ticks;
     app_report_update_source(a);
+    app_report_snapshot(a);
     a->report_at = port_now_ms();
 }
 
@@ -842,6 +873,7 @@ void app_report_progress(App *a)
         return;
     }
     a->report_position = app_video_position_ticks(a);
+    app_report_snapshot(a);
     app_report_send(a, 1, 0);
     a->report_at = port_now_ms() + 10000;
 }
@@ -883,6 +915,7 @@ static void app_report_tick(App *a)
         return;
     }
     a->report_position = app_video_position_ticks(a);
+    app_report_snapshot(a);
     if ((int32_t)(now - a->report_at) >= 0)
         app_report_progress(a);
 }
@@ -2200,6 +2233,7 @@ PfResult app_init(App *a, const char *data_dir)
         pf_logf("fatal: network worker could not start");
         return PF_E_MEM;
     }
+    port_set_suspend_hook(app_suspend_hook, a);
     {
         uint32_t freemem = 0, maxblock = 0;
         port_memory_info(&freemem, &maxblock);
@@ -2267,12 +2301,17 @@ void app_shutdown(App *a)
     pf_logf("exit: saving settings");
     pf_log_flush();
     app_save_settings(a);
-    port_exit_saved();
     pf_logf("exit: stopping video");
     pf_log_flush();
     app_stop_video(a);
+    port_set_suspend_hook(NULL, NULL);
+    if (a->worker) nw_wait_reports(a->worker, 1500);
+    /* Only now may the process die: the PSP exit callback leaves for the XMB
+     * the moment port_exit_saved() runs, so the stop report above has to be
+     * queued and flushed first or Jellyfin keeps the item in Now Playing until
+     * its own idle timer clears it. */
+    port_exit_saved();
     if (a->worker) {
-        nw_wait_reports(a->worker, 1500);
         pf_logf("exit: stopping worker");
         pf_log_flush();
         nw_stop(a->worker);

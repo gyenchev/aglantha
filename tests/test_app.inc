@@ -85,6 +85,38 @@ static int wait_marks(int baseline, int timeout_ms)
     return 0;
 }
 
+/* Puts the app in the state the player leaves it in while a film runs. */
+static void app_test_playing(App *a, long long ticks)
+{
+    memset(&a->report, 0, sizeof(a->report));
+    pf_strlcpy(a->report.item_id, "m1", sizeof(a->report.item_id));
+    pf_strlcpy(a->report.media_source_id, "m1",
+               sizeof(a->report.media_source_id));
+    pf_strlcpy(a->report.play_session_id, "session-1",
+               sizeof(a->report.play_session_id));
+    a->report.direct = 0;
+    a->report.audio_stream = 1;
+    a->report.sub_stream = -1;
+    a->report_active = 1;
+    a->report_started = 1;
+    a->report_position = ticks;
+    a->report_runtime = 3600LL * 10000000LL;
+    a->report_at = port_now_ms() + 100000;
+    a->playback.start_ticks = ticks;
+    a->video_state = 2;
+    a->video_paused = 0;
+    a->video_seek_pending = 0;
+    a->video_seeking = 0;
+}
+
+static int g_exit_saved_stopped = -1;
+
+static void record_exit_saved(void *ctx)
+{
+    (void)ctx;
+    g_exit_saved_stopped = fake_stat("stopped", 0);
+}
+
 static void nav_fill(App *a, int start, int count, int limit, int total)
 {
     int i;
@@ -759,8 +791,46 @@ static void test_app(void)
         CHECK_INT(app.video_state, 0);
     }
 
-    app_shutdown(&app);
-    CHECK_INT(port_thread_count(), 0);
+    /* Suspending clears Now Playing before the console sleeps; resuming brings
+     * the item back with a progress report and keeps the report state. */
+    {
+        int stopped0 = fake_stat("stopped", 0);
+        int progress0 = fake_stat("progress", 0);
+
+        app_push(&app, PAGE_PLAYER, "Playback");
+        app_test_playing(&app, 40LL * 10000000LL);
+        app_pump(&app, 1);
+        host_suspend_before();
+        CHECK_INT(fake_stat("stopped", 0), stopped0 + 1);
+        CHECK_INT(app.report_active, 1);
+        CHECK_INT(app.report_started, 1);
+
+        host_suspend_simulate();
+        app_pump(&app, 1);
+        for (i = 0; i < 250 && fake_stat("progress", 0) <= progress0; i++)
+            port_sleep_ms(20);
+        CHECK_INT(fake_stat("progress", 0), progress0 + 1);
+        app_pop(&app);
+        CHECK_INT(app.report_active, 0);
+    }
+
+    /* Quitting while playing must reach the server before the port may end the
+     * process: the PSP exit callback leaves the moment port_exit_saved() runs. */
+    {
+        int stopped0 = fake_stat("stopped", 0);
+
+        app_push(&app, PAGE_PLAYER, "Playback");
+        app_test_playing(&app, 50LL * 10000000LL);
+        app_pump(&app, 1);
+        g_exit_saved_stopped = -1;
+        host_set_exit_saved_hook(record_exit_saved, NULL);
+        app_shutdown(&app);
+        host_set_exit_saved_hook(NULL, NULL);
+        CHECK_INT(g_exit_saved_stopped, stopped0 + 1);
+        CHECK_INT(fake_stat("stopped", 0), stopped0 + 1);
+        CHECK_INT(port_thread_count(), 0);
+    }
+
     fake_stop();
     unsetenv("JELLYFIN_HOST");
     unsetenv("JELLYFIN_USER");
