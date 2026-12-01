@@ -290,21 +290,26 @@ static void test_player_osd(void)
     CHECK_INT(a.video_panel_focus, 0);   /* Track */
 
     /* A text track can be switched live; Auto needs a restart. */
-    page_player_input(&a, PFK_RIGHT);
-    CHECK_INT(a.sub_local_active, 0);
-    CHECK_INT(app_player_active_sub(&a), -1);
-    page_player_input(&a, PFK_RIGHT);
+    page_player_input(&a, PFK_LEFT);
     CHECK_INT(a.video_pending_sub_set, 1);
     CHECK_INT(a.video_pending_sub, -2);
     CHECK_INT(app_player_pending(&a), 1);
+    page_player_input(&a, PFK_LEFT);
+    CHECK_INT(a.sub_local_active, 0);
+    CHECK_INT(app_player_active_sub(&a), -1);
+    CHECK_INT(a.video_pending_sub_set, 0);
+    /* The track selector stays available so subtitles can be turned back on. */
+    CHECK_INT(a.video_panel_focus, 0);   /* Track */
     page_player_input(&a, PFK_CIRCLE);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
     CHECK_INT(a.video_osd, 1);
 
-    /* Subtitle style rows are live, and Reset restores defaults. */
+    /* Style rows stay available with local render, even while the preferred
+     * subtitle language is Off. */
     a.video_pending_sub_set = 0;
     a.video_osd_sel = PF_OSD_SUBS;
     page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_panel_focus, 0);   /* Track */
     page_player_input(&a, PFK_DOWN);
     page_player_input(&a, PFK_DOWN);
     CHECK_INT(a.video_panel_focus, 2);   /* Size */

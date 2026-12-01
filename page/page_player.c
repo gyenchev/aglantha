@@ -394,11 +394,76 @@ static void draw_osd(App *a, const Theme *t)
 
 /* ---------------------------------------------------------- panel drawing */
 
-static int panel_row_count(const App *a)
+/* Options that depend on another setting are left out of the panel, so the
+ * cursor only ever walks over what is on screen. */
+static int panel_row_visible(const App *a, int row)
+{
+    if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
+        switch (row) {
+        case SROW_SIZE:
+        case SROW_POS:
+        case SROW_OUTLINE:
+        case SROW_BG:
+        case SROW_DELAY:
+        case SROW_RESET:
+            return settings_sub_style_shown(&a->cfg);
+        default: /* Track and Render are always available */
+            return 1;
+        }
+    }
+    if (a->video_osd_panel == PF_OSD_PANEL_VIDEO)
+        return row != VROW_CACHE || a->cfg.video_buffer == PF_BUFFER_SD;
+    return 0;
+}
+
+static int panel_total_rows(const App *a)
 {
     if (a->video_osd_panel == PF_OSD_PANEL_SUBS) return SROW_COUNT;
     if (a->video_osd_panel == PF_OSD_PANEL_VIDEO) return VROW_COUNT;
     return 0;
+}
+
+static int panel_row_count(const App *a)
+{
+    int i, count = 0, total = panel_total_rows(a);
+    for (i = 0; i < total; i++)
+        if (panel_row_visible(a, i)) count++;
+    return count;
+}
+
+static int panel_row_at(const App *a, int index)
+{
+    int i, total = panel_total_rows(a);
+    for (i = 0; i < total; i++) {
+        if (!panel_row_visible(a, i)) continue;
+        if (index-- == 0) return i;
+    }
+    return 0;
+}
+
+/* Move the cursor by one visible row, wrapping at the ends. */
+static int panel_step(const App *a, int dir)
+{
+    int i, pos = 0, count = panel_row_count(a);
+    int total = panel_total_rows(a);
+    if (count <= 0) return panel_row_at(a, 0);
+    for (i = 0; i < total; i++) {
+        if (!panel_row_visible(a, i)) continue;
+        if (i == a->video_panel_focus) break;
+        pos++;
+    }
+    if (i == total) pos = 0;
+    pos = (pos + dir + count) % count;
+    return panel_row_at(a, pos);
+}
+
+/* Keep the cursor on an option that is actually shown. */
+static void panel_focus_fix(App *a)
+{
+    int focus = a->video_panel_focus;
+    int total = panel_total_rows(a);
+    if (focus >= 0 && focus < total && panel_row_visible(a, focus)) return;
+    a->video_panel_focus = panel_row_at(a, 0);
 }
 
 static const char *panel_title(const App *a)
@@ -609,15 +674,17 @@ static void draw_panel(App *a, const Theme *t)
         return;
     }
 
-    if (focus < 0) focus = 0;
-    if (focus >= count) focus = count - 1;
+    panel_focus_fix(a);
+    count = panel_row_count(a);
+    focus = a->video_panel_focus;
     for (i = 0; i < count; i++) {
         char label[96], value[160];
         int kind, pending, enabled;
+        int row = panel_row_at(a, i);
         int ry = PANEL_ROWS_Y + i * PANEL_ROW_H;
-        int on = i == focus;
+        int on = row == focus;
         uint16_t vcol;
-        panel_row(a, i, label, sizeof(label), value, sizeof(value),
+        panel_row(a, row, label, sizeof(label), value, sizeof(value),
                   &kind, &pending, &enabled);
         if (on) {
             ui_gradient_round(x + 6, ry, w - 12, PANEL_ROW_H - 2, 3,
@@ -703,6 +770,7 @@ static void panel_change(App *a, int row, int dir)
             break;
         }
         app_player_prune_pending(a);
+        panel_focus_fix(a);
         return;
     }
 
@@ -753,6 +821,7 @@ static void panel_change(App *a, int row, int dir)
         break;
     }
     app_player_prune_pending(a);
+    panel_focus_fix(a);
 }
 
 static void panel_activate(App *a, int row)
@@ -816,6 +885,10 @@ static void panel_input(App *a, PfKey key)
         return;
     }
 
+    panel_focus_fix(a);
+    focus = a->video_panel_focus;
+    count = panel_row_count(a);
+
     if (key == PFK_CIRCLE) {
         panel_close(a, 0);
         return;
@@ -833,13 +906,11 @@ static void panel_input(App *a, PfKey key)
     }
     if (count <= 0) return;
     if (key == PFK_UP) {
-        focus = (focus + count - 1) % count;
-        a->video_panel_focus = focus;
+        a->video_panel_focus = panel_step(a, -1);
         return;
     }
     if (key == PFK_DOWN) {
-        focus = (focus + 1) % count;
-        a->video_panel_focus = focus;
+        a->video_panel_focus = panel_step(a, 1);
         return;
     }
     if (key == PFK_LEFT || key == PFK_RIGHT) {
@@ -1168,11 +1239,11 @@ void page_player_input(App *a, PfKey key)
                     break;
                 case PF_OSD_SUBS:
                     a->video_osd_panel = PF_OSD_PANEL_SUBS;
-                    a->video_panel_focus = SROW_TRACK;
+                    a->video_panel_focus = panel_row_at(a, 0);
                     break;
                 case PF_OSD_VIDEO:
                     a->video_osd_panel = PF_OSD_PANEL_VIDEO;
-                    a->video_panel_focus = VROW_QUALITY;
+                    a->video_panel_focus = panel_row_at(a, 0);
                     break;
                 default:
                     break;

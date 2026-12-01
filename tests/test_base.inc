@@ -524,6 +524,12 @@ static void test_settings(void)
     CHECK_STR(settings_boost_name(0), "Off");
     CHECK_STR(settings_boost_name(6), "+6 dB");
     CHECK_STR(settings_boost_name(18), "+18 dB");
+
+    /* The local style follows the render mode. */
+    t.sub_render = PF_SUB_RENDER_LOCAL;
+    CHECK_INT(settings_sub_style_shown(&t), 1);
+    t.sub_render = PF_SUB_RENDER_SERVER;
+    CHECK_INT(settings_sub_style_shown(&t), 0);
 }
 
 static void test_subtitles(void)

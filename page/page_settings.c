@@ -138,16 +138,59 @@ static int active_tab(const App *a)
     return tab >= 0 && tab < TAB_COUNT ? tab : 0;
 }
 
+/* Rows that depend on another option are left out of the tab entirely, so
+ * navigation and scrolling only ever see what is on screen. */
+static int settings_row_visible(const App *a, int row)
+{
+    switch (row) {
+    case SR_SUB_SIZE:
+    case SR_SUB_POS:
+    case SR_SUB_OUTLINE:
+    case SR_SUB_BG:
+    case SR_SUB_DELAY:
+        return settings_sub_style_shown(&a->cfg);
+    case SR_VIDEO_CACHE:
+        return a->cfg.video_buffer == PF_BUFFER_SD;
+    case SR_VPN_PROFILE:
+    case SR_VPN_DETAILS:
+        return a->cfg.vpn_enabled != 0;
+    default:
+        return 1;
+    }
+}
+
+static int tab_visible_rows(const App *a, int tab)
+{
+    const SettingsTab *t;
+    int i, count = 0;
+    if (tab < 0 || tab >= TAB_COUNT) tab = 0;
+    t = &settings_tabs[tab];
+    for (i = 0; i < t->count; i++)
+        if (settings_row_visible(a, t->rows[i])) count++;
+    return count;
+}
+
+static int tab_row_at(const App *a, int tab, int index)
+{
+    const SettingsTab *t;
+    int i;
+    if (tab < 0 || tab >= TAB_COUNT) tab = 0;
+    t = &settings_tabs[tab];
+    for (i = 0; i < t->count; i++) {
+        if (!settings_row_visible(a, t->rows[i])) continue;
+        if (index-- == 0) return t->rows[i];
+    }
+    return t->rows[0];
+}
+
 static int active_rows(const App *a)
 {
-    return settings_tabs[active_tab(a)].count;
+    return tab_visible_rows(a, active_tab(a));
 }
 
 static int active_row(const App *a, int index)
 {
-    const SettingsTab *tab = &settings_tabs[active_tab(a)];
-    if (index < 0 || index >= tab->count) index = 0;
-    return tab->rows[index];
+    return tab_row_at(a, active_tab(a), index);
 }
 
 static const char *code_label(const char *code)
@@ -813,7 +856,7 @@ void page_settings_draw(App *a)
              a->cfg.conn.server_name);
     ui_header(t, "Settings", right);
     tab = active_tab(a);
-    rows = settings_tabs[tab].count;
+    rows = active_rows(a);
     settings_draw_tabs(a, tab);
     row_h = settings_row_h(a);
     visible = settings_visible_rows(a);
@@ -897,6 +940,9 @@ void page_settings_input(App *a, PfKey key)
         a->settings_scroll = 0;
         return;
     }
+    if (p->detail_focus >= rows) p->detail_focus = rows - 1;
+    if (p->detail_focus < 0) p->detail_focus = 0;
+    if (rows <= 0) return;
     if (key == PFK_UP) {
         a->settings_focus_from = p->detail_focus;
         a->settings_focus_at = port_now_ms();
