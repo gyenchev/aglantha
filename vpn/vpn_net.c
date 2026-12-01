@@ -205,7 +205,8 @@ void vpn_maintenance(void)
     if (!g_started) return;
     ns = port_net_state();
     if (ns == PORT_NET_CONNECTED && g_last_net_state != PORT_NET_CONNECTED) {
-        pf_logf("vpn: Wi-Fi returned, resetting the tunnel");
+        pf_logf("vpn: Wi-Fi returned, resetting the tunnel (last=%d)",
+                (int)g_last_net_state);
         wg_reopen(g_wg);
         g_err[0] = 0;
     }
@@ -420,7 +421,12 @@ PfResult vpn_start(const char *config_path, char *err, size_t errcap)
         }
     }
     g_started = 1;
-    g_last_net_state = port_net_state();
+    {
+        PortNetState ns = port_net_state();
+        pf_logf("diag: vpn start net=%d prev_net=%d", (int)ns,
+                (int)g_last_net_state);
+        g_last_net_state = ns;
+    }
     g_err[0] = 0;
     pf_strlcpy(g_state, "idle", sizeof(g_state));
     vpn_refresh_stats();
@@ -493,8 +499,13 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
         }
     }
     if (g_last_net_state != PORT_NET_CONNECTED) {
+        pf_logf("diag: vpn tcp opens tunnel, last_net=%d",
+                (int)g_last_net_state);
         wg_reopen(g_wg);
         g_last_net_state = PORT_NET_CONNECTED;
+    } else {
+        pf_logf("diag: vpn tcp reuses tunnel, net=%d",
+                (int)port_net_state());
     }
     /* The manager keeps handshaking in the background; a request only waits a
      * short while so the UI never sits in a 90-second connect loop. */
