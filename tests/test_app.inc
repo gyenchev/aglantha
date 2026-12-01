@@ -298,7 +298,8 @@ static void test_player_osd(void)
     CHECK_INT(a.sub_local_active, 0);
     CHECK_INT(app_player_active_sub(&a), -1);
     CHECK_INT(a.video_pending_sub_set, 0);
-    /* Subtitles off hides the track selector; only Render stays reachable. */
+    /* Subtitles off hides the track selector, but the local style rows stay
+     * while subtitles are rendered on the device. */
     CHECK_INT(a.video_panel_focus, 1);   /* Render */
     page_player_input(&a, PFK_CIRCLE);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);

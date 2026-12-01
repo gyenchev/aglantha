@@ -296,7 +296,7 @@ int settings_subs_enabled(const Settings *s)
 
 int settings_sub_style_shown(const Settings *s)
 {
-    return settings_subs_enabled(s) && s->sub_render == PF_SUB_RENDER_LOCAL;
+    return s && s->sub_render == PF_SUB_RENDER_LOCAL;
 }
 
 const int pf_audio_boost_steps[PF_AUDIO_BOOST_COUNT] = { 0, 3, 6, 9, 12, 15, 18 };
