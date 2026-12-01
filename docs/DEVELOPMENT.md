@@ -246,8 +246,9 @@ session; revoke or delete the device in Jellyfin's dashboard when done.
 
 ## Daily releases (GitHub Actions)
 
-`.github/workflows/daily-release.yml` runs once a day (and on demand through
-`workflow_dispatch`):
+`.github/workflows/daily-release.yml` runs once a day at 06:00 EET (04:00 UTC;
+GitHub cron has no DST, so it lands at 07:00 EEST in summer) and on demand
+through `workflow_dispatch`:
 
 - checks out `main` inside `pspdev/pspdev:latest` on a GitHub-hosted runner,
 - skips when the newest release already points at `main`'s commit,
