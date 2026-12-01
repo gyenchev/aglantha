@@ -268,6 +268,7 @@ typedef struct App {
     int  settings_focus_from;
     uint32_t settings_focus_at;
     uint32_t page_anim_at;
+    int  loading_shown;   /* the current page already shows a loading panel */
     int  diag_scroll;
     int  quit_after_save;
     int  mark_req;
