@@ -301,6 +301,7 @@ static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12],
     uint64_t wall = port_wall_seconds();
     uint64_t last, sec;
     uint32_t nsec = (port_now_us() % 1000000u) * 1000u;
+    int first = t->last_timestamp == 0;
     ts_load();
     /* g_ts_ceil is a persisted reservation, not the last value sent.  On the
      * first handshake of a process start above it so the server can never see
@@ -309,6 +310,11 @@ static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12],
     last = g_ts_last > t->last_timestamp ? g_ts_last : t->last_timestamp;
     if (!last) last = g_ts_ceil;
     sec = wg_next_timestamp(last, wall, probe_sec);
+    if (first)
+        pf_logf("diag: ts seed wall=%llu last=%llu ceil=%llu probe=%llu -> %llu",
+                (unsigned long long)wall, (unsigned long long)last,
+                (unsigned long long)g_ts_ceil, (unsigned long long)probe_sec,
+                (unsigned long long)sec);
     g_ts_last = sec;
     t->last_timestamp = sec;
     /* Reserve the next block *before* sending, so a battery pull or forced
@@ -924,6 +930,9 @@ static int handle_packet(WgTunnel *t, const uint8_t *msg, size_t len,
     uint32_t type;
     if (len < 4) return 0;
     type = get32le(msg);
+    if (type == 1 || type == 2 || type == 3)
+        pf_logf("diag: rx type=%u len=%u from=%08x:%d",
+                (unsigned)type, (unsigned)len, from_addr, from_port);
     if (type == 1) {
         /* Responder role is intentionally not exposed by the PSP client:
          * unsolicited initiations would require a listening port and a
@@ -937,6 +946,8 @@ static int handle_packet(WgTunnel *t, const uint8_t *msg, size_t len,
             if (p->hs_pending && get32le(msg + 8) == p->hs_local_index)
                 return process_response(t, p, msg, len);
         }
+        pf_logf("diag: rx response index=%08x has no pending match",
+                get32le(msg + 8));
         return 0;
     }
     if (type == 3) return process_cookie(t, msg, len, from_addr, from_port);
@@ -1140,6 +1151,8 @@ void wg_reopen(WgTunnel *t)
 {
     int i;
     if (!t) return;
+    pf_logf("diag: wg reopen fd=%d peer_count=%d", t->udp_fd,
+            t->cfg.peer_count);
     if (t->udp_fd >= 0) {
         port_udp_close(t->udp_fd);
         t->udp_fd = -1;

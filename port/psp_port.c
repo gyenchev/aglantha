@@ -1304,6 +1304,12 @@ int port_udp_open(char *err, size_t errcap)
         if (err) pf_strlcpy(err, "Could not bind UDP socket", errcap);
         return PF_E_NET;
     }
+    {
+        struct sockaddr_in la;
+        socklen_t ll = sizeof(la);
+        if (sceNetInetGetsockname(fd, (struct sockaddr *)&la, &ll) == 0)
+            pf_logf("diag: udp local port %d", (int)ntohs(la.sin_port));
+    }
     return fd;
 }
 
