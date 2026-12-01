@@ -10,10 +10,12 @@
 
 #include "port/host_api.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -189,6 +191,21 @@ int port_fs_exists(const char *path)
 {
     struct stat st;
     return stat(path, &st) == 0;
+}
+
+int port_fs_list_dir(const char *path, PortDirFn fn, void *ctx)
+{
+    DIR *d;
+    struct dirent *e;
+    if (!path || !fn) return PF_E_ARG;
+    d = opendir(path);
+    if (!d) return PF_E_IO;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        fn(e->d_name, ctx);
+    }
+    closedir(d);
+    return PF_OK;
 }
 
 int port_fs_read_file(const char *path, void *buf, size_t cap, size_t *out_len)
@@ -464,6 +481,7 @@ typedef struct {
     int w, h;
     PortTexFormat fmt;
     int valid;
+    int owned;   /* A8 textures alias the caller's buffer */
 } HostTex;
 
 static HostTex g_tex[PORT_MAX_TEX];
@@ -498,7 +516,7 @@ void port_gfx_shutdown(void)
 {
     int i;
     for (i = 0; i < PORT_MAX_TEX; i++) {
-        free(g_tex[i].pixels);
+        if (g_tex[i].owned) free(g_tex[i].pixels);
         memset(&g_tex[i], 0, sizeof(g_tex[i]));
     }
 }
@@ -593,16 +611,28 @@ void port_rect_alpha(int x, int y, int w, int h, uint16_t color, uint8_t alpha)
 
 void port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat fmt)
 {
-    size_t bpp = (fmt == PORT_FMT_RGBA8888) ? 4u : 2u;
+    size_t bpp = fmt == PORT_FMT_RGBA8888 ? 4u : fmt == PORT_FMT_A8 ? 1u : 2u;
     if (slot < 0 || slot >= PORT_MAX_TEX || !pixels || w <= 0 || h <= 0) return;
-    free(g_tex[slot].pixels);
-    g_tex[slot].pixels = (uint8_t *)malloc((size_t)w * (size_t)h * bpp);
-    if (!g_tex[slot].pixels) { g_tex[slot].valid = 0; return; }
-    memcpy(g_tex[slot].pixels, pixels, (size_t)w * (size_t)h * bpp);
+    if (g_tex[slot].owned) free(g_tex[slot].pixels);
+    if (fmt == PORT_FMT_A8) {
+        /* The dynamic font atlas is written in place; alias it. */
+        g_tex[slot].pixels = (uint8_t *)pixels;
+        g_tex[slot].owned = 0;
+    } else {
+        g_tex[slot].pixels = (uint8_t *)malloc((size_t)w * (size_t)h * bpp);
+        if (!g_tex[slot].pixels) { g_tex[slot].valid = 0; g_tex[slot].owned = 0; return; }
+        memcpy(g_tex[slot].pixels, pixels, (size_t)w * (size_t)h * bpp);
+        g_tex[slot].owned = 1;
+    }
     g_tex[slot].w = w;
     g_tex[slot].h = h;
     g_tex[slot].fmt = fmt;
     g_tex[slot].valid = 1;
+}
+
+void port_tex_dirty(int slot, int x, int y, int w, int h)
+{
+    (void)slot; (void)x; (void)y; (void)w; (void)h;
 }
 
 void port_draw_quads(int slot, const PortQuad *quads, int count)
@@ -641,6 +671,10 @@ void port_draw_quads(int slot, const PortQuad *quads, int count)
                     const uint8_t *p = t->pixels + ((size_t)ty * t->w + tx) * 4;
                     r = p[0]; g = p[1]; b = p[2];
                     a = p[3] * q->alpha / 255;
+                } else if (t->fmt == PORT_FMT_A8) {
+                    const uint8_t *p = t->pixels + ((size_t)ty * t->w + tx);
+                    r = 255; g = 255; b = 255;
+                    a = *p * q->alpha / 255;
                 } else {
                     const uint8_t *p = t->pixels + ((size_t)ty * t->w + tx) * 2;
                     uint16_t v = (uint16_t)(p[0] | (p[1] << 8));

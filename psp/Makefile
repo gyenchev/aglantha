@@ -14,9 +14,9 @@ EXTRA_TARGETS = EBOOT.PBP
 
 CFLAGS = -O2 -G0 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
          -std=c99 -Wno-format-truncation -I.. -I../vpn -I../third_party/lwip/src/include \
-         -MMD -MP
+         -I$(PSPDEV)/psp/include/freetype2 -MMD -MP
 LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpsprtc \
-       -lpspnet_inet -lpspnet_resolver -lpspwlan
+       -lpspnet_inet -lpspnet_resolver -lpspwlan -lfreetype -lpng16 -lz -lbz2 -lm
 
 CORE = \
 	../base/util.c ../base/mem.c ../base/arena.c ../base/json.c \
@@ -27,7 +27,7 @@ CORE = \
 	../third_party/monocypher/monocypher.c \
 	../jelly/api.c ../jelly/parse.c ../jelly/image.c ../jelly/playback.c ../jelly/playback_cache.c ../jelly/mp4.c ../jelly/hls.c ../jelly/videostream.c ../jelly/audiostream.c ../jelly/subtitle.c \
 	../model/item.c ../model/settings.c ../model/poster_cache.c ../model/worker.c \
-	../view/theme.c ../view/text.c ../view/widget.c ../view/font_data.c ../view/font_cyr_data.c \
+	../view/theme.c ../view/text.c ../view/widget.c ../view/font.c \
 	../view/icons.c ../view/icon_data.c \
 	../page/page_home.c ../page/page_library.c ../page/page_detail.c \
 	../page/page_player.c ../page/page_settings.c ../page/page_connect.c \

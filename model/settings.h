@@ -89,6 +89,7 @@ typedef struct Settings {
     int  audio_boost_db;     /* digital pre-amp: 0..18 in 3 dB steps */
     int  autoplay_next;
     int  ui_size;
+    char ui_font[64];        /* file name in <data>/fonts, "" = default */
     int  vpn_enabled;
     int  network_profile;      /* 0 = auto, otherwise 1-based APCTL profile */
     char vpn_config_path[200];

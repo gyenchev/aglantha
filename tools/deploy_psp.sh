@@ -85,6 +85,22 @@ else
     exit 4
 fi
 
+# The TTF renderer needs the fonts folder; keep user-added faces intact.
+FONT_SRC="$ROOT/third_party/fonts"
+if [ -d "$FONT_SRC" ]; then
+    mkdir -p "$DEST/fonts"
+    for f in DejaVuSans.ttf NotoSans-Regular.ttf Roboto-Regular.ttf \
+             OpenSans-Regular.ttf DejaVu-LICENSE.txt NotoSans-LICENSE.txt \
+             Roboto-LICENSE.txt OpenSans-LICENSE.txt; do
+        [ -f "$FONT_SRC/$f" ] || continue
+        if ! COPYFILE_DISABLE=1 cp "$FONT_SRC/$f" "$DEST/fonts/$f"; then
+            echo "font copy failed: $f" >&2
+            exit 3
+        fi
+    done
+    echo "installed fonts -> $DEST/fonts"
+fi
+
 if [ -f "$DEST/settings.txt.secrets" ]; then
     echo "note: settings.txt.secrets was sealed on another console and will be ignored"
 fi

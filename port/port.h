@@ -33,14 +33,15 @@ void port_input_rumble(int strength); /* no-op on PSP */
 #define PORT_TEX_POSTER0 0    /* 27 poster slots: 0..26 */
 #define PORT_TEX_POSTERS 27
 #define PORT_TEX_BACKDROP 27
-#define PORT_TEX_FONT    28
-#define PORT_TEX_ICONS   29
-#define PORT_TEX_FONT_CYR 30
-#define PORT_TEX_COUNT   31
+#define PORT_TEX_FONT       28
+#define PORT_TEX_ICONS      29
+#define PORT_TEX_FONT_LARGE 30
+#define PORT_TEX_COUNT      31
 
 typedef enum {
     PORT_FMT_RGB565 = 0,
-    PORT_FMT_RGBA8888 = 1
+    PORT_FMT_RGBA8888 = 1,
+    PORT_FMT_A8 = 2          /* 1 byte per pixel, alpha only (white RGB) */
 } PortTexFormat;
 
 typedef struct PortQuad {
@@ -69,6 +70,8 @@ void     port_clip_reset(void);
 /* Uploads/replaces a texture.  The pixel pointer must stay valid while drawn;
  * the core owns static backing buffers. */
 void     port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat fmt);
+/* Marks a region of a texture that was written in place (dynamic font atlas). */
+void     port_tex_dirty(int slot, int x, int y, int w, int h);
 void     port_draw_quads(int slot, const PortQuad *quads, int count);
 uint16_t port_rgb(uint8_t r, uint8_t g, uint8_t b);
 /* Native 16-bit image layout used by GU_PSM_5650 (PSP is BGR565). */
@@ -122,6 +125,9 @@ int      port_fs_stat(const char *path, uint32_t *size, int *is_dir);
 int      port_fs_exists(const char *path);
 int      port_fs_read_file(const char *path, void *buf, size_t cap, size_t *out_len);
 int      port_fs_write_file_atomic(const char *path, const void *buf, size_t len);
+/* Lists a directory, calling fn for each entry name (no path, no . or ..). */
+typedef void (*PortDirFn)(const char *name, void *ctx);
+int      port_fs_list_dir(const char *path, PortDirFn fn, void *ctx);
 
 /* ---------------------------------------------------------------- network */
 typedef enum {

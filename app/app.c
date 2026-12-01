@@ -1805,6 +1805,7 @@ static void app_poll_worker(App *a)
                         pf_subtitle_parse(&a->subtitle, se.data, se.len) == PF_OK) {
                         a->subtitle_loaded = 1;
                         a->subtitle_index = index;
+                        text_prewarm(a->subtitle.text);
                         pf_logf("subtitles: %d cues loaded for track %d",
                                 a->subtitle.count, index);
                     } else {
@@ -2185,7 +2186,8 @@ PfResult app_init(App *a, const char *data_dir)
 
     port_cpu_set(a->cfg.cpu_mhz);
     pf_logf("cpu: %d MHz", port_cpu_mhz());
-    font_bind_texture();
+    font_init();
+    if (a->cfg.ui_font[0]) font_select(a->cfg.ui_font);
     ui_icons_init();
     a->startup_wifi_pending = port_on_psp() && a->cfg.network_profile == 0;
     a->startup_wifi_waiting = a->startup_wifi_pending;

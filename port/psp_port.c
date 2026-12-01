@@ -341,10 +341,29 @@ void port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat f
     g_tex[slot].fmt = fmt;
     g_tex[slot].valid = pixels != NULL && w > 0 && h > 0;
     if (g_tex[slot].valid) {
-        size_t bytes = (size_t)w * (size_t)h * (fmt == PORT_FMT_RGBA8888 ? 4u : 2u);
+        size_t bytes = (size_t)w * (size_t)h *
+                       (fmt == PORT_FMT_RGBA8888 ? 4u : fmt == PORT_FMT_A8 ? 1u : 2u);
         sceKernelDcacheWritebackRange((const void *)((uintptr_t)pixels & ~63u),
                                       (unsigned)(bytes + 64));
     }
+}
+
+/* Alpha-only glyph atlas: palette entry i is white with alpha i.  The RGB
+ * order inside the entry does not matter because all channels are 255. */
+static uint32_t g_a8_clut[256] __attribute__((aligned(16)));
+static int g_a8_clut_ready;
+
+void port_tex_dirty(int slot, int x, int y, int w, int h)
+{
+    const uint8_t *base;
+    uintptr_t addr;
+    size_t bytes;
+    if (slot < 0 || slot >= PORT_MAX_TEX || !g_tex[slot].valid) return;
+    base = (const uint8_t *)g_tex[slot].pixels;
+    addr = (uintptr_t)(base + (size_t)y * (size_t)g_tex[slot].w + (size_t)x);
+    bytes = (size_t)g_tex[slot].w * (size_t)h;
+    sceKernelDcacheWritebackRange((const void *)(addr & ~63u),
+                                  (unsigned)(bytes + (addr & 63u) + 64));
 }
 
 void port_draw_quads(int slot, const PortQuad *quads, int count)
@@ -355,12 +374,24 @@ void port_draw_quads(int slot, const PortQuad *quads, int count)
     t = &g_tex[slot];
     if (!t->valid) return;
 
+    if (t->fmt == PORT_FMT_A8 && !g_a8_clut_ready) {
+        for (i = 0; i < 256; i++)
+            g_a8_clut[i] = 0x00FFFFFFu | ((uint32_t)i << 24);
+        g_a8_clut_ready = 1;
+    }
+
     sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexMode(t->fmt == PORT_FMT_RGBA8888 ? GU_PSM_8888 : GU_PSM_5650, 0, 0, 0);
+    if (t->fmt == PORT_FMT_A8) {
+        sceGuClutMode(GU_PSM_8888, 0, 0xff, 0);
+        sceGuClutLoad(256 / 8, g_a8_clut);
+        sceGuTexMode(GU_PSM_T8, 0, 0, 0);
+    } else {
+        sceGuTexMode(t->fmt == PORT_FMT_RGBA8888 ? GU_PSM_8888 : GU_PSM_5650, 0, 0, 0);
+    }
     sceGuTexImage(0, t->w, t->h, t->w, t->pixels);
     sceGuTexFlush();
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    if (slot == PORT_TEX_FONT || slot == PORT_TEX_FONT_CYR)
+    if (slot == PORT_TEX_FONT || slot == PORT_TEX_FONT_LARGE)
         sceGuTexFilter(g_font_smooth ? GU_LINEAR : GU_NEAREST,
                        g_font_smooth ? GU_LINEAR : GU_NEAREST);
     else
@@ -709,6 +740,23 @@ int port_fs_exists(const char *path)
 {
     SceIoStat st;
     return sceIoGetstat(path, &st) >= 0;
+}
+
+int port_fs_list_dir(const char *path, PortDirFn fn, void *ctx)
+{
+    SceUID d;
+    SceIoDirent ent;
+    if (!path || !fn) return PF_E_ARG;
+    d = sceIoDopen(path);
+    if (d < 0) return PF_E_IO;
+    memset(&ent, 0, sizeof(ent));
+    while (sceIoDread(d, &ent) > 0) {
+        if (strcmp(ent.d_name, ".") && strcmp(ent.d_name, ".."))
+            fn(ent.d_name, ctx);
+        memset(&ent, 0, sizeof(ent));
+    }
+    sceIoDclose(d);
+    return PF_OK;
 }
 
 int port_fs_read_file(const char *path, void *buf, size_t cap, size_t *out_len)

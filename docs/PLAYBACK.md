@@ -132,14 +132,24 @@ Local appearance is configurable: **size** (Small/Medium/Large/Huge),
 **position** (Bottom/Middle/Top), **outline**, **background** and **delay**
 (-2.0 s to +2.0 s in 0.5 s steps in Settings, 100 ms steps in the player OSD).
 Delay is applied when choosing the active cue, so it also corrects track timing
-without a server request. The PSP app has one baked bitmap font; size and
-outline are the available type controls.
+without a server request.
 
-The baked font also covers the Cyrillic block (U+0400–U+04FF), so item names,
-descriptions and subtitles in Russian, Ukrainian, Belarusian, Bulgarian,
-Serbian, Macedonian and Kazakh render directly. **Preferred audio/subtitles** in
-Settings → Playback lists those language codes; the detail page can still select
-any track the file provides.
+Aglantha renders all text from a TrueType face loaded at runtime. The zip ships
+DejaVu Sans, Noto Sans, Roboto and Open Sans in `fonts/`; Settings → System →
+**Font** switches between them. DejaVu Sans is always the fallback, so missing
+glyphs in another face still draw. The covered scripts are whatever the face
+provides: DejaVu covers Latin, Greek, Cyrillic, Armenian, Hebrew and most text
+symbols (♪ ♫ ☺ ☻ ♥ ✓, arrows, math, box drawing, dingbats). CJK works if a
+subset CJK TTF is dropped into `fonts/`. Arabic, Indic and Thai need shaping and
+bidi, which the renderer does not do.
+
+`Stream.srt` is UTF-8 on current Jellyfin; if a server returns an older
+Windows-1251 SRT, the parser detects the invalid UTF-8 and transcodes it.
+Inline colors are read from ASS `{\c&HBBGGRR&}` / `{\1c...}` tags and SRT
+`<font color="#RRGGBB">`, because Jellyfin keeps both in its SRT output.
+Colors defined only in an ASS style table are not in that output, so those
+lines use the normal subtitle color. Bitmap formats and complex scripts stay
+on the server burn-in path when the local face cannot draw them.
 
 Local rendering needs a concrete track. Choose a subtitle language on the detail
 page (or set Preferred subtitles to that language); *Off* sends no subtitles, and

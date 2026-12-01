@@ -571,6 +571,41 @@ static void test_subtitles(void)
     CHECK_STR(pf_subtitle_active(&st, 1500, 0), "Hi & bye");
     pf_subtitle_free(&st);
 
+    {
+        const char *colored =
+            "1\n"
+            "00:00:01,000 --> 00:00:03,000\n"
+            "{\\c&H0000FF&}red{\\c} white\n"
+            "<font color=\"#00ff00\">green</font>\n\n";
+        CHECK_INT(pf_subtitle_parse(&st, colored, strlen(colored)), PF_OK);
+        CHECK_STR(pf_subtitle_active(&st, 2000, 0), "red white\ngreen");
+        CHECK(st.style != NULL);
+        CHECK_INT(st.palette_count, 3);
+        CHECK_INT(st.palette[1], 0xF800);     /* red */
+        CHECK_INT(st.palette[2], 0x07E0);     /* green */
+        CHECK_INT(st.style[0], 1);            /* "red" */
+        CHECK_INT(st.style[3], 0);            /* default after {\c} */
+        CHECK_INT(st.style[10], 2);           /* "green" */
+        pf_subtitle_free(&st);
+    }
+    {
+        /* Windows-1251 SRT, as older Jellyfin versions could return it. */
+        const char cp1251[] =
+            "1\n00:00:01,000 --> 00:00:03,000\n"
+            "\xCF\xF0\xE8\xE2\xE5\xF2\n\n";
+        CHECK_INT(pf_subtitle_parse(&st, cp1251, sizeof(cp1251) - 1), PF_OK);
+        CHECK_STR(pf_subtitle_active(&st, 2000, 0), "Привет");
+        pf_subtitle_free(&st);
+    }
+    {
+        const char *notes =
+            "1\n00:00:01,000 --> 00:00:03,000\n"
+            "\xE2\x99\xAA \xE2\x99\xAB \xE2\x98\xBA\n\n";
+        CHECK_INT(pf_subtitle_parse(&st, notes, strlen(notes)), PF_OK);
+        CHECK_STR(pf_subtitle_active(&st, 2000, 0), "♪ ♫ ☺");
+        pf_subtitle_free(&st);
+    }
+
     CHECK_INT(pf_subtitle_parse(&st, "no cues here", 12), PF_E_PARSE);
     CHECK_INT(st.count, 0);
     pf_subtitle_free(&st);
@@ -602,10 +637,11 @@ static void test_cyrillic(void)
     const char *privet = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";
     CHECK(text_width(privet, 1) > 0);
     CHECK(text_width(privet, 2) > text_width(privet, 1));
-    CHECK(font_cyr_glyphs[0x10].advance > 0);   /* U+0410 А */
-    CHECK(font_cyr_glyphs[0x40].advance > 0);   /* U+0440 р */
-    CHECK_INT(font_cell(0x2605), 9);            /* star still maps to extras */
-    CHECK_INT(font_cell(0x2603), '?');          /* missing glyph fallback */
+    CHECK(font_has_glyph(0x0410));               /* А */
+    CHECK(font_has_glyph(0x0440));               /* р */
+    CHECK(font_has_glyph(0x266A));               /* musical note */
+    CHECK(font_has_glyph(0x263A));               /* white smiling face */
+    CHECK(font_has_glyph(0x2605));               /* black star */
 }
 
 static void test_json(void)
