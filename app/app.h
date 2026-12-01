@@ -193,6 +193,9 @@ typedef struct App {
     char video_err[API_ERR_MAX];
 
     PfPlaybackReport report;
+    /* Copy of the last report plus the live position, kept by the main loop so
+     * the suspend hook can send a stop without touching player state. */
+    PfPlaybackReport suspend_report;
     int  report_active;
     int  report_started;
     uint32_t report_seq;

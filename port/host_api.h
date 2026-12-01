@@ -9,7 +9,9 @@
 void host_input_set_held(uint32_t mask);
 void host_input_tap(PfKey key);
 void host_input_analog(int x, int y);
-void host_suspend_simulate(void);
+void host_suspend_simulate(void);        /* the console woke up */
+void host_suspend_before(void);          /* what the PSP power callback does */
+void host_set_exit_saved_hook(void (*fn)(void *), void *ctx);
 
 /* Writes the last presented frame as a binary PPM (P6). */
 int  host_gfx_capture_ppm(const char *path);

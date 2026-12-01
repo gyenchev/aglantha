@@ -58,7 +58,22 @@ const char *port_data_dir(void) { return g_data_dir[0] ? g_data_dir : "run"; }
 const char *port_cache_dir(void) { return g_cache_dir[0] ? g_cache_dir : "run/cache"; }
 void port_exit_request(void) { g_exit = 1; }
 int port_exit_requested(void) { return g_exit; }
-void port_exit_saved(void) {}
+
+/* The PSP may end the process the moment this returns; the hook lets a test
+ * check that everything that had to be flushed already was. */
+static void (*g_exit_saved_hook)(void *);
+static void *g_exit_saved_ctx;
+
+void host_set_exit_saved_hook(void (*fn)(void *), void *ctx)
+{
+    g_exit_saved_hook = fn;
+    g_exit_saved_ctx = ctx;
+}
+
+void port_exit_saved(void)
+{
+    if (g_exit_saved_hook) g_exit_saved_hook(g_exit_saved_ctx);
+}
 int port_wants_quit(void)
 {
     if (g_quit) { g_quit = 0; return 1; }
@@ -66,6 +81,20 @@ int port_wants_quit(void)
 }
 int port_on_psp(void) { return 0; }
 
+static PortSuspendHook g_suspend_hook;
+static void *g_suspend_ctx;
+
+void port_set_suspend_hook(PortSuspendHook fn, void *ctx)
+{
+    g_suspend_hook = fn;
+    g_suspend_ctx = ctx;
+}
+
+/* Host-side stand-in for the PSP power callback's PSP_POWER_CB_SUSPENDING. */
+void host_suspend_before(void)
+{
+    if (g_suspend_hook) g_suspend_hook(g_suspend_ctx);
+}
 void host_suspend_simulate(void) { g_suspend = 1; }
 int port_suspend_resumed(void)
 {
