@@ -254,11 +254,12 @@ session; revoke or delete the device in Jellyfin's dashboard when done.
 - bumps the **minor** version (`X.Y.Z` -> `X.(Y+1).0`) with `tools/set_version.sh`,
   which updates every tracked place the version appears (`base/base.h`,
   `docs/API.md`) and fails if a new one shows up,
-- builds `make -C psp` (the image needs `$PSPDEV/bin` on `PATH`),
+- builds `make psp` (EBOOT plus `build/aglantha-psp.zip`; the image needs
+  `$PSPDEV/bin` on `PATH` and the `zip` package),
 - opens a release PR, merges it (branch protection allows merges, not direct
   pushes), tags the merge commit `v<version>` and publishes a release whose
   notes list every commit since the previous tag plus short install steps,
-- attaches `EBOOT.PBP` as the release asset.
+- attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`.
 
 The job runs with the repository's `GITHUB_TOKEN`; the repository setting
 *Allow GitHub Actions to create and approve pull requests* is enabled for it.
