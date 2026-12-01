@@ -236,6 +236,10 @@ maps them to U+E000..U+E00B.
 - run `make test` after changes; integration skips cleanly without credentials
 - never commit `.jellyfin`, `run/`, logs, caches, `EBOOT.PBP` or build output
 
+The 2026-12 code audit and the staged cleanup plan are in
+[`MAINTAINABILITY-AUDIT.md`](MAINTAINABILITY-AUDIT.md) and
+[`MAINTAINABILITY-PLAN.md`](MAINTAINABILITY-PLAN.md).
+
 ## Integration test device
 
 The optional integration test (`test_integration`) signs in to whatever

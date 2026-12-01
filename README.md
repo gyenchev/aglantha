@@ -85,6 +85,8 @@ the commit and publishes the release with both attached.
 | [`docs/API.md`](docs/API.md) | Jellyfin endpoints and device profile |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | host simulator, fake server, PSPLink, releases |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | measured results and known gaps |
+| [`docs/MAINTAINABILITY-AUDIT.md`](docs/MAINTAINABILITY-AUDIT.md) | code audit: defects, duplication, performance, build/CI |
+| [`docs/MAINTAINABILITY-PLAN.md`](docs/MAINTAINABILITY-PLAN.md) | target layout, shared-library plan, phased refactor |
 | [`docs/HARDWARE-CHECKLIST.md`](docs/HARDWARE-CHECKLIST.md) | device checklist |
 
 ## Known limitations
