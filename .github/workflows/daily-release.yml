@@ -148,7 +148,7 @@ jobs:
             echo
             echo "**Updating from an earlier version**"
             echo
-            echo "Extract the new zip over the same folder (or copy \`EBOOT.PBP\` and \`fonts/\`). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
+            echo "Extract the new zip at the memory stick root again (or copy \`EBOOT.PBP\` and the \`fonts/\` folder into \`PSP/GAME/AGLANTHA\`). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
             echo
             echo "The bare \`EBOOT.PBP\` is also attached; it is only useful when \`fonts/\` is already installed."
             echo
