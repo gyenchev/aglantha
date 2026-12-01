@@ -80,6 +80,7 @@ static TestCase g_tests[] = {
     { "library", test_library_nav },
     { "detailnav", test_detail_nav },
     { "playerosd", test_player_osd },
+    { "nettoast", test_network_toast },
     { "app", test_app },
     { "integration", test_integration },
     { "wg", test_wg },

@@ -407,6 +407,29 @@ static void test_player_osd(void)
     CHECK_INT(a.video_osd, 1);
 }
 
+/* Reconnection notices stay off the picture while playback is active. */
+static void test_network_toast(void)
+{
+    static App a;
+    memset(&a, 0, sizeof(a));
+
+    a.net_down = 1;
+    a.video_state = 2;
+    app_signal_network_ok(&a);
+    CHECK_INT(a.net_down, 0);
+    CHECK_INT(a.toast[0], 0);
+
+    a.net_down = 1;
+    a.video_state = 1;
+    app_signal_network_ok(&a);
+    CHECK_INT(a.toast[0], 0);
+
+    a.net_down = 1;
+    a.video_state = 0;
+    app_signal_network_ok(&a);
+    CHECK_STR(a.toast, "Network reconnected");
+}
+
 static void test_app(void)
 {
     static App app;
