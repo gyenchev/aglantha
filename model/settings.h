@@ -117,6 +117,11 @@ const char *settings_sub_render_name(int mode);
 const char *settings_sub_size_name(int size);
 const char *settings_sub_pos_name(int pos);
 
+/* Subtitle rows are conditional: track choices need a preferred language, and
+ * the local style only applies while the device draws the subtitles. */
+int settings_subs_enabled(const Settings *s);
+int settings_sub_style_shown(const Settings *s);
+
 /* Volume boost choices, shared by the settings page and the player deck. */
 #define PF_AUDIO_BOOST_COUNT 7
 extern const int pf_audio_boost_steps[PF_AUDIO_BOOST_COUNT];
