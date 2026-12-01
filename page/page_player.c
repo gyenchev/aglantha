@@ -400,8 +400,6 @@ static int panel_row_visible(const App *a, int row)
 {
     if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
         switch (row) {
-        case SROW_TRACK:
-            return settings_subs_enabled(&a->cfg);
         case SROW_SIZE:
         case SROW_POS:
         case SROW_OUTLINE:
@@ -409,7 +407,7 @@ static int panel_row_visible(const App *a, int row)
         case SROW_DELAY:
         case SROW_RESET:
             return settings_sub_style_shown(&a->cfg);
-        default: /* SROW_RENDER is always available */
+        default: /* Track and Render are always available */
             return 1;
         }
     }

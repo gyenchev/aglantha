@@ -298,15 +298,14 @@ static void test_player_osd(void)
     CHECK_INT(a.sub_local_active, 0);
     CHECK_INT(app_player_active_sub(&a), -1);
     CHECK_INT(a.video_pending_sub_set, 0);
-    /* Subtitles off hides the track selector, but the local style rows stay
-     * while subtitles are rendered on the device. */
-    CHECK_INT(a.video_panel_focus, 1);   /* Render */
+    /* The track selector stays available so subtitles can be turned back on. */
+    CHECK_INT(a.video_panel_focus, 0);   /* Track */
     page_player_input(&a, PFK_CIRCLE);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
     CHECK_INT(a.video_osd, 1);
 
-    /* Subtitle style rows are live, and Reset restores defaults. */
-    pf_strlcpy(a.cfg.sub_lang, "eng", sizeof(a.cfg.sub_lang));
+    /* Style rows stay available with local render, even while the preferred
+     * subtitle language is Off. */
     a.video_pending_sub_set = 0;
     a.video_osd_sel = PF_OSD_SUBS;
     page_player_input(&a, PFK_CROSS);

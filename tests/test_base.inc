@@ -525,13 +525,8 @@ static void test_settings(void)
     CHECK_STR(settings_boost_name(6), "+6 dB");
     CHECK_STR(settings_boost_name(18), "+18 dB");
 
-    /* The local style follows the render mode, not the preferred language. */
-    pf_strlcpy(t.sub_lang, "off", sizeof(t.sub_lang));
+    /* The local style follows the render mode. */
     t.sub_render = PF_SUB_RENDER_LOCAL;
-    CHECK_INT(settings_subs_enabled(&t), 0);
-    CHECK_INT(settings_sub_style_shown(&t), 1);
-    pf_strlcpy(t.sub_lang, "eng", sizeof(t.sub_lang));
-    CHECK_INT(settings_subs_enabled(&t), 1);
     CHECK_INT(settings_sub_style_shown(&t), 1);
     t.sub_render = PF_SUB_RENDER_SERVER;
     CHECK_INT(settings_sub_style_shown(&t), 0);

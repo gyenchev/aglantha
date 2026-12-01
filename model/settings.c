@@ -4,8 +4,6 @@
 #include "base/log.h"
 #include "port/port.h"
 
-#include <strings.h>
-
 void settings_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -287,11 +285,6 @@ const char *settings_sub_pos_name(int pos)
     case PF_SUB_POS_TOP:    return "Top";
     default:                return "Bottom";
     }
-}
-
-int settings_subs_enabled(const Settings *s)
-{
-    return s && strcasecmp(s->sub_lang, "off") != 0;
 }
 
 int settings_sub_style_shown(const Settings *s)
