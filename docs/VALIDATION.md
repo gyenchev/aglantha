@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-25 test groups, 2507 checks, 0 failures
+26 test groups, 2550 checks, 0 failures
 ```
 
 Covered:

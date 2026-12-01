@@ -35,6 +35,7 @@ void settings_defaults(Settings *s)
     s->audio_boost_db = 0;
     s->autoplay_next = 0;
     s->ui_size = 0;
+    s->ui_font[0] = 0;
     s->vpn_enabled = 0;
     s->network_profile = 0;
     pf_strlcpy(s->audio_lang, "", sizeof(s->audio_lang));
@@ -106,6 +107,7 @@ PfResult settings_load(Settings *s, const char *path)
     s->audio_boost_db -= s->audio_boost_db % 3;
     s->autoplay_next = pf_prefs_get_int(&p, "autoplay_next", s->autoplay_next);
     s->ui_size = pf_prefs_get_int(&p, "ui_size", s->ui_size);
+    pf_strlcpy(s->ui_font, pf_prefs_get(&p, "ui_font", ""), sizeof(s->ui_font));
     s->vpn_enabled = pf_prefs_get_int(&p, "vpn_enabled", s->vpn_enabled);
     s->network_profile = pf_prefs_get_int(&p, "network_profile", s->network_profile);
     if (s->network_profile < 0 || s->network_profile > 8) s->network_profile = 0;
@@ -203,6 +205,7 @@ PfResult settings_save(Settings *s, const char *path)
     pf_prefs_set_int(&p, "audio_boost_db", s->audio_boost_db);
     pf_prefs_set_int(&p, "autoplay_next", s->autoplay_next);
     pf_prefs_set_int(&p, "ui_size", s->ui_size);
+    pf_prefs_set(&p, "ui_font", s->ui_font);
     pf_prefs_set_int(&p, "vpn_enabled", s->vpn_enabled);
     pf_prefs_set_int(&p, "network_profile", s->network_profile);
     pf_prefs_set(&p, "audio_lang", s->audio_lang);

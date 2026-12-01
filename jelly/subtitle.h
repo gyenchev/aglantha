@@ -20,6 +20,11 @@ typedef struct PfSubtitle {
     char    *text;
     uint32_t text_len;
     uint32_t text_cap;
+    /* Optional per-byte palette index into `palette` (0 = theme color).
+     * Allocated only when the SRT text actually carries a color tag. */
+    uint8_t *style;
+    uint16_t palette[16];
+    int      palette_count;
 } PfSubtitle;
 
 void pf_subtitle_init(PfSubtitle *st);

@@ -51,10 +51,11 @@ Tests pick a per-process port automatically; set `AGLANTHA_FAKE_PORT` to overrid
 ```sh
 export PSPDEV="$HOME/pspdev"
 export PATH="$PSPDEV/bin:$PATH"
-make -C psp
+make psp      # psp/EBOOT.PBP + build/aglantha-psp.zip
 ```
 
-Install by copying `psp/EBOOT.PBP` to `ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP`.
+Install by extracting `build/aglantha-psp.zip` at the root of the memory stick;
+the zip includes `PSP/GAME/AGLANTHA/EBOOT.PBP` and the `fonts/` folder.
 PPSSPP on macOS uses `~/.config/ppsspp/PSP` as the memory stick.
 
 ## Real PSP test through PSPLINK
@@ -191,19 +192,30 @@ At frame ~900 the app copies the draw buffer through the GE into RAM, writes
 it is never enabled by default. The same seam exists on the host
 (`port_debug_capture`).
 
-## Font atlas and art
+## Fonts and art
+
+Text is rasterized at runtime by FreeType into two A8 glyph atlases (16 px and
+32 px cells) at the exact size the screen uses (`view/font.c`). The faces live
+in `third_party/fonts/` and are packaged by `make dist`; no generated font C
+files are committed. The zip is the install artifact:
+
+```sh
+export PATH="$HOME/pspdev/bin:$PATH"
+make psp          # EBOOT + build/aglantha-psp.zip
+```
+
+Extract the zip at the root of the memory stick. `tools/deploy_psp.sh` copies
+the EBOOT and the fonts to a mounted card.
 
 ```sh
 python3 -m venv ~/.venv-aglantha
 ~/.venv-aglantha/bin/pip install pillow
-~/.venv-aglantha/bin/python tools/bake_font.py   # view/font_data.c + view/font_cyr_data.c
 ~/.venv-aglantha/bin/python tools/bake_icons.py  # view/icon_data.c (18px button art)
 ~/.venv-aglantha/bin/python tools/bake_art.py    # psp/icon0.png, psp/pic1.png
 ```
 
-The TTF and license are in `third_party/fonts/`. The generated atlases are
-committed so the normal build needs no Python. Button icons are separate 32x32
-texture cells drawn at 18x18; `view/buttons.h` maps them to U+E000..U+E00B.
+Button icons are separate 32x32 texture cells drawn at 18x18; `view/buttons.h`
+maps them to U+E000..U+E00B.
 
 ## Adding a page
 

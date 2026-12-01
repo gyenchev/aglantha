@@ -8,6 +8,7 @@
 #include "model/settings.h"
 #include "base/mem.h"
 #include "port/port.h"
+#include "view/font.h"
 
 #include <stdlib.h>
 
@@ -96,6 +97,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "port_init failed\n");
         return 2;
     }
+    font_init();
     for (i = 0; i < PF_ARRAY_LEN(g_tests); i++) {
         if (g_filter && !strstr(g_tests[i].name, argv[1])) continue;
         g_current = g_tests[i].name;

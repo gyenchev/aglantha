@@ -930,6 +930,7 @@ static void draw_subtitles(App *a, const Theme *t)
     static const int ox[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
     static const int oy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
     const char *text;
+    const uint8_t *style = NULL;
     int un, ud, num = 1, den = 1;
     int maxw, line_h, lines, bh, y, bw, i, thick;
 
@@ -940,6 +941,8 @@ static void draw_subtitles(App *a, const Theme *t)
                               app_video_position_ticks(a) / 10000,
                               a->cfg.sub_delay_ms);
     if (!text || !text[0]) return;
+    if (a->subtitle.style && text >= a->subtitle.text)
+        style = a->subtitle.style + (text - a->subtitle.text);
 
     switch (a->cfg.sub_size) {
     case PF_SUB_SIZE_SMALL: num = 3; den = 4; break;
@@ -986,7 +989,8 @@ static void draw_subtitles(App *a, const Theme *t)
             text_draw_wrapped_center(ox[i] * thick, y + oy[i] * thick,
                                      PORT_SCREEN_W, 1, 0x0000, text, 4);
     }
-    text_draw_wrapped_center(0, y, PORT_SCREEN_W, 1, t->text, text, 4);
+    text_draw_wrapped_center_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
+                                    style, a->subtitle.palette, 4);
     text_set_scale(un, ud);
 }
 

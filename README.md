@@ -31,14 +31,15 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **25 groups, 2507 checks, 0 failures**.
+`make test` reports **26 groups, 2550 checks, 0 failures**.
 
 ## Install
 
-1. Download `EBOOT.PBP` from a release, or build it yourself (below).
+1. Download `aglantha-psp.zip` from a release, or build it yourself (below).
 2. Connect the PSP over USB (Settings → USB Connection) or use a card reader.
-3. Copy the file to `ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP`, creating the `AGLANTHA`
-   folder if needed.
+3. Extract the zip at the root of the memory stick. It contains
+   `PSP/GAME/AGLANTHA/EBOOT.PBP` and the `fonts/` folder the text renderer
+   needs; keep them together.
 4. On the PSP: **Game → Memory Stick → Aglantha**.
 5. On first run, enter the server address, user and password and press Square
    to sign in — or drop a `jellyfin.txt` next to the EBOOT first (see
@@ -48,19 +49,22 @@ Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). An optional
 `wireguard.conf` in the same folder enables remote access
 ([`docs/WIREGUARD.md`](docs/WIREGUARD.md)). `settings.txt`, its sealed
 `settings.txt.secrets` and the poster cache also live there, so replacing only
-the EBOOT keeps them.
+the EBOOT keeps them. `fonts/` is replaceable: drop in other `.ttf`/`.otf`
+faces and pick one in Settings → System → Font.
 
 ## Building instructions
 
 - PSP-1000/2000/3000 with custom firmware; WPA2 needs ARK-4 or newer.
 - [pspdev](https://github.com/pspdev/pspdev) with `psp-config` on `PATH`.
 - A C99 compiler and `make` for the host tests; Python 3 for the fake server.
-  On macOS, Homebrew `jpeg` lets the host simulator show real posters.
+  On macOS, Homebrew `jpeg` lets the host simulator show real posters and
+  Homebrew `freetype`/`pkg-config` provide text rasterization (pspdev includes
+  FreeType for the PSP build).
 
 ```sh
 make test        # host unit + fake-server tests (real-server part is optional)
 make sim         # host simulator: build/aglantha-sim
-make psp         # PSP build: psp/EBOOT.PBP
+make psp         # PSP build: psp/EBOOT.PBP + build/aglantha-psp.zip
 ```
 
 ## Releases
@@ -101,8 +105,12 @@ EBOOT attached.
 - **Monocypher** — BSD-2-Clause, see `third_party/monocypher/LICENCE.md`.
   X25519, ChaCha20-Poly1305 and BLAKE2b.
 - **DejaVu Sans** — Bitstream Vera / DejaVu license, see
-  `third_party/fonts/DejaVu-LICENSE.txt`. `view/font_data.c` and
-  `view/font_cyr_data.c` are baked from it.
+  `third_party/fonts/DejaVu-LICENSE.txt`. Runtime text rendering.
+- **Noto Sans** — SIL OFL 1.1, see `third_party/fonts/NotoSans-LICENSE.txt`.
+- **Roboto** — Apache 2.0, see `third_party/fonts/Roboto-LICENSE.txt`.
+- **Open Sans** — SIL OFL 1.1, see `third_party/fonts/OpenSans-LICENSE.txt`.
+- **FreeType** — FTL / GPLv2, build-time dependency (bundled with pspdev and
+  available from Homebrew on the host). Glyph rasterization.
 - **pspdev / PSPSDK** — BSD-licensed toolchain, build-time dependency.
 - **libjpeg** — host simulator only; not part of the EBOOT.
 - **Jellyfin** is a separate project; this client only uses its public HTTP API

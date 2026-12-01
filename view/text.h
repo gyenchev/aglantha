@@ -27,6 +27,13 @@ int  text_draw_wrapped_from(int x, int y, int w, int scale, uint16_t color,
 /* Wrapped text with every line centred inside [x, x+w]. */
 int  text_draw_wrapped_center(int x, int y, int w, int scale, uint16_t color,
                               const char *s, int max_lines);
+/* Same, with one palette index per text byte (0 = the default color). */
+int  text_draw_wrapped_center_styled(int x, int y, int w, int scale,
+                                     uint16_t color, const char *s,
+                                     const uint8_t *style,
+                                     const uint16_t *palette, int max_lines);
+/* Rasterizes every glyph in `s` now, so playback does not hitch later. */
+void text_prewarm(const char *s);
 /* Number of wrapped lines the text needs at that width. */
 int  text_wrap_count(int w, int scale, const char *s);
 void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale);

@@ -27,40 +27,22 @@ static int text_scale(int value, int scale)
     return (v + g_scale_den / 2) / g_scale_den;
 }
 
-void font_bind_texture(void)
+/* Pixel height to rasterize at for the current text scale. */
+static int font_px(int scale)
 {
-    port_tex_upload(PORT_TEX_FONT, font_atlas_pixels, FONT_ATLAS_W, FONT_ATLAS_H,
-                    PORT_FMT_RGBA8888);
-    port_tex_upload(PORT_TEX_FONT_CYR, font_cyr_atlas_pixels, FONT_ATLAS_W,
-                    FONT_ATLAS_H, PORT_FMT_RGBA8888);
+    int v = (FONT_PIXEL_H * scale * g_scale_num + g_scale_den / 2) /
+            g_scale_den;
+    if (v < 7) v = 7;
+    if (v > 32) v = 32;
+    return v;
 }
 
-int font_cell(uint32_t cp)
-{
-    int i;
-    if (cp >= 32 && cp < 256) return (int)cp;
-    for (i = 0; i < font_extra_count; i++)
-        if (font_extra_glyphs[i].codepoint == cp) return font_extra_glyphs[i].cell;
-    return '?';
-}
-
-int font_advance(uint32_t cp)
-{
-    int cell = font_cell(cp);
-    int adv = font_glyphs[cell].advance;
-    return adv > 0 ? adv : 4;
-}
-
-static int glyph_advance(uint32_t cp)
+static int icon_advance_q8(uint32_t cp, int scale)
 {
     int icon = ui_icon_index(cp);
-    if (icon >= 0)
-        return icon == 6 || icon == 7 ? 25 : UI_ICON_ADVANCE;
-    if (cp >= FONT_CYR_FIRST && cp <= FONT_CYR_LAST) {
-        int adv = font_cyr_glyphs[cp - FONT_CYR_FIRST].advance;
-        return adv > 0 ? adv : 4;
-    }
-    return font_advance(cp);
+    int adv = icon == 6 || icon == 7 ? 25 : UI_ICON_ADVANCE;
+    (void)cp;
+    return text_scale(adv, scale) * 256;
 }
 
 static uint32_t utf8_next(const char **sp)
@@ -92,18 +74,30 @@ static uint32_t utf8_next(const char **sp)
     return '?';
 }
 
+static int glyph_advance_q8(uint32_t cp, int px)
+{
+    FontGlyph g;
+    if (font_glyph(cp, px, &g)) return g.adv_q8;
+    if (font_glyph('?', px, &g)) return g.adv_q8;
+    return 4 * 256;
+}
+
 int text_width_n(const char *s, size_t n, int scale)
 {
-    int w = 0;
+    long long w_q8 = 0;
     size_t used = 0;
+    int px = font_px(scale);
     if (!s) return 0;
     while (*s && used < n) {
         const char *before = s;
         uint32_t cp = utf8_next(&s);
         used += (size_t)(s - before);
-        w += text_scale(glyph_advance(cp), scale);
+        if (ui_icon_index(cp) >= 0)
+            w_q8 += icon_advance_q8(cp, scale);
+        else
+            w_q8 += glyph_advance_q8(cp, px);
     }
-    return w;
+    return (int)((w_q8 + 128) >> 8);
 }
 
 int text_width(const char *s, int scale)
@@ -121,18 +115,29 @@ int text_wrap_line_height(int scale)
     return text_scale(FONT_LINE_H - 4, scale);
 }
 
-static void glyph_quad(PortQuad *q, int x, int y, int scale, int cell, uint16_t color)
+static uint16_t atlas_u(int px)
 {
-    int col = cell % FONT_COLS;
-    int row = cell / FONT_COLS;
-    q->x = (int16_t)x;
-    q->y = (int16_t)y;
-    q->w = (int16_t)text_scale(FONT_CELL_SIZE, scale);
-    q->h = (int16_t)text_scale(FONT_CELL_SIZE, scale);
-    q->u0 = (uint16_t)(col * 4096);
-    q->v0 = (uint16_t)(row * 4096);
-    q->u1 = (uint16_t)(q->u0 + 4095);
-    q->v1 = (uint16_t)(q->v0 + 4095);
+    long v = (long)px * 65536 / FONT_ATLAS_W;
+    return (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+}
+
+static uint16_t atlas_v(int px)
+{
+    long v = (long)px * 65536 / FONT_ATLAS_H;
+    return (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+}
+
+static void glyph_quad(PortQuad *q, int x, int y, const FontGlyph *g,
+                       uint16_t color)
+{
+    q->x = (int16_t)(x + g->x0);
+    q->y = (int16_t)(y + g->y0);
+    q->w = (int16_t)g->w;
+    q->h = (int16_t)g->h;
+    q->u0 = atlas_u(g->u);
+    q->v0 = atlas_v(g->v);
+    q->u1 = atlas_u(g->u + g->w);
+    q->v1 = atlas_v(g->v + g->h);
     q->color = color;
     q->alpha = 255;
 }
@@ -160,70 +165,90 @@ static void icon_quad(PortQuad *q, int x, int y, int scale, int icon,
 }
 
 static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
-                       uint16_t color, int max_w)
+                       uint16_t color, int max_w,
+                       const uint8_t *style, const uint16_t *palette)
 {
     PortQuad quads[128];
     int count = 0;
-    int batch_tex = PORT_TEX_FONT;
-    int pen = x;
+    int batch = -1;   /* 0 = small atlas, 1 = large atlas */
+    long long pen_q8 = (long long)x << 8;
     size_t used = 0;
     int limit = max_w > 0 ? max_w : 0;
+    int px = font_px(scale);
+    int baseline = y + font_ascent(px);
+    const char *start = s;
     if (!s) return x;
     while (*s && used < n) {
         const char *before = s;
         uint32_t cp = utf8_next(&s);
         int icon = ui_icon_index(cp);
-        int adv = text_scale(glyph_advance(cp), scale);
+        int adv_q8;
+        size_t off = (size_t)(before - start);
         used += (size_t)(s - before);
-        if (limit && pen + adv - x > limit) break;
         if (icon >= 0) {
             PortQuad q;
+            adv_q8 = icon_advance_q8(cp, scale);
+            if (limit && (int)(pen_q8 >> 8) + ((adv_q8 + 128) >> 8) - x > limit)
+                break;
             if (count) {
-                port_draw_quads(batch_tex, quads, count);
+                port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
+                                quads, count);
                 count = 0;
+                batch = -1;
             }
-            icon_quad(&q, pen, y, scale, icon, color);
+            icon_quad(&q, (int)(pen_q8 >> 8), y, scale, icon, color);
             port_draw_quads(PORT_TEX_ICONS, &q, 1);
-            batch_tex = PORT_TEX_FONT;
         } else {
-            int cell, tex;
-            if (cp >= FONT_CYR_FIRST && cp <= FONT_CYR_LAST) {
-                cell = (int)(cp - FONT_CYR_FIRST);
-                tex = PORT_TEX_FONT_CYR;
-            } else {
-                cell = font_cell(cp);
-                tex = PORT_TEX_FONT;
+            FontGlyph g;
+            if (!font_glyph(cp, px, &g) && !font_glyph('?', px, &g)) {
+                pen_q8 += 4 * 256;
+                continue;
             }
-            if (count && tex != batch_tex) {
-                port_draw_quads(batch_tex, quads, count);
-                count = 0;
+            adv_q8 = g.adv_q8;
+            if (limit && (int)(pen_q8 >> 8) + ((adv_q8 + 128) >> 8) - x > limit)
+                break;
+            if (g.w > 0 && g.h > 0) {
+                uint16_t gc = color;
+                if (style && palette) {
+                    uint8_t si = style[off];
+                    if (si) gc = palette[si];
+                }
+                if (count && batch != g.large) {
+                    port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
+                                    quads, count);
+                    count = 0;
+                }
+                if (count >= (int)PF_ARRAY_LEN(quads)) {
+                    port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
+                                    quads, count);
+                    count = 0;
+                }
+                batch = g.large;
+                glyph_quad(&quads[count++], (int)(pen_q8 >> 8), baseline,
+                           &g, gc);
             }
-            if (count >= (int)PF_ARRAY_LEN(quads)) {
-                port_draw_quads(batch_tex, quads, count);
-                count = 0;
-            }
-            if (!count) batch_tex = tex;
-            glyph_quad(&quads[count++], pen, y, scale, cell, color);
         }
-        pen += adv;
+        pen_q8 += adv_q8;
     }
-    if (count) port_draw_quads(batch_tex, quads, count);
-    return pen;
+    if (count)
+        port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
+                        quads, count);
+    return (int)((pen_q8 + 128) >> 8);
 }
 
 int text_draw(int x, int y, const char *s, int scale, uint16_t color)
 {
-    return draw_text_n(x, y, s, (size_t)-1, scale, color, 0);
+    return draw_text_n(x, y, s, (size_t)-1, scale, color, 0, NULL, NULL);
 }
 
 int text_draw_max(int x, int y, const char *s, int scale, uint16_t color, int max_w)
 {
     int w = text_width(s, scale);
-    if (w <= max_w) return draw_text_n(x, y, s, (size_t)-1, scale, color, 0);
+    if (w <= max_w) return draw_text_n(x, y, s, (size_t)-1, scale, color, 0, NULL, NULL);
     {
         char tmp[256];
         text_ellipsize(tmp, sizeof(tmp), s, max_w, scale);
-        return draw_text_n(x, y, tmp, (size_t)-1, scale, color, 0);
+        return draw_text_n(x, y, tmp, (size_t)-1, scale, color, 0, NULL, NULL);
     }
 }
 
@@ -235,7 +260,8 @@ void text_draw_center(int x, int y, int w, const char *s, int scale, uint16_t co
 
 void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale)
 {
-    int ell_w = text_scale(font_advance(0x2026), scale);
+    int px = font_px(scale);
+    int ell_w = font_advance(0x2026, px);
     int budget;
     const char *s = src;
     size_t out = 0;
@@ -248,7 +274,9 @@ void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale
     while (*s && out + 5 < cap) {
         const char *before = s;
         uint32_t cp = utf8_next(&s);
-        int adv = text_scale(glyph_advance(cp), scale);
+        int adv = (ui_icon_index(cp) >= 0
+                  ? (icon_advance_q8(cp, scale) + 128) >> 8
+                  : (glyph_advance_q8(cp, px) + 128) >> 8);
         if (text_width_n(dst, out, scale) + adv > budget) { s = before; break; }
         {
             size_t n = (size_t)(s - before);
@@ -266,11 +294,13 @@ void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale
 }
 
 static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
-                        const char *s, int first_line, int max_lines,
+                        const char *s, const uint8_t *style,
+                        const uint16_t *palette, int first_line, int max_lines,
                         int draw, int center)
 {
     int total = 0, drawn = 0;
     int line_h = text_wrap_line_height(scale);
+    int px = font_px(scale);
     const char *p = s;
     if (!s || w <= 0) return 0;
 
@@ -279,16 +309,18 @@ static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
         const char *last_space = NULL;
         const char *last_fit = NULL;
         const char *q = p;
-        int width = 0;
+        long long width_q8 = 0;
         size_t n;
 
         while (*q) {
             const char *before = q;
             uint32_t cp = utf8_next(&q);
             if (cp == '\n') break;
-            width += text_scale(glyph_advance(cp), scale);
+            width_q8 += ui_icon_index(cp) >= 0
+                      ? icon_advance_q8(cp, scale)
+                      : glyph_advance_q8(cp, px);
             if (cp == ' ') last_space = q;
-            if (width <= w) {
+            if (width_q8 <= (long long)w << 8) {
                 last_fit = q;
             } else {
                 if (last_space && last_space > line_start) q = last_space;
@@ -313,7 +345,8 @@ static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
                         lx += (w - lw) / 2;
                     }
                     draw_text_n(lx, y + drawn * line_h, line_start, n, scale,
-                                color, w);
+                                color, w, style ? style + (line_start - s) : NULL,
+                                palette);
                 }
                 drawn++;
             }
@@ -335,20 +368,47 @@ int text_draw_wrapped(int x, int y, int w, int scale, uint16_t color,
 int text_draw_wrapped_from(int x, int y, int w, int scale, uint16_t color,
                            const char *s, int first_line, int max_lines)
 {
-    int drawn = wrapped_walk(x, y, w, scale, color, s, first_line, max_lines, 1, 0);
+    int drawn = wrapped_walk(x, y, w, scale, color, s, NULL, NULL,
+                             first_line, max_lines, 1, 0);
     return drawn * text_wrap_line_height(scale);
 }
 
 int text_wrap_count(int w, int scale, const char *s)
 {
-    return wrapped_walk(0, 0, w, scale, 0, s, 0, 0, 0, 0);
+    return wrapped_walk(0, 0, w, scale, 0, s, NULL, NULL, 0, 0, 0, 0);
 }
 
 int text_draw_wrapped_center(int x, int y, int w, int scale, uint16_t color,
                              const char *s, int max_lines)
 {
-    int drawn = wrapped_walk(x, y, w, scale, color, s, 0, max_lines, 1, 1);
+    int drawn = wrapped_walk(x, y, w, scale, color, s, NULL, NULL,
+                             0, max_lines, 1, 1);
     return drawn * text_wrap_line_height(scale);
+}
+
+int text_draw_wrapped_center_styled(int x, int y, int w, int scale,
+                                    uint16_t color, const char *s,
+                                    const uint8_t *style,
+                                    const uint16_t *palette, int max_lines)
+{
+    int drawn = wrapped_walk(x, y, w, scale, color, s, style, palette,
+                             0, max_lines, 1, 1);
+    return drawn * text_wrap_line_height(scale);
+}
+
+void text_prewarm(const char *s)
+{
+    const char *p = s;
+    FontGlyph g;
+    int px = font_px(1);
+    if (!s) return;
+    while (*p) {
+        uint32_t cp;
+        if (font_cache_full()) break;
+        cp = utf8_next(&p);
+        if (ui_icon_index(cp) >= 0) continue;
+        font_glyph(cp, px, &g);
+    }
 }
 
 void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,

@@ -19,6 +19,7 @@ enum {
     SR_DEVICE,
     SR_THEME,
     SR_UI_SIZE,
+    SR_FONT,
     SR_HOME_LIBS,
     SR_HOME_RESUME,
     SR_HOME_NEXTUP,
@@ -74,8 +75,8 @@ static const int tab_playback_rows[] = {
     SR_SUB_OUTLINE, SR_SUB_BG, SR_SUB_DELAY
 };
 static const int tab_system_rows[] = {
-    SR_THEME, SR_UI_SIZE, SR_CPU, SR_LOGGING, SR_CACHE, SR_CLEAR_CACHE,
-    SR_DIAG, SR_QUIT
+    SR_THEME, SR_UI_SIZE, SR_FONT, SR_CPU, SR_LOGGING, SR_CACHE,
+    SR_CLEAR_CACHE, SR_DIAG, SR_QUIT
 };
 
 typedef struct SettingsTab {
@@ -233,6 +234,67 @@ static int find_int_index(const int *values, int count, int value)
     return 0;
 }
 
+#define FONT_PICK_MAX 12
+
+static char g_font_files[FONT_PICK_MAX][64];
+static int  g_font_files_count;
+
+static int font_file_name(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 4) return 0;
+    return !strcmp(name + n - 4, ".ttf") || !strcmp(name + n - 4, ".TTF") ||
+           !strcmp(name + n - 4, ".otf") || !strcmp(name + n - 4, ".OTF");
+}
+
+static void font_pick_cb(const char *name, void *ctx)
+{
+    (void)ctx;
+    /* The default face has its own row; listing the same file twice is noise. */
+    if (!strcmp(name, font_default_name())) return;
+    if (g_font_files_count >= FONT_PICK_MAX || !font_file_name(name)) return;
+    pf_strlcpy(g_font_files[g_font_files_count], name, 64);
+    g_font_files_count++;
+}
+
+static void font_label(const char *file, char *out, size_t cap)
+{
+    size_t n, i;
+    if (!file || !file[0]) {
+        pf_strlcpy(out, "DejaVu Sans", cap);
+        return;
+    }
+    pf_strlcpy(out, file, cap);
+    n = strlen(out);
+    if (n > 4) {
+        i = n - 4;
+        if (out[i] == '.' &&
+            (out[i + 1] == 't' || out[i + 1] == 'T') &&
+            (out[i + 2] == 't' || out[i + 2] == 'T') &&
+            (out[i + 3] == 'f' || out[i + 3] == 'F'))
+            out[i] = 0;
+    }
+    for (i = 0; out[i]; i++)
+        if (out[i] == '-' || out[i] == '_') out[i] = ' ';
+}
+
+static void settings_scan_fonts(void)
+{
+    char dir[320];
+    g_font_files_count = 0;
+    snprintf(dir, sizeof(dir), "%s/fonts", port_data_dir());
+    port_fs_list_dir(dir, font_pick_cb, NULL);
+}
+
+static int settings_font_index(const App *a)
+{
+    int i;
+    if (!a->cfg.ui_font[0]) return 0;
+    for (i = 0; i < g_font_files_count; i++)
+        if (!strcmp(g_font_files[i], a->cfg.ui_font)) return i + 1;
+    return 0;
+}
+
 /* Enumerated rows are drawn as a slider and adjusted with left/right. */
 static int settings_slider(const App *a, int row, int *steps, int *index)
 {
@@ -243,6 +305,10 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         return 1;
     case SR_UI_SIZE:
         *steps = 3; *index = a->cfg.ui_size; return 1;
+    case SR_FONT:
+        *steps = g_font_files_count + 1;
+        *index = settings_font_index(a);
+        return 1;
     case SR_HOME_LIBS:
         *steps = 2; *index = a->cfg.home_libraries ? 1 : 0; return 1;
     case SR_HOME_RESUME:
@@ -402,6 +468,11 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         pf_strlcpy(value, a->cfg.ui_size >= 2 ? "Extra small" :
                           (a->cfg.ui_size == 1 ? "Small" : "Default"), vcap);
         break;
+    case SR_FONT:
+        pf_strlcpy(label, "Font", lcap);
+        if (a->cfg.ui_font[0]) font_label(a->cfg.ui_font, value, vcap);
+        else pf_strlcpy(value, "DejaVu Sans", vcap);
+        break;
     case SR_HOME_LIBS:
         pf_strlcpy(label, "Home: libraries", lcap);
         pf_strlcpy(value, a->cfg.home_libraries ? "Shown" : "Hidden", vcap);
@@ -529,6 +600,25 @@ static int settings_is_cycle(int row)
            row == SR_VPN;
 }
 
+static void settings_apply_font(App *a, int index)
+{
+    int steps = g_font_files_count + 1;
+    if (steps < 1) steps = 1;
+    if (index < 0 || index >= steps) index = 0;
+    if (index == 0) {
+        a->cfg.ui_font[0] = 0;
+        font_select("");
+    } else {
+        pf_strlcpy(a->cfg.ui_font, g_font_files[index - 1],
+                   sizeof(a->cfg.ui_font));
+        if (font_select(a->cfg.ui_font) != 0) {
+            a->cfg.ui_font[0] = 0;
+            font_select("");
+            app_toast(a, "Font unavailable", 1);
+        }
+    }
+}
+
 static void settings_cycle(App *a, int row, int dir)
 {
     int i;
@@ -539,6 +629,11 @@ static void settings_cycle(App *a, int row, int dir)
     case SR_UI_SIZE:
         cycle_index(&a->cfg.ui_size, 3, dir);
         app_apply_ui_scale(a);
+        break;
+    case SR_FONT:
+        i = settings_font_index(a);
+        i = (i + dir + g_font_files_count + 1) % (g_font_files_count + 1);
+        settings_apply_font(a, i);
         break;
     case SR_HOME_LIBS: a->cfg.home_libraries = !a->cfg.home_libraries; break;
     case SR_HOME_RESUME: a->cfg.home_resume = !a->cfg.home_resume; break;
@@ -701,6 +796,7 @@ static void settings_activate(App *a, int row)
 void page_settings_enter(App *a)
 {
     Page *p = app_page(a);
+    settings_scan_fonts();
     a->settings_scroll = 0;
     a->settings_tab_from = a->settings_tab;
     a->settings_tab_at = 0;
