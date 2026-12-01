@@ -354,20 +354,48 @@ void ui_empty(const Theme *t, int x, int y, int w, int h, const char *title,
     if (sub) text_draw_center(x, ty + 34, w, sub, 1, t->text_dim);
 }
 
+/* Half-width of the jellyfish bell, one row per entry (r = 30). */
+static const uint8_t g_bell_half[30] = {
+     7, 10, 13, 14, 16, 18, 19, 20, 21, 22,
+    23, 24, 24, 25, 25, 26, 27, 27, 27, 28,
+    28, 28, 29, 29, 29, 29, 29, 29, 29, 30
+};
+
 void ui_loading(const Theme *t, int x, int y, int w, int h, const char *label,
                 int frame)
 {
-    int i;
-    ui_panel(t, x, y, w, h, t->bg_alt, t->panel);
-    for (i = 0; i < 6; i++) {
-        int px = x + 18 + (i % 3) * (w / 3);
-        int py = y + 30 + (i / 3) * 90;
-        port_rect(px, py, 66, 88, t->panel);
-        port_rect(px + 4, py + 92, 58, 6, t->panel_hi);
-        if ((i + frame / 10) % 3 == 0) port_rect(px, py, 66, 88, t->panel_hi);
+    int cx = x + w / 2;
+    int top = y + h / 2 - 46;
+    int i, k;
+    for (i = 0; i < 30; i++) {
+        int half = g_bell_half[i];
+        port_rect(cx - half, top + i, half * 2, 1, t->accent);
     }
-    ui_spinner(t, x + w / 2, y + h - 24, frame);
-    text_draw_center(x, y + h - 44, w, label ? label : "Loading...", 1, t->text_dim);
+    port_rect(cx - 30, top + 30, 60, 1, t->accent_dim);
+    /* Five tentacles, tips drifting with a slow triangle wave. */
+    for (k = -2; k <= 2; k++) {
+        int phase = ((frame / 8) + k * 4 + 16) % 16;
+        int sway = phase < 8 ? phase - 4 : 12 - phase;
+        for (i = 0; i < 13; i++) {
+            int dx = sway * i / 24;
+            port_rect(cx + k * 10 + dx, top + 31 + i * 2, 2, 2, t->accent);
+        }
+    }
+    text_draw_center(x, top + 68, w, label ? label : "Loading...", 1,
+                     t->text_dim);
+    {
+        int bw = 200;
+        int bx = cx - bw / 2;
+        int by = top + 88;
+        int seg = 56;
+        int travel = bw - seg;
+        int pos = (int)((unsigned)frame * 3u % (unsigned)(travel * 2));
+        if (pos > travel) pos = travel * 2 - pos;
+        ui_round_rect(bx, by, bw, 4, 2, t->bar_bg);
+        ui_round_rect(bx + pos, by, seg, 4, 2, t->accent);
+        port_rect(bx + pos + seg - 12, by, 12, 4,
+                  ui_mix(t->accent, 0xFFFF, 1, 3));
+    }
 }
 
 void ui_error(const Theme *t, int x, int y, int w, int h, const char *title,

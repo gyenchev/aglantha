@@ -75,7 +75,7 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
       Cross applies, Circle closes
 - [ ] Track selection persists after restart
 - [ ] Empty library and empty filter show the empty state
-- [ ] Slow server shows the loading skeleton and stays responsive
+- [ ] Slow server shows the loading screen and stays responsive
 - [x] Pressing Play opens the player and starts the stream
 - [ ] After Play → back, the resume point reflects the reported position and the
   item is only marked played when Jellyfin's threshold is reached

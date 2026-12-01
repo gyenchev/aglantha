@@ -177,6 +177,7 @@ void page_home_draw(App *a)
         ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
                    a->auth_state == LOADING ? "Signing in to Jellyfin..." :
                                               "Loading your library...", (int)a->frame_no);
+        a->loading_shown = 1;
         ui_footer2(t, UI_BTN_SELECT " Settings", UI_BTN_CIRCLE " Stay");
         return;
     }
@@ -195,6 +196,7 @@ void page_home_draw(App *a)
         if (a->home_state == LOADING) {
             ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
                        "Loading...", (int)a->frame_no);
+            a->loading_shown = 1;
         } else {
             ui_empty(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
                      "Nothing to show yet",

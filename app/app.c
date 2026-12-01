@@ -2566,6 +2566,7 @@ void app_frame(App *a, const PortInput *in)
         ui_background(t, frame);
         ui_status_vpn(a->vpn_enabled ? (a->vpn_up ? 2 : (a->vpn_error ? 3 : 1)) : 0);
         p = app_page(a);
+        a->loading_shown = 0;
         if (p) {
             switch (p->id) {
             case PAGE_HOME: page_home_draw(a); break;
@@ -2597,7 +2598,7 @@ void app_frame(App *a, const PortInput *in)
             else if (a->net_down)
                 ui_offline(t);
         }
-        if (a->auth_state == LOADING) {
+        if (a->auth_state == LOADING && !a->loading_shown) {
             int w = 220;
             int y = PORT_SCREEN_H - UI_FOOTER_H - 28;
             ui_panel(t, (PORT_SCREEN_W - w) / 2, y, w, 22,
