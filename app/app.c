@@ -297,13 +297,21 @@ void app_apply_settings(App *a, int clear_auth)
     if (a->worker) nw_set_config(a->worker, &a->cfg, clear_auth);
 }
 
+/* Playback owns the picture, so connection notices are skipped while it runs;
+ * the player already shows a link-lost mark when the network drops. */
+static int app_playback_active(const App *a)
+{
+    return a->video_state == 1 || a->video_state == 2;
+}
+
 void app_signal_network_ok(App *a)
 {
     a->had_network = 1;
     if (a->net_down) {
         a->net_down = 0;
         pf_logf("net: connection restored");
-        app_toast(a, "Network reconnected", 0);
+        if (!app_playback_active(a))
+            app_toast(a, "Network reconnected", 0);
     }
 }
 
@@ -2120,7 +2128,8 @@ static void app_net_poll(App *a)
         }
     } else if (a->net_down && port_net_state() == PORT_NET_CONNECTED) {
         a->net_down = 0;
-        app_toast(a, "Network reconnected", 0);
+        if (!app_playback_active(a))
+            app_toast(a, "Network reconnected", 0);
         app_retry_current(a);
     }
     /* Idle PSP links drop after tens of seconds without traffic.  Streaming
