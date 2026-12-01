@@ -71,8 +71,8 @@ make psp         # PSP build: psp/EBOOT.PBP + build/aglantha-psp.zip
 
 [Releases](https://github.com/gyenchev/aglantha/releases) are produced by the
 daily GitHub Actions workflow: when `main` has new commits it bumps the minor
-version, builds `EBOOT.PBP`, tags the commit and publishes the release with the
-EBOOT attached.
+version, builds `aglantha-psp.zip` (EBOOT plus `fonts/`) and `EBOOT.PBP`, tags
+the commit and publishes the release with both attached.
 
 ## Documentation
 
