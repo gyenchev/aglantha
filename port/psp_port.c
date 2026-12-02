@@ -589,9 +589,12 @@ int port_on_psp(void) { return 1; }
 int port_update_launch(const char *staged_path)
 {
     struct SceKernelLoadExecVSHParam vsh;
+    const char *colon;
     int rc;
 
-    if (!staged_path || staged_path[0] != '/') {
+    colon = staged_path ? strchr(staged_path, ':') : NULL;
+    if (!staged_path || !staged_path[0] ||
+        (staged_path[0] != '/' && (!colon || colon[1] != '/'))) {
         pf_logf("update: refusing a non-absolute staged path");
         return PF_E_ARG;
     }
