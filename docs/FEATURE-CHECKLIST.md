@@ -22,7 +22,7 @@ individual variants only when you want part of a feature. Add notes inline.
 
 | PR | Branch | Scope | Status |
 |---|---|---|---|
-| Music | `feature/music` | MUS-1 … MUS-10 | 🚧 |
+| Music | `feature/music` | MUS-1 … MUS-10 | 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) |
 | Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
 | Global search | `feature/global-search` | DIS-1 | 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
@@ -38,31 +38,31 @@ video playback inside PPSSPP.
 
 ## 1. Music and audio
 
-- [X] **MUS-1 Music library browsing** — Artist → album → track pages for `music` libraries. `L`, High — ☐
+- [X] **MUS-1 Music library browsing** — Artist → album → track pages for `music` libraries. `L`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] Artist grid and artist detail (albums, top tracks)
   - [X] Album grid, album detail with disc/track numbers
   - [X] Track list with duration, play count, favourite
   - [X] Album/artist primary and backdrop artwork
-- [X] **MUS-2 Audio-only playback** — Play tracks without a video stream. `M`, High — ☐
+- [X] **MUS-2 Audio-only playback** — Play tracks without a video stream. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (MP3 path; other codecs via server MP3 transcode)
   - [X] MP3/AAC direct play where the server allows it
   - [X] Server transcode fallback for FLAC/Opus/other codecs
   - [X] Now-playing bar on every page
   - [X] Next/previous track, pause, seek
-- [X] **MUS-3 Audio queue and shuffle** — Queue tracks/albums/playlists. `M`, High — ☐
+- [X] **MUS-3 Audio queue and shuffle** — Queue tracks/albums/playlists. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] Play album / play artist / play all
   - [X] Shuffle all, repeat one, repeat all
   - [X] Reorder queue and remove items
-- [X] **MUS-4 Server playlists** — Real Jellyfin playlists. `M`, High — ☐
+- [X] **MUS-4 Server playlists** — Real Jellyfin playlists. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] List playlists and open a playlist
   - [X] Create playlist, rename, delete
   - [X] Add/remove current item to a playlist
   - [X] Playlist artwork
-- [X] **MUS-5 Instant mix / radio** — Jellyfin's `/Items/{id}/InstantMix`. `S`, Med — ☐
-- [X] **MUS-6 Lyrics** — Fetch and display timed or plain lyrics. `M`, Low — ☐
-- [X] **MUS-7 Background audio** — Keep playing while browsing or with the screen off. `L`, Med — ☐
-- [X] **MUS-8 Audiobooks and podcasts** — Audio libraries with resume and chapters. `L`, Med — ☐
-- [X] **MUS-9 Theme music** — Play an item's theme song on detail pages. `M`, Low — ☐
-- [X] **MUS-10 Gapless / crossfade playback** — Avoid silence between tracks. `L`, Low — ☐
+- [X] **MUS-5 Instant mix / radio** — Jellyfin's `/Items/{id}/InstantMix`. `S`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-6 Lyrics** — Fetch and display timed or plain lyrics. `M`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-7 Background audio** — Keep playing while browsing or with the screen off. `L`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (browsing background only; screen-off impossible)
+- [X] **MUS-8 Audiobooks and podcasts** — Audio libraries with resume and chapters. `L`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (book/podcast libraries + resume; podcast specifics pending)
+- [X] **MUS-9 Theme music** — Play an item's theme song on detail pages. `M`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-10 Gapless / crossfade playback** — Avoid silence between tracks. `L`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (gapless queue start; no crossfade)
 
 ## 2. Other media types
 
