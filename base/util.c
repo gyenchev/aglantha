@@ -2,7 +2,6 @@
 #include "base/base.h"
 
 #include <ctype.h>
-#include <limits.h>
 #include <stdlib.h>
 
 const char *pf_result_str(PfResult r)
@@ -202,92 +201,6 @@ int pf_format_size(char *buf, size_t cap, unsigned long long bytes)
     return snprintf(buf, cap, "%llu B", bytes);
 }
 
-static int url_safe(unsigned char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
-}
-
-size_t pf_url_encode(char *dst, size_t cap, const char *src)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    size_t n = 0;
-    if (!src) src = "";
-    if (!dst || cap == 0) return 0;
-    for (; *src; src++) {
-        unsigned char c = (unsigned char)*src;
-        if (url_safe(c)) {
-            if (n + 1 >= cap) break;
-            dst[n++] = (char)c;
-        } else {
-            if (n + 3 >= cap) break;
-            dst[n++] = '%';
-            dst[n++] = hex[c >> 4];
-            dst[n++] = hex[c & 15];
-        }
-    }
-    dst[n] = 0;
-    return n;
-}
-
-int pf_url_add(char *buf, size_t cap, const char *key, const char *value)
-{
-    size_t n = strlen(buf);
-    char enc[512];
-    int need_sep;
-    if (n >= cap) return PF_E_ARG;
-    need_sep = strchr(buf, '?') != NULL;
-    pf_url_encode(enc, sizeof(enc), value ? value : "");
-    return snprintf(buf + n, cap - n, "%c%s=%s", need_sep ? '&' : '?', key, enc) >= 0
-               ? PF_OK
-               : PF_E_ARG;
-}
-
-int pf_url_add_int(char *buf, size_t cap, const char *key, long long value)
-{
-    char tmp[32];
-    snprintf(tmp, sizeof(tmp), "%lld", value);
-    return pf_url_add(buf, cap, key, tmp);
-}
-
-/* Reads the value of a query parameter as an int.  The key only counts at a
- * parameter boundary ('?' or '&'), so "XSubtitleStreamIndex" is not a match.
- * Returns def when the parameter is absent, empty, not a plain number, or
- * outside the int range. */
-int pf_url_get_int(const char *url, const char *key, int def)
-{
-    const char *p;
-    size_t klen;
-    if (!url || !key || !key[0]) return def;
-    klen = strlen(key);
-    for (p = url; *p; p++) {
-        const char *v;
-        unsigned long long acc = 0;
-        unsigned long long limit;
-        int neg = 0, digits = 0, overflow = 0;
-        if (p != url && p[-1] != '?' && p[-1] != '&') continue;
-        if (strncmp(p, key, klen) != 0 || p[klen] != '=') continue;
-        v = p + klen + 1;
-        if (*v == '+' || *v == '-') {
-            neg = (*v == '-');
-            v++;
-        }
-        limit = (unsigned long long)INT_MAX + (neg ? 1u : 0u);
-        for (; *v >= '0' && *v <= '9'; v++) {
-            unsigned int d = (unsigned int)(*v - '0');
-            if (acc > (limit - d) / 10u) {
-                overflow = 1;
-                break;
-            }
-            acc = acc * 10u + d;
-            digits++;
-        }
-        if (overflow || !digits || (*v != 0 && *v != '&')) return def;
-        return neg ? (int)(-(long long)acc) : (int)acc;
-    }
-    return def;
-}
-
 int pf_pcm_gain(int16_t *pcm, size_t samples, int gain_q8)
 {
     size_t i;
@@ -307,18 +220,4 @@ int pf_pcm_gain(int16_t *pcm, size_t samples, int gain_q8)
         pcm[i] = (int16_t)s;
     }
     return clipped;
-}
-
-uint32_t pf_crc32(uint32_t seed, const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = ~seed;
-    size_t i;
-    int k;
-    for (i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (k = 0; k < 8; k++)
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-    return ~crc;
 }
