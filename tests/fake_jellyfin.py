@@ -578,7 +578,10 @@ class Handler(BaseHTTPRequestHandler):
             elif types and "Playlist" in types:
                 ids = list(STATE.playlists.keys())
             elif parent:
-                if recursive:
+                if search:
+                    ids = [i for i in ITEMS
+                           if ITEMS[i].get("ParentId") == parent]
+                elif recursive:
                     ids = []
 
                     def walk(pid):
@@ -587,9 +590,6 @@ class Handler(BaseHTTPRequestHandler):
                             walk(child)
 
                     walk(parent)
-                elif search:
-                    ids = [i for i in ITEMS
-                           if ITEMS[i].get("ParentId") == parent]
                 else:
                     ids = list(CHILDREN.get(parent, []))
             elif search:
@@ -624,6 +624,41 @@ class Handler(BaseHTTPRequestHandler):
             start = int(qs.get("StartIndex", ["0"])[0])
             limit = int(qs.get("Limit", ["48"])[0])
             self.send_json(query_result([item_json(x) for x in ids], start, limit))
+            return
+        if path.startswith("/Playlists/") and path.endswith("/Items"):
+            playlist_id = path.split("/")[2]
+            if playlist_id not in STATE.playlists:
+                self.send_json({"error": "no playlist"}, 404)
+                return
+            entries = []
+            for n, item_id in enumerate(STATE.playlists[playlist_id]):
+                node = item_json(item_id)
+                node["PlaylistItemId"] = "entry-%s-%d" % (playlist_id, n)
+                entries.append(node)
+            self.send_json(query_result(entries))
+            return
+        if path.startswith("/Items/") and path.endswith("/InstantMix"):
+            seed = path.split("/")[2]
+            mix = ["t1", "t4", "t2", "t5", "t3"]
+            if ITEMS.get(seed, {}).get("MediaType") == "Audio":
+                mix = [seed] + [i for i in mix if i != seed]
+            limit = int(qs.get("Limit", ["32"])[0])
+            self.send_json(query_result([item_json(x) for x in mix[:limit]]))
+            return
+        if path.startswith("/Audio/") and path.endswith("/Lyrics"):
+            self.send_json({"Lyrics": [
+                {"Text": "The first snow on the harbour wall", "Start": 10000000},
+                {"Text": "and the boats asleep below", "Start": 50000000},
+                {"Text": "we kept the lantern burning", "Start": 90000000},
+                {"Text": "for the ones still out in the snow", "Start": 130000000},
+            ]})
+            return
+        if path.startswith("/Items/") and path.endswith("/ThemeMedia"):
+            self.send_json({"ThemeSongs": [item_json("theme-aurora")],
+                            "ThemeVideos": []})
+            return
+        if path.startswith("/Audio/") and ("/stream" in path):
+            self.send_bytes(AUDIO, "audio/mpeg")
             return
         if path.startswith(f"/Users/{uid}/Items/"):
             item_id = path.split("/")[-1]

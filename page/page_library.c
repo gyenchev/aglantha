@@ -323,7 +323,7 @@ void page_library_start(App *a)
     } else if (p->music_tab == MUSIC_TAB_PLAYLISTS) {
         app_begin_edit(a, APP_EDIT_PLAYLIST);
     } else {
-        app_begin_edit(a, APP_EDIT_SEARCH);
+        app_open_search(a);
     }
 }
 
