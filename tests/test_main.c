@@ -132,6 +132,9 @@ int main(int argc, char **argv)
         g_tests[i].fn();
         passed++;
     }
+    /* Tests that enter the UI allocate host textures through port_tex_upload;
+     * release them once for the whole run so LeakSanitizer sees a clean exit. */
+    port_gfx_shutdown();
     font_shutdown();
     port_shutdown();
     printf("\n%u test groups, %d checks, %d failure(s)\n", passed, g_checks, g_failures);
