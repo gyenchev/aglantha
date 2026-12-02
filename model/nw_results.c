@@ -44,6 +44,8 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     out->running = w->running;
     out->jobs_done = w->jobs_done;
     out->pending = w->job_count;
+    out->bw_running = w->bw_running;
+    out->bw_progress = w->bw_progress;
     out->cache_entries = 0;
     out->cache_hits = out->cache_misses = 0;
     out->cache_bytes = out->cache_max = 0;
@@ -166,6 +168,30 @@ void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
     }
     w->subtitle_ready = 1;
     nw_unlock(w);
+}
+
+void nw_post_bandwidth(NetWorker *w, const NwBandwidthEvent *ev)
+{
+    nw_lock(w);
+    w->bw = *ev;
+    w->bw_ready = 1;
+    w->bw_running = 0;
+    w->bw_progress = ev->ok ? 100 : 0;
+    nw_unlock(w);
+}
+
+int nw_take_bandwidth(NetWorker *w, NwBandwidthEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->bw_ready) {
+        *out = w->bw;
+        w->bw_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
 }
 
 int nw_take_home(NetWorker *w, int *req, HomeData *out)

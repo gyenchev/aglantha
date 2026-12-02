@@ -11,7 +11,8 @@
 /* Confirm overlay action ids (app_dialogs.c / app_input.c). */
 enum {
     APP_CONFIRM_NONE = 0,
-    APP_CONFIRM_NETCONF
+    APP_CONFIRM_NETCONF,
+    APP_CONFIRM_BANDWIDTH
 };
 
 /* app_requests.c — worker result handlers, called once per frame. */
@@ -19,6 +20,7 @@ void app_take_home(App *a);
 void app_take_list(App *a);
 void app_take_detail(App *a);
 void app_take_play_next(App *a);
+void app_take_bandwidth(App *a);
 void app_take_mark(App *a);
 void app_take_errors(App *a);
 
@@ -46,6 +48,7 @@ int  app_player_fetch_sub(App *a, int index);
 void app_take_images(App *a);
 
 /* app_dialogs.c */
+void app_confirm_open(App *a, int action, const char *title, const char *msg);
 void app_confirm_draw(App *a, const Theme *t);
 void app_confirm_action(App *a);
 void app_poll_osk(App *a);

@@ -26,6 +26,8 @@ BACKDROP = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgY
 
 SERVER_NAME = "Test Jellyfin"
 SERVER_VERSION = "10.9.9"
+# Used by the bounded-download fallback when a server has no BitrateTest.
+FALLBACK_BLOB = bytes(range(256)) * 4096  # 1 MiB
 SUBTITLE = (b"1\n"
             b"00:00:01,000 --> 00:00:03,000\n"
             b"Hello from the server\n"
@@ -47,6 +49,10 @@ class State:
         self.favorites = {}
         self.resume = {"m1": 1800000000, "e1": 300000000}
         self.delay_ms = 0
+        self.bw_delay_ms = 0
+        self.bw_requests = 0
+        self.bw_bytes = 0
+        self.downloads = 0
         self.mode = "normal"
         self.playing = 0
         self.progress = 0
@@ -192,7 +198,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # The client only reads a prefix of the fallback asset.
+            pass
 
     def send_empty(self, status=204):
         self.send_response(status)
@@ -274,6 +284,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"requests": STATE.requests, "auths": STATE.auths,
                                 "auth_failures": STATE.auth_failures,
                                 "marks": STATE.marks,
+                                "bw_requests": STATE.bw_requests,
+                                "bw_bytes": STATE.bw_bytes,
+                                "downloads": STATE.downloads,
                                 "playing": STATE.playing,
                                 "progress": STATE.progress,
                                 "stopped": STATE.stopped,
@@ -350,6 +363,36 @@ class Handler(BaseHTTPRequestHandler):
         uid = self.authed_user()
         if not uid:
             self.send_json({"error": "Unauthorized"}, 401)
+            return
+
+        if path == "/Playback/BitrateTest":
+            if STATE.mode == "no-bitrate":
+                self.send_json({"error": "no bitrate endpoint"}, 404)
+                return
+            if STATE.mode == "bitrate-error":
+                self.send_json({"error": "transcoder busy"}, 500)
+                return
+            size = int(qs.get("Size", qs.get("size", ["102400"]))[0])
+            size = max(1, min(size, 100_000_000))
+            with STATE.lock:
+                delay = STATE.bw_delay_ms
+                STATE.bw_requests += 1
+                STATE.bw_bytes += size
+            if delay:
+                time.sleep(delay / 1000.0)
+            # Deterministic bytes so the client can verify the full body.
+            data = (b"0123456789abcdef" * ((size + 15) // 16))[:size]
+            self.send_bytes(data, "application/octet-stream")
+            return
+
+        if path.startswith("/Items/") and path.endswith("/Download"):
+            item_id = path.split("/")[2]
+            if item_id not in ITEMS:
+                self.send_json({"error": "no item"}, 404)
+                return
+            with STATE.lock:
+                STATE.downloads += 1
+            self.send_bytes(FALLBACK_BLOB, "application/octet-stream")
             return
 
         if path == f"/Users/{uid}/Views":
@@ -523,9 +566,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=18096)
     ap.add_argument("--mode", default="normal")
+    ap.add_argument("--bw-delay-ms", type=int, default=0,
+                    help="delay each BitrateTest response (UI screenshots)")
     args = ap.parse_args()
     os.makedirs(DATA_DIR, exist_ok=True)
     STATE.mode = args.mode
+    STATE.bw_delay_ms = max(0, args.bw_delay_ms)
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print("fake jellyfin on %d (%s)" % (args.port, args.mode), flush=True)

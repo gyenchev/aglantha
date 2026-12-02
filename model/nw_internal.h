@@ -32,6 +32,9 @@
 #define NW_STREAM_START_MS  3000
 #define NW_SEGMENT_RETRY_MS 250
 #define NW_SUBTEXT_CAP (256 * 1024)
+#define NW_BW_SAMPLE_BYTES (512 * 1024)
+#define NW_BW_SAMPLES 3
+#define NW_BW_TIMEOUT_MS 12000
 
 #define NJ_AUTH NW_JOB_AUTH
 #define NJ_HOME NW_JOB_HOME
@@ -50,6 +53,7 @@
 #define NJ_REPORT NW_JOB_REPORT
 #define NJ_PING NW_JOB_PING
 #define NJ_BROWSE NW_JOB_BROWSE
+#define NJ_BANDWIDTH NW_JOB_BANDWIDTH
 
 typedef struct NetJob {
     int  kind;
@@ -154,6 +158,10 @@ struct NetWorker {
     int session_ready;
     NwVpnTestEvent vpn_test;
     int vpn_test_ready;
+    NwBandwidthEvent bw;
+    int bw_ready;
+    int bw_running;
+    int bw_progress;
 
     int jobs_done;
     uint32_t last_put_ms;
@@ -212,6 +220,7 @@ void nw_job_playback(NetWorker *w, NetJob *j);
 void nw_job_subtitle(NetWorker *w, NetJob *j);
 void nw_job_mark(NetWorker *w, NetJob *j);
 void nw_job_ping(NetWorker *w);
+void nw_job_bandwidth(NetWorker *w, NetJob *j);
 
 /* nw_image.c */
 void nw_job_image(NetWorker *w, NetJob *j);
@@ -225,6 +234,7 @@ void nw_post_mark(NetWorker *w, int req, const char *id, int favorite,
                   int value, int ok, const char *err);
 void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
                       size_t len, const char *err);
+void nw_post_bandwidth(NetWorker *w, const NwBandwidthEvent *ev);
 
 /* nw_report.c */
 void nw_drain_reports(NetWorker *w);

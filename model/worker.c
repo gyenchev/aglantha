@@ -107,6 +107,7 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_SUBTITLE: nw_job_subtitle(w, j); break;
     case NJ_STREAM: nw_job_stream(w, j); break;
     case NJ_PING: nw_job_ping(w); break;
+    case NJ_BANDWIDTH: nw_job_bandwidth(w, j); break;
     case NJ_VPN_TEST: nw_job_vpn_test(w, j); break;
     case NJ_BROWSE: nw_job_browse(w); break;
     case NJ_IMAGE: nw_job_image(w, j); break;

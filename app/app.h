@@ -29,6 +29,13 @@ enum {
     PF_OSD_PANEL_INFO
 };
 
+enum {
+    APP_BW_IDLE = 0,
+    APP_BW_RUNNING,
+    APP_BW_DONE,
+    APP_BW_FAILED
+};
+
 typedef enum {
     PAGE_NONE = 0,
     PAGE_CONNECT,
@@ -245,6 +252,15 @@ typedef struct App {
     int  vpn_test_req;
     char vpn_test_msg[160];
 
+    int  bw_state;          /* APP_BW_* */
+    int  bw_req;
+    int  bw_kbps;
+    int  bw_suggested_kbps;
+    int  bw_quality;
+    int  bw_fallback;
+    int  bw_via_vpn;
+    char bw_msg[API_ERR_MAX];
+
     int  osk_active;
     int  osk_target;
     char osk_out[256];
@@ -322,6 +338,11 @@ void     app_mark(App *a, const Item *item, int favorite, int value);
 void     app_go_connect(App *a, const char *msg);
 void     app_retry_current(App *a);
 void     app_settings_changed(App *a);
+/* Settings -> Network bandwidth test; refuses while a stream is running. */
+void     app_start_bandwidth(App *a);
+void     app_apply_bandwidth(App *a);
+/* Asks before replacing the Playback bitrate with the measured suggestion. */
+void     app_confirm_bandwidth(App *a);
 
 enum {
     APP_EDIT_HOST = 1,

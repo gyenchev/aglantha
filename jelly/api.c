@@ -822,6 +822,80 @@ PfResult api_fetch_path(ApiCtx *ctx, const char *path, uint8_t *out, size_t cap,
     return fetch_path(ctx, path, out, cap, out_len, 0, NULL, err, errcap);
 }
 
+PfResult api_bandwidth_test(ApiCtx *ctx, const char *fallback_item_id,
+                            int size, uint8_t *out, size_t cap,
+                            size_t *out_len, int *fallback_used,
+                            char *err, size_t errcap)
+{
+    char api_path[300], path[600];
+    size_t len = 0;
+    PfResult r;
+    int status;
+
+    if (fallback_used) *fallback_used = 0;
+    if (!ctx || !out || size <= 0 || (size_t)size > cap || !err) return PF_E_ARG;
+    if (out_len) *out_len = 0;
+
+    /* Jellyfin's MediaInfoController: GET Playback/BitrateTest?size=N returns
+     * N random bytes.  The documented default is 102400 and the server caps a
+     * request at 100,000,000 bytes. */
+    snprintf(api_path, sizeof(api_path), "/Playback/BitrateTest?Size=%d", size);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    r = api_request(ctx, "GET", path, NULL, NULL, 0, 1, 1,
+                    out, cap, &len, err, errcap);
+    status = ctx->last_http;
+    if (r == PF_OK) {
+        if (out_len) *out_len = len;
+        return PF_OK;
+    }
+
+    if (status == 404 || status == 405) {
+        /* Servers without the endpoint still expose a bounded item download.
+         * Only the first `cap` bytes are read, so even a remux is a finite
+         * sample rather than a full download. */
+        if (!fallback_item_id || !fallback_item_id[0]) {
+            snprintf(err, errcap,
+                     "Server has no bandwidth test endpoint (HTTP %d)", status);
+            return PF_E_UNSUPPORTED;
+        }
+        snprintf(api_path, sizeof(api_path), "/Items/%s/Download",
+                 fallback_item_id);
+        pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+        len = 0;
+        r = fetch_path(ctx, path, out, cap, &len, 1, NULL, err, errcap);
+        status = ctx->last_http;
+        if (r == PF_OK) {
+            if (fallback_used) *fallback_used = 1;
+            if (out_len) *out_len = len;
+            return PF_OK;
+        }
+        if (r == PF_E_NOTFOUND || status == 404) {
+            snprintf(err, errcap,
+                     "Server has no bandwidth test endpoint or downloadable item");
+            return PF_E_UNSUPPORTED;
+        }
+    }
+
+    if (status == 401 || status == 403) {
+        snprintf(err, errcap, "Session expired. Sign in again.");
+        return PF_E_AUTH;
+    }
+    if (status >= 500) {
+        snprintf(err, errcap, "Jellyfin server error (%d)", status);
+    } else if (r == PF_E_TIMEOUT) {
+        snprintf(err, errcap,
+                 "Bandwidth test timed out. The link may be too slow or the server is busy.");
+    } else if (r == PF_E_NET) {
+        snprintf(err, errcap,
+                 "Network error during the bandwidth test. Check Wi-Fi or the VPN.");
+    } else if (r == PF_E_MEM) {
+        snprintf(err, errcap, "Bandwidth test response was too large");
+    } else if (!err[0]) {
+        snprintf(err, errcap, "%s", pf_result_str(r));
+    }
+    return r;
+}
+
 PfResult api_fetch_path_prefix(ApiCtx *ctx, const char *path, uint8_t *out,
                                size_t cap, size_t *out_len, int *truncated,
                                char *err, size_t errcap)

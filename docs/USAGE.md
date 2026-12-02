@@ -57,7 +57,7 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 | Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter. Start: text search. L/R: jump a screen |
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season |
 | Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, volume boost, buffer/cache, seek repeat, playback info and Apply & restart. Square: subtitles on/off. Circle: close the panel, then the deck, then leave the player |
-| Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open. Circle: back |
+| Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open (on Bandwidth test: run, then apply the suggestion). Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
 The analog nub works with a dead zone and repeat; the D-pad always works.

@@ -97,6 +97,15 @@ PfResult api_set_played(ApiCtx *ctx, const char *item_id, int played,
                         MarkResult *out, char *err, size_t errcap);
 PfResult api_set_favorite(ApiCtx *ctx, const char *item_id, int favorite,
                           MarkResult *out, char *err, size_t errcap);
+/* Downloads `size` bytes from Jellyfin's Playback/BitrateTest endpoint.  When
+ * an older/other server has no such endpoint, falls back to a bounded fetch of
+ * `fallback_item_id`'s Download endpoint and sets `fallback_used`.  `cap` must
+ * be at least `size`. */
+PfResult api_bandwidth_test(ApiCtx *ctx, const char *fallback_item_id,
+                            int size, uint8_t *out, size_t cap,
+                            size_t *out_len, int *fallback_used,
+                            char *err, size_t errcap);
+
 /* GET a server path (playlist, init segment, media segment) into memory. */
 PfResult api_fetch_path(ApiCtx *ctx, const char *path, uint8_t *out, size_t cap,
                         size_t *out_len, char *err, size_t errcap);

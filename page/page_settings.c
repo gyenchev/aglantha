@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
 #include "base/log.h"
+#include "model/bandwidth.h"
 #include "view/metrics.h"
 #include "view/widget.h"
 #include "view/buttons.h"
@@ -17,6 +18,7 @@ enum {
     SR_VPN,
     SR_VPN_PROFILE,
     SR_VPN_DETAILS,
+    SR_BANDWIDTH,
     SR_DEVICE,
     SR_THEME,
     SR_UI_SIZE,
@@ -63,7 +65,8 @@ static const int tab_account_rows[] = {
     SR_USER, SR_PASSWORD, SR_SIGNIN, SR_DEVICE
 };
 static const int tab_network_rows[] = {
-    SR_HOST, SR_PORT, SR_NETWORK, SR_VPN, SR_VPN_PROFILE, SR_VPN_DETAILS
+    SR_HOST, SR_PORT, SR_NETWORK, SR_VPN, SR_VPN_PROFILE, SR_VPN_DETAILS,
+    SR_BANDWIDTH
 };
 static const int tab_library_rows[] = {
     SR_HOME_LIBS, SR_HOME_RESUME, SR_HOME_NEXTUP, SR_HOME_LATEST,
@@ -411,6 +414,26 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         } else if (st.vpn_error[0]) pf_strlcpy(value, "Error · open", vcap);
         else pf_strlcpy(value, "Connecting · open", vcap);
         break;
+    case SR_BANDWIDTH:
+        pf_strlcpy(label, a->bw_via_vpn ? "Bandwidth test via VPN"
+                                        : "Bandwidth test (direct)", lcap);
+        if (a->bw_state == APP_BW_RUNNING) {
+            int pct = st.bw_progress;
+            if (pct < 0) pct = 0;
+            if (pct > 99) pct = 99;
+            snprintf(value, vcap, "Testing... %d%%", pct);
+        } else if (a->bw_state == APP_BW_DONE) {
+            snprintf(value, vcap, "%d.%d Mbps · %s · %d%s",
+                     a->bw_kbps / 1000, (a->bw_kbps % 1000) / 100,
+                     pf_bandwidth_quality_name(a->bw_quality),
+                     a->bw_suggested_kbps,
+                     a->bw_fallback ? " · fallback" : "");
+        } else if (a->bw_state == APP_BW_FAILED) {
+            snprintf(value, vcap, "Failed · %s", a->bw_msg);
+        } else {
+            pf_strlcpy(value, "Cross to run", vcap);
+        }
+        break;
     case SR_DEVICE:
         pf_strlcpy(label, "Device name", lcap);
         pf_strlcpy(value, a->cfg.conn.device_name, vcap);
@@ -721,6 +744,16 @@ static void settings_activate(App *a, int row)
         app_enter_page(a, p);
         break;
     }
+    case SR_BANDWIDTH:
+        if (a->bw_state == APP_BW_DONE && a->bw_suggested_kbps > 0) {
+            if (a->cfg.bitrate_kbps == a->bw_suggested_kbps)
+                app_toast(a, "Already using the suggested bitrate", 0);
+            else
+                app_confirm_bandwidth(a);
+        } else {
+            app_start_bandwidth(a);
+        }
+        break;
     case SR_CLEAR_CACHE:
         if (a->worker) nw_request_clear_cache(a->worker);
         app_toast(a, "Clearing poster cache", 0);
@@ -964,8 +997,13 @@ void page_settings_draw(App *a)
     }
     if (tab == TAB_NETWORK)
         settings_draw_vpn_stats(a, t, rows_y + rows * row_h + 4);
-    ui_footer2(t, UI_BTN_CROSS " Change  " UI_BTN_L UI_BTN_R " Tabs",
-               UI_BTN_SELECT " Back");
+    if (active_row(a, p->detail_focus) == SR_BANDWIDTH)
+        ui_footer2(t, UI_BTN_CROSS " Run/Apply  " UI_BTN_SQUARE " Retest  "
+                      UI_BTN_L UI_BTN_R,
+                   UI_BTN_SELECT " Back");
+    else
+        ui_footer2(t, UI_BTN_CROSS " Change  " UI_BTN_L UI_BTN_R " Tabs",
+                   UI_BTN_SELECT " Back");
 }
 
 void page_settings_input(App *a, PfKey key)
@@ -1006,6 +1044,10 @@ void page_settings_input(App *a, PfKey key)
         int row = active_row(a, p->detail_focus);
         if (settings_is_cycle(row))
             settings_cycle(a, row, key == PFK_RIGHT ? 1 : -1);
+        return;
+    }
+    if (key == PFK_SQUARE && active_row(a, p->detail_focus) == SR_BANDWIDTH) {
+        app_start_bandwidth(a);
         return;
     }
     if (key == PFK_CROSS) {

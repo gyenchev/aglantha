@@ -2,6 +2,7 @@
 #include "app/app_internal.h"
 #include "base/config.h"
 #include "base/log.h"
+#include "model/bandwidth.h"
 #include "port/port.h"
 
 static unsigned home_flags(const Settings *c)
@@ -192,6 +193,119 @@ static void app_update_item(App *a, const char *id, int played, int favorite,
     app_mark_list(a->list.items, a->list.count, id, played, favorite, position);
 }
 
+static int bandwidth_item_usable(const Item *it)
+{
+    return it && it->id[0] &&
+           (it->type == PF_ITEM_MOVIE || it->type == PF_ITEM_EPISODE ||
+            it->type == PF_ITEM_VIDEO);
+}
+
+/* The fallback only runs when a server lacks Playback/BitrateTest.  Prefer a
+ * real video item so its Download endpoint has bytes to sample. */
+static const char *app_bandwidth_item(const App *a)
+{
+    int i;
+    if (!a) return "";
+    for (i = 0; i < a->home.resume_count; i++)
+        if (bandwidth_item_usable(&a->home.resume[i]))
+            return a->home.resume[i].id;
+    for (i = 0; i < a->home.latest_count; i++)
+        if (bandwidth_item_usable(&a->home.latest[i]))
+            return a->home.latest[i].id;
+    for (i = 0; i < a->home.nextup_count; i++)
+        if (bandwidth_item_usable(&a->home.nextup[i]))
+            return a->home.nextup[i].id;
+    if (bandwidth_item_usable(&a->detail.item)) return a->detail.item.id;
+    for (i = 0; i < a->list.count; i++)
+        if (bandwidth_item_usable(&a->list.items[i]))
+            return a->list.items[i].id;
+    return "";
+}
+
+void app_start_bandwidth(App *a)
+{
+    const char *fallback;
+    if (!a) return;
+    if (a->bw_state == APP_BW_RUNNING) {
+        app_toast(a, "The bandwidth test is already running", 0);
+        return;
+    }
+    if (a->video_state == 1 || a->video_state == 2 ||
+        a->playback_state == LOADING) {
+        app_toast(a, "Stop playback before testing the link speed", 1);
+        return;
+    }
+    if (!a->worker || !a->cfg.token[0]) {
+        app_toast(a, "Sign in before testing the link speed", 1);
+        return;
+    }
+    fallback = app_bandwidth_item(a);
+    a->bw_state = APP_BW_RUNNING;
+    a->bw_kbps = 0;
+    a->bw_suggested_kbps = 0;
+    a->bw_quality = PF_BW_POOR;
+    a->bw_fallback = 0;
+    a->bw_via_vpn = 0;
+    a->bw_msg[0] = 0;
+    a->bw_req = app_next_req(a);
+    nw_set_config(a->worker, &a->cfg, 0);
+    nw_request_bandwidth(a->worker, a->bw_req, fallback);
+    pf_logf("bandwidth: request %d%s%s", a->bw_req,
+            fallback[0] ? " fallback item " : "",
+            fallback[0] ? fallback : "");
+}
+
+void app_apply_bandwidth(App *a)
+{
+    char msg[160];
+    if (!a) return;
+    if (a->bw_state != APP_BW_DONE || a->bw_suggested_kbps <= 0) {
+        app_toast(a, "Run the bandwidth test first", 1);
+        return;
+    }
+    a->cfg.bitrate_kbps = a->bw_suggested_kbps;
+    a->cfg.dirty = 1;
+    snprintf(msg, sizeof(msg), "Playback bitrate set to %d kbps",
+             a->cfg.bitrate_kbps);
+    app_toast(a, msg, 0);
+    pf_logf("bandwidth: applied %d kbps", a->cfg.bitrate_kbps);
+}
+
+void app_take_bandwidth(App *a)
+{
+    NwBandwidthEvent ev;
+    char msg[180];
+    while (nw_take_bandwidth(a->worker, &ev)) {
+        if (ev.req != a->bw_req) continue;
+        a->bw_kbps = ev.kbps;
+        a->bw_suggested_kbps = ev.suggested_kbps;
+        a->bw_quality = ev.quality;
+        a->bw_fallback = ev.fallback;
+        a->bw_via_vpn = ev.via_vpn;
+        if (ev.ok) {
+            a->bw_state = APP_BW_DONE;
+            snprintf(msg, sizeof(msg),
+                     "Link %d.%d Mbps%s · %s · suggest %d kbps%s",
+                     ev.kbps / 1000, (ev.kbps % 1000) / 100,
+                     ev.via_vpn ? " via VPN" : "",
+                     pf_bandwidth_quality_name(ev.quality),
+                     ev.suggested_kbps,
+                     ev.fallback ? " (download fallback)" : "");
+            pf_strlcpy(a->bw_msg, msg, sizeof(a->bw_msg));
+            app_toast(a, msg, 0);
+            pf_logf("bandwidth: %d kbps, suggest %d kbps", ev.kbps,
+                    ev.suggested_kbps);
+        } else {
+            a->bw_state = APP_BW_FAILED;
+            pf_strlcpy(a->bw_msg,
+                       ev.err[0] ? ev.err : "Bandwidth test failed",
+                       sizeof(a->bw_msg));
+            app_toast(a, a->bw_msg, 1);
+            pf_logf("bandwidth: failed: %s", a->bw_msg);
+        }
+    }
+}
+
 void app_handle_error(App *a, const NwError *e)
 {
     Page *p = app_page(a);
@@ -232,6 +346,13 @@ void app_handle_error(App *a, const NwError *e)
     case NW_JOB_PLAY_NEXT:
         if (e->req == a->play_next_req) {
             a->play_next_state = ERROR;
+            app_toast(a, e->msg, 1);
+        }
+        break;
+    case NW_JOB_BANDWIDTH:
+        if (e->req == a->bw_req) {
+            a->bw_state = APP_BW_FAILED;
+            pf_strlcpy(a->bw_msg, e->msg, sizeof(a->bw_msg));
             app_toast(a, e->msg, 1);
         }
         break;

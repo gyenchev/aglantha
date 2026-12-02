@@ -18,6 +18,7 @@ cache/
 !psp/icon0.png
 !psp/pic1.png
 !third_party/assets/*.png
+!docs/screenshots/bandwidth-test/*.png
 
 # build output
 build/

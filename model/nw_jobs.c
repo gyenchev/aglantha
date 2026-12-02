@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "model/nw_internal.h"
+#include "model/bandwidth.h"
 #include "io/net.h"
 #include "io/http.h"
 #include "vpn/vpn.h"
@@ -188,6 +189,82 @@ void nw_job_mark(NetWorker *w, NetJob *j)
         return;
     }
     nw_post_mark(w, j->req, j->id, favorite, j->value, 1, NULL);
+}
+
+void nw_job_bandwidth(NetWorker *w, NetJob *j)
+{
+    NwBandwidthEvent ev;
+    uint8_t *buf;
+    uint32_t total_bytes = 0, total_ms = 0;
+    char err[API_ERR_MAX] = "";
+    int i, r = PF_OK;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.req = j->req;
+    nw_lock(w);
+    /* When the VPN is enabled the worker fails closed and sends every request
+     * through the tunnel, so the measurement describes that path. */
+    ev.via_vpn = w->vpn_enabled;
+    w->bw_running = 1;
+    w->bw_progress = 0;
+    nw_unlock(w);
+
+    buf = (uint8_t *)pf_mem_alloc(NW_BW_SAMPLE_BYTES);
+    if (!buf) {
+        snprintf(ev.err, sizeof(ev.err), "No memory for the bandwidth test");
+        nw_post_bandwidth(w, &ev);
+        return;
+    }
+
+    /* A dead or very slow sample must not sit on the worker for the normal
+     * 45 s HTTP budget; the test reports a timeout and leaves the link alone. */
+    pf_http_set_timeout(NW_BW_TIMEOUT_MS);
+    for (i = 0; i < NW_BW_SAMPLES; i++) {
+        uint32_t started = port_now_us();
+        uint32_t elapsed;
+        size_t len = 0;
+        int fallback = 0;
+
+        r = api_bandwidth_test(&w->api, j->id, NW_BW_SAMPLE_BYTES, buf,
+                               NW_BW_SAMPLE_BYTES, &len, &fallback, err,
+                               sizeof(err));
+        elapsed = pf_elapsed_us(started, port_now_us()) / 1000u;
+        if (elapsed == 0) elapsed = 1;
+        if (r != PF_OK) break;
+        if (len < 16 * 1024) {
+            snprintf(err, sizeof(err),
+                     "The server returned too little data for a bandwidth test");
+            r = PF_E_PARSE;
+            break;
+        }
+        if (fallback) ev.fallback = 1;
+        total_bytes += (uint32_t)len;
+        total_ms += elapsed;
+        nw_lock(w);
+        w->bw_progress = (i + 1) * 99 / NW_BW_SAMPLES;
+        nw_unlock(w);
+    }
+    pf_http_set_timeout(0);
+    pf_mem_free(buf);
+
+    if (r == PF_OK) {
+        ev.ok = 1;
+        ev.bytes = total_bytes;
+        ev.elapsed_ms = total_ms;
+        ev.kbps = pf_bandwidth_kbps(total_bytes, total_ms);
+        ev.quality = pf_bandwidth_quality(ev.kbps);
+        ev.suggested_kbps = pf_bandwidth_suggest_kbps(ev.kbps);
+        pf_logf("bandwidth: %u bytes in %u ms = %d kbps (%s)%s, suggest %d kbps%s",
+                (unsigned)total_bytes, (unsigned)total_ms, ev.kbps,
+                pf_bandwidth_quality_name(ev.quality),
+                ev.via_vpn ? " via VPN" : "", ev.suggested_kbps,
+                ev.fallback ? " (download fallback)" : "");
+    } else {
+        ev.ok = 0;
+        pf_strlcpy(ev.err, err[0] ? err : pf_result_str(r), sizeof(ev.err));
+        pf_logf("bandwidth: failed: %s", ev.err);
+    }
+    nw_post_bandwidth(w, &ev);
 }
 
 void nw_job_ping(NetWorker *w)

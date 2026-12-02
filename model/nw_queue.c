@@ -213,6 +213,15 @@ void nw_request_ping(NetWorker *w)
     nw_enqueue(w, &j);
 }
 
+void nw_request_bandwidth(NetWorker *w, int req, const char *fallback_item_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_BANDWIDTH, req);
+    pf_strlcpy(j.id, fallback_item_id ? fallback_item_id : "", sizeof(j.id));
+    nw_enqueue(w, &j);
+}
+
 int nw_cache_range(NetWorker *w, long long *start_ticks, long long *end_ticks)
 {
     int ok;
