@@ -6,14 +6,14 @@
 
 #include "base/config.h"
 
-#define PF_HTTP_MAX_HEADER 4096
+#define PF_HTTP_MAX_HEADER 8192
 
 typedef struct PfHttpResult {
     int    status;
     size_t body_len;
     int    truncated;
     char   content_type[64];
-    char   location[512];
+    char   location[6144];
 } PfHttpResult;
 
 /* `path` must start with '/'.  `extra_headers` may be NULL or contain complete

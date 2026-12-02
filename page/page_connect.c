@@ -105,7 +105,8 @@ void page_connect_draw(App *a)
         text_draw_max(18, 60, buf, 1, t->text_dim, PORT_SCREEN_W - 40);
     } else {
         text_draw(18, 44, "Enter your server details", 1, t->text);
-        text_draw(18, 60, "HTTP on the local network. HTTPS is not supported on the PSP.",
+        text_draw(18, 60,
+                  "HTTP or HTTPS; HTTPS needs a trusted certificate.",
                   1, t->text_dim);
     }
 

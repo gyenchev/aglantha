@@ -61,7 +61,8 @@ faces and pick one in Settings → System → Font.
 - A C99 compiler and `make` for the host tests; Python 3 for the fake server.
   On macOS, Homebrew `jpeg` lets the host simulator show real posters and
   Homebrew `freetype`/`pkg-config` provide text rasterization (pspdev includes
-  FreeType for the PSP build).
+  FreeType for the PSP build). Homebrew `mbedtls` (or `libmbedtls-dev` on
+  Linux) is needed for the HTTPS client; pspdev includes mbedTLS for the PSP.
 
 ```sh
 make test        # host unit + fake-server tests (real-server part is optional)
@@ -99,7 +100,10 @@ the commit and publishes the release with both attached.
 
 ## Known limitations
 
-- HTTP only, no TLS; use a trusted LAN or a proxy you understand.
+- HTTPS uses a small bundled root set and works with publicly trusted
+  certificates (including GitHub). Self-signed Jellyfin certificates are
+  rejected; use the HTTP port or a reverse proxy. When the PSP clock is unset,
+  certificate expiry is ignored, but hostname and chain checks still run.
 - The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
   must transcode other sources; H.264/AAC MP4/MOV files are attempted as direct
@@ -132,5 +136,7 @@ the commit and publishes the release with both attached.
   available from Homebrew on the host). Glyph rasterization.
 - **pspdev / PSPSDK** — BSD-licensed toolchain, build-time dependency.
 - **libjpeg** — host simulator only; not part of the EBOOT.
+- **mbedTLS** — Apache-2.0, build-time dependency (pspdev and the host).
+  TLS 1.2 for the HTTPS client.
 - **Jellyfin** is a separate project; this client only uses its public HTTP API
   and contains no client source from Jellyfin or other Jellyfin clients.

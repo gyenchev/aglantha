@@ -371,8 +371,9 @@ add a note if the scope or priority changes. The auto-update / diagnostics PR
 
 ### Cross-cutting
 
-- [ ] **X-1 — No HTTPS/TLS.** Any remote endpoint, including a future update
-  feed, must be HTTP or a proxy. An HTTP installer would need a signed payload.
+- [ ] **X-1 — TLS trust is a curated root set.** HTTPS works with public CAs
+  (GitHub); self-signed/private-CA servers are rejected, and certificate expiry
+  is ignored when the PSP clock is unset. Update payloads remain signed.
 - [ ] **X-2 — Media Engine playback needs hardware.** PPSSPP cannot validate the
   video or audio paths.
 - [ ] **X-3 — No long-run soak.** The new music, search and bandwidth paths have
