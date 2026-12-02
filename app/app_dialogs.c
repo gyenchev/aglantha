@@ -17,7 +17,9 @@ enum {
     OSK_USER,
     OSK_PASSWORD,
     OSK_DEVICE,
-    OSK_SEARCH
+    OSK_SEARCH,
+    OSK_PLAYLIST,
+    OSK_PLAYLIST_RENAME
 };
 
 void app_toast(App *a, const char *msg, int bad)
@@ -51,6 +53,15 @@ void app_confirm_bandwidth(App *a)
     snprintf(msg, sizeof(msg), "Set Playback bitrate to %d kbps? Current is %d kbps.",
              a->bw_suggested_kbps, a->cfg.bitrate_kbps);
     app_confirm_open(a, APP_CONFIRM_BANDWIDTH, "Suggested bitrate", msg);
+}
+
+void app_confirm_playlist_delete(App *a, const Item *playlist)
+{
+    if (!a || !playlist) return;
+    pf_strlcpy(a->playlist_id, playlist->id, sizeof(a->playlist_id));
+    pf_strlcpy(a->playlist_name, playlist->name, sizeof(a->playlist_name));
+    app_confirm_open(a, APP_CONFIRM_PLAYLIST_DELETE, "Delete playlist?",
+                     playlist->name);
 }
 
 void app_confirm_draw(App *a, const Theme *t)
@@ -92,6 +103,10 @@ void app_confirm_action(App *a)
         }
         a->netconf_disconnect_pending = 1;
         a->netconf_disconnect_at = port_now_ms() + NETCONF_DISCONNECT_MS;
+        break;
+    case APP_CONFIRM_PLAYLIST_DELETE:
+        app_music_playlist_action(a, NW_PLAYLIST_DELETE, a->playlist_id, NULL,
+                                  NULL, NULL);
         break;
     default:
         break;
@@ -187,6 +202,14 @@ static void app_osk_start(App *a, int target)
         }
         break;
     }
+    case OSK_PLAYLIST:
+        pf_strlcpy(initial, a->playlist_name, sizeof(initial));
+        title = "New playlist name";
+        break;
+    case OSK_PLAYLIST_RENAME:
+        pf_strlcpy(initial, a->playlist_name, sizeof(initial));
+        title = "Rename playlist";
+        break;
     default:
         return;
     }
@@ -272,6 +295,21 @@ static void app_osk_apply(App *a, const char *text)
         }
         break;
     }
+    case OSK_PLAYLIST:
+        if (text[0]) {
+            const Item *cur = app_music_current(a);
+            pf_strlcpy(a->playlist_name, text, sizeof(a->playlist_name));
+            app_music_playlist_action(a, NW_PLAYLIST_CREATE, NULL, text,
+                                      cur ? cur->id : NULL, NULL);
+        }
+        break;
+    case OSK_PLAYLIST_RENAME:
+        if (text[0]) {
+            pf_strlcpy(a->playlist_name, text, sizeof(a->playlist_name));
+            app_music_playlist_action(a, NW_PLAYLIST_RENAME, a->playlist_id,
+                                      text, NULL, NULL);
+        }
+        break;
     default:
         break;
     }

@@ -242,7 +242,7 @@ static void test_api(void)
     CHECK_INT(api_home(&ctx, &home, API_HOME_LIBS | API_HOME_RESUME |
                        API_HOME_NEXTUP | API_HOME_LATEST, err, sizeof(err)), PF_OK);
     if (err[0]) fprintf(stderr, "home err: %s\n", err);
-    CHECK_INT(home.library_count, 2);
+    CHECK_INT(home.library_count, 3);
     CHECK_INT(home.resume_count, 2);
     CHECK_INT(home.nextup_count, 1);
     CHECK_INT(home.latest_count, 4);
@@ -479,6 +479,121 @@ static void test_api(void)
     }
 }
 
+static void test_music_api(void)
+{
+    Settings s;
+    ApiCtx ctx;
+    char err[API_ERR_MAX];
+    HomeData home;
+    ListData list, items;
+    PfPlaybackSource pb;
+    PfLyrics lyrics;
+    Item theme;
+    Item item;
+    char pl_id[PF_ID_MAX] = "";
+    int i;
+
+    if (fake_start(fake_port(), "normal") != 0) { CHECK(0); return; }
+    settings_defaults(&s);
+    fake_conn(&s.conn, fake_port());
+    pf_strlcpy(s.device_id, "test-music", sizeof(s.device_id));
+    api_init(&ctx, &s);
+    err[0] = 0;
+    CHECK_INT(api_authenticate(&ctx, err, sizeof(err)), PF_OK);
+
+    /* Music libraries are no longer filtered out of the home view. */
+    err[0] = 0;
+    CHECK_INT(api_home(&ctx, &home, API_HOME_LIBS, err, sizeof(err)), PF_OK);
+    CHECK_INT(home.library_count, 3);
+    CHECK_INT(home.libraries[2].collection, PF_COLL_MUSIC);
+
+    err[0] = 0;
+    CHECK_INT(api_list(&ctx, "lib-music", 1, "MusicArtist", NULL, 0, 48,
+                       PF_SORT_NAME, PF_FILTER_ALL, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 2);
+    CHECK_STR(list.items[0].name, "Aurora Field");
+    CHECK_INT(list.items[0].type, PF_ITEM_ARTIST);
+
+    CHECK_INT(api_artist_albums(&ctx, "ar1", 0, 48, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 1);
+    CHECK_STR(list.items[0].name, "Winter Signals");
+    CHECK_STR(list.items[0].artist_name, "Aurora Field");
+    CHECK(list.items[0].backdrop_tag[0] != 0);
+
+    CHECK_INT(api_artist_tracks(&ctx, "ar1", 20, &list, err, sizeof(err)), PF_OK);
+    CHECK(list.count >= 1);
+
+    err[0] = 0;
+    CHECK_INT(api_list(&ctx, "al1", 1, "Audio", NULL, 0, 48, API_SORT_TRACK,
+                       PF_FILTER_ALL, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 3);
+    CHECK_STR(list.items[0].name, "First Snow");
+    CHECK_INT(list.items[0].type, PF_ITEM_AUDIO);
+    CHECK_INT(list.items[0].track_number, 1);
+    CHECK_INT(list.items[0].disc_number, 1);
+    CHECK_STR(list.items[0].album_name, "Winter Signals");
+    CHECK_STR(list.items[0].artist_name, "Aurora Field");
+    CHECK_INT(list.items[0].play_count, 12);
+    CHECK_INT(list.items[0].runtime_ticks, 2140000000LL);
+    CHECK_STR(list.items[0].image_id, "al1");
+
+    memset(&item, 0, sizeof(item));
+    pf_strlcpy(item.id, "t1", sizeof(item.id));
+    err[0] = 0;
+    CHECK_INT(api_audio_playback_info(&ctx, &item, 0, &pb, err, sizeof(err)), PF_OK);
+    CHECK_INT(pb.audio_only, 1);
+    CHECK(strstr(pb.url, "/Audio/t1/stream.mp3") != NULL);
+    CHECK_STR(pb.play_session_id, "audio-session-1");
+
+    CHECK_INT(api_instant_mix(&ctx, "al1", 5, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 5);
+    CHECK_INT(list.items[0].type, PF_ITEM_AUDIO);
+
+    err[0] = 0;
+    CHECK_INT(api_lyrics(&ctx, "t1", &lyrics, err, sizeof(err)), PF_OK);
+    CHECK_INT(lyrics.count, 4);
+    CHECK_INT(lyrics.timed, 1);
+    CHECK(strstr(lyrics.lines[0].text, "first snow") != NULL);
+    CHECK_INT(lyrics.lines[1].start_ticks, 50000000LL);
+
+    err[0] = 0;
+    CHECK_INT(api_theme_song(&ctx, "al1", &theme, err, sizeof(err)), PF_OK);
+    CHECK_STR(theme.id, "theme-aurora");
+    CHECK_INT(theme.type, PF_ITEM_AUDIO);
+
+    err[0] = 0;
+    CHECK_INT(api_playlist_list(&ctx, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 1);
+    CHECK_STR(list.items[0].name, "Quiet Evenings");
+    CHECK_INT(api_playlist_items(&ctx, "pl1", &items, err, sizeof(err)), PF_OK);
+    CHECK_INT(items.count, 2);
+    CHECK_INT(items.items[0].playlist_item_id[0] != 0, 1);
+
+    err[0] = 0;
+    CHECK_INT(api_playlist_create(&ctx, "Road Trip", "t1", pl_id, sizeof(pl_id),
+                                  err, sizeof(err)), PF_OK);
+    CHECK(pl_id[0] != 0);
+    CHECK_INT(api_playlist_add(&ctx, pl_id, "t2", err, sizeof(err)), PF_OK);
+    CHECK_INT(api_playlist_items(&ctx, pl_id, &items, err, sizeof(err)), PF_OK);
+    CHECK_INT(items.count, 2);
+    {
+        char entry[PF_ID_MAX];
+        pf_strlcpy(entry, items.items[0].playlist_item_id, sizeof(entry));
+        CHECK_INT(api_playlist_remove(&ctx, pl_id, entry, err, sizeof(err)), PF_OK);
+    }
+    CHECK_INT(api_playlist_items(&ctx, pl_id, &items, err, sizeof(err)), PF_OK);
+    CHECK_INT(items.count, 1);
+    CHECK_INT(api_playlist_rename(&ctx, pl_id, "Long Drive", err, sizeof(err)), PF_OK);
+    CHECK_INT(api_playlist_delete(&ctx, pl_id, err, sizeof(err)), PF_OK);
+    CHECK_INT(api_playlist_list(&ctx, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 1);
+
+    /* Live rows carried the server's entry ids. */
+    for (i = 0; i < items.count; i++)
+        CHECK(items.items[i].type == PF_ITEM_AUDIO);
+    fake_stop();
+}
+
 static void test_worker(void)
 {
     static Settings s;
@@ -529,7 +644,7 @@ static void test_worker(void)
         port_sleep_ms(20);
     }
     CHECK_INT(got, 1);
-    CHECK_INT(home.library_count, 2);
+    CHECK_INT(home.library_count, 3);
 
     /* The worker searches across libraries and reports stale request ids. */
     {
@@ -597,7 +712,7 @@ static void test_worker(void)
             port_sleep_ms(20);
         }
         CHECK_INT(got, 1);
-        CHECK_INT(home.library_count, 2);
+        CHECK_INT(home.library_count, 3);
         nw_set_config(w, &s, 0);
         fake_set_delay(0);
     }

@@ -49,6 +49,10 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   UI only blits it.
 - **Audio thread** — consumes the AAC ring, decodes with `sceAudiocodec` and
   submits chunks to `sceAudio` with the volume boost applied.
+- **Audio-only thread** — music streams are MP3: the worker downloads the
+  rendition and the port decodes it with `sceMp3` on a separate thread. The
+  queue and now-playing page live in `app/app_music.c`; playback continues while
+  other pages are open.
 
 No mutex is held across I/O. Worker shutdown is a stop flag + semaphore + bounded
 thread join (8 s); the poster pack is flushed after each put and at shutdown, so a

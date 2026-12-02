@@ -69,6 +69,37 @@ int pf_device_profile_json(const PfDeviceProfile *p, char *buf, size_t cap)
     return body_length(&s);
 }
 
+int pf_audio_profile_json(const PfDeviceProfile *p, char *buf, size_t cap)
+{
+    PfStr s;
+    if (!p || !buf) return 0;
+    pf_str_init(&s, buf, cap);
+    pf_str_printf(&s,
+        "{"
+        "\"Name\":\"PSP (Aglantha audio)\","
+        "\"MaxStreamingBitrate\":%d,"
+        "\"MaxStaticBitrate\":%d,"
+        "\"DirectPlayProfiles\":[{"
+            "\"Container\":\"mp3\",\"Type\":\"Audio\","
+            "\"AudioCodec\":\"mp3\"}],"
+        "\"TranscodingProfiles\":[{"
+            "\"Container\":\"mp3\",\"Type\":\"Audio\","
+            "\"AudioCodec\":\"mp3\",\"Protocol\":\"http\","
+            "\"Context\":\"Streaming\",\"MaxAudioChannels\":\"%d\"}],"
+        "\"CodecProfiles\":[{"
+            "\"Type\":\"Audio\",\"Codec\":\"mp3\",\"Conditions\":["
+                "{\"Condition\":\"LessThanEqual\",\"Property\":\"AudioChannels\","
+                 "\"Value\":\"%d\"},"
+                "{\"Condition\":\"LessThanEqual\",\"Property\":\"AudioBitrate\","
+                 "\"Value\":\"%d\"}]}],"
+        "\"SubtitleProfiles\":[],"
+        "\"ContainerProfiles\":[]"
+        "}",
+        p->max_bitrate, p->max_bitrate, p->audio_channels, p->audio_channels,
+        p->max_bitrate);
+    return body_length(&s);
+}
+
 void pf_playback_info_path(const ApiCtx *ctx, const char *item_id, char *buf, size_t cap)
 {
     char api_path[400];
@@ -125,6 +156,30 @@ int pf_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
     if (sub_stream != -2)
         pf_str_printf(&out, "\"SubtitleStreamIndex\":%d,", sub_stream);
     pf_str_printf(&out, "\"DeviceProfile\":%s}", profile);
+    return body_length(&out);
+}
+
+int pf_audio_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
+                                const Item *item, const char *play_session_id,
+                                long long position_ticks, char *buf, size_t cap)
+{
+    char profile[4096];
+    PfStr out;
+    if (!p || !ctx || !item || !buf) return 0;
+    if (pf_audio_profile_json(p, profile, sizeof(profile)) < 0) return -1;
+    pf_str_init(&out, buf, cap);
+    pf_str_put(&out, "{\"UserId\":\"");
+    pf_json_escape(&out, ctx->session.user_id);
+    pf_str_printf(&out, "\",\"StartTimeTicks\":%lld,\"IsPlayback\":true,",
+                  position_ticks);
+    pf_str_printf(&out, "\"MaxStreamingBitrate\":%d,", p->max_bitrate);
+    pf_str_put(&out, "\"MediaSourceId\":\"");
+    pf_json_escape(&out, item->id);
+    pf_str_put(&out, "\",\"PlaySessionId\":\"");
+    pf_json_escape(&out, play_session_id ? play_session_id : "");
+    pf_str_put(&out, "\",\"DeviceProfile\":");
+    pf_str_put(&out, profile);
+    pf_str_put(&out, "}");
     return body_length(&out);
 }
 

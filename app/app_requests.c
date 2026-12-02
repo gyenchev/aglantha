@@ -54,9 +54,27 @@ void app_load_list(App *a)
     a->list_req = p->req;
     if (!a->worker) return;
     nw_set_config(a->worker, &a->cfg, 0);
-    nw_request_list(a->worker, p->req, p->parent_id, p->recursive, p->include,
-                    p->query, p->fetch_start, PF_LIST_ITEMS, a->cfg.sort_mode,
-                    a->cfg.filter_mode);
+    if (p->playlist_id[0]) {
+        a->playlist_req = p->req;
+        nw_request_playlist(a->worker, p->req, NW_PLAYLIST_ITEMS,
+                            p->playlist_id, NULL, NULL, NULL);
+    } else if (p->music_tab == MUSIC_TAB_PLAYLISTS) {
+        a->playlist_req = p->req;
+        nw_request_playlist(a->worker, p->req, NW_PLAYLIST_LIST, NULL, NULL,
+                            NULL, NULL);
+    } else if (p->collection == PF_COLL_MUSIC ||
+               p->collection == PF_COLL_BOOKS ||
+               p->collection == PF_COLL_PODCASTS) {
+        nw_request_music(a->worker, p->req, p->parent_id, p->recursive,
+                         p->include, p->fetch_start, PF_MUSIC_TRACKS,
+                         (a->cfg.sort_mode == PF_SORT_NAME &&
+                          (pf_strcasestr(p->include, "Audio")))
+                             ? API_SORT_TRACK : a->cfg.sort_mode, 0);
+    } else {
+        nw_request_list(a->worker, p->req, p->parent_id, p->recursive, p->include,
+                        p->query, p->fetch_start, PF_LIST_ITEMS, a->cfg.sort_mode,
+                        a->cfg.filter_mode);
+    }
     pf_logf("list: req %d parent %s start %d", p->req, p->parent_id,
             p->fetch_start);
 }
@@ -145,6 +163,35 @@ void app_load_episodes(App *a, const char *season_id)
     pf_logf("episodes: req %d season %s", a->episode_req, season_id);
 }
 
+void app_load_music_albums(App *a, const char *artist_id)
+{
+    if (!a || !artist_id || !artist_id[0]) return;
+    a->music_album_count = 0;
+    a->music_album_state = LOADING;
+    a->music_album_req = app_next_req(a);
+    if (!a->worker) return;
+    nw_set_config(a->worker, &a->cfg, 0);
+    nw_request_music(a->worker, a->music_album_req, artist_id, 1, "MusicAlbum",
+                     0, PF_MUSIC_ALBUMS, PF_SORT_NAME, 1);
+    pf_logf("music: albums req %d artist %s", a->music_album_req, artist_id);
+}
+
+void app_load_music_tracks(App *a, const char *parent_id, int artist_mode)
+{
+    if (!a || !parent_id || !parent_id[0]) return;
+    a->music_track_count = 0;
+    a->music_track_state = LOADING;
+    a->music_track_req = app_next_req(a);
+    if (!a->worker) return;
+    nw_set_config(a->worker, &a->cfg, 0);
+    nw_request_music(a->worker, a->music_track_req, parent_id, 1, "Audio",
+                     0, PF_MUSIC_TRACKS,
+                     artist_mode ? PF_SORT_NAME : API_SORT_TRACK,
+                     artist_mode ? 2 : 0);
+    pf_logf("music: tracks req %d parent %s%s", a->music_track_req, parent_id,
+            artist_mode ? " (artist top)" : "");
+}
+
 void app_load_play_next(App *a, const char *item_id, int item_type)
 {
     if (!a || !item_id || !item_id[0]) return;
@@ -218,6 +265,12 @@ static void app_update_item(App *a, const char *id, int played, int favorite,
     app_mark_list(a->episodes, a->episode_count, id, played, favorite, position);
     app_mark_list(a->list.items, a->list.count, id, played, favorite, position);
     app_mark_list(a->search.items, a->search.count, id, played, favorite, position);
+    app_mark_list(a->music_queue, a->music_queue_count, id, played, favorite,
+                  position);
+    app_mark_list(a->music_albums, a->music_album_count, id, played, favorite,
+                  position);
+    app_mark_list(a->music_tracks, a->music_track_count, id, played, favorite,
+                  position);
 }
 
 static int bandwidth_item_usable(const Item *it)
@@ -428,6 +481,34 @@ void app_handle_error(App *a, const NwError *e)
             pf_strlcpy(p->err, e->msg, sizeof(p->err));
         }
         break;
+    case NW_JOB_MUSIC:
+        if (e->req == a->music_mix_req) a->music_mix_req = 0;
+        else if (e->req == a->music_album_req) a->music_album_state = ERROR;
+        else if (e->req == a->music_track_req) a->music_track_state = ERROR;
+        else if (p && p->id == PAGE_LIBRARY && e->req == p->req) {
+            p->load = ERROR;
+            pf_strlcpy(p->err, e->msg, sizeof(p->err));
+        }
+        app_toast(a, e->msg, 1);
+        break;
+    case NW_JOB_AUDIO:
+        if (e->req == a->music_audio_req) {
+            a->music_audio_state = 4;
+            app_toast(a, e->msg, 1);
+        }
+        break;
+    case NW_JOB_LYRICS:
+        if (e->req == a->music_lyrics_req) a->music_lyrics_state = ERROR;
+        break;
+    case NW_JOB_PLAYLIST:
+        if (e->req == a->playlist_req) {
+            if (p && p->id == PAGE_LIBRARY) p->load = LOADED;
+            app_toast(a, e->msg, 1);
+        }
+        break;
+    case NW_JOB_THEME:
+        if (e->req == a->music_theme_req) a->music_theme_state = ERROR;
+        break;
     case NW_JOB_AUTH:
         if (e->req == a->auth_req) {
             a->auth_state = ERROR;
@@ -580,6 +661,56 @@ void app_take_play_next(App *a)
         else item_clear(&a->play_next);
         a->play_next_state = LOADED;
         if (ie.ok) pf_logf("play next: %s", a->play_next.name);
+    }
+}
+
+void app_take_music(App *a)
+{
+    ListData l;
+    int req;
+    while (a->worker && nw_take_music(a->worker, &req, &l)) {
+        Page *p = app_page(a);
+        if (req == a->music_mix_req) {
+            if (l.count > 0) {
+                if (a->music_mix_shuffle) a->music_shuffle = 1;
+                app_music_play_list(a, l.items, l.count, 0);
+                a->music_mix_shuffle = 0;
+                app_toast(a, "Instant mix ready", 0);
+            } else {
+                app_toast(a, "No mix available", 1);
+            }
+            a->music_mix_req = 0;
+        } else if (req == a->music_album_req) {
+            int i;
+            a->music_album_count = l.count < PF_MUSIC_ALBUMS
+                                 ? l.count : PF_MUSIC_ALBUMS;
+            for (i = 0; i < a->music_album_count; i++)
+                a->music_albums[i] = l.items[i];
+            a->music_album_state = LOADED;
+            /* Artist pages show albums first, then the top tracks. */
+            if (p && p->id == PAGE_DETAIL &&
+                a->detail.item.type == PF_ITEM_ARTIST &&
+                a->music_track_state == LOAD_IDLE)
+                app_load_music_tracks(a, p->parent_id, 1);
+            pf_logf("music: %d albums", a->music_album_count);
+        } else if (req == a->music_track_req) {
+            int i;
+            a->music_track_count = l.count < PF_MUSIC_TRACKS
+                                 ? l.count : PF_MUSIC_TRACKS;
+            for (i = 0; i < a->music_track_count; i++)
+                a->music_tracks[i] = l.items[i];
+            a->music_track_state = LOADED;
+            pf_logf("music: %d tracks", a->music_track_count);
+        } else if (p && p->id == PAGE_LIBRARY && req == p->req) {
+            a->list = l;
+            a->list_state = LOADED;
+            p->load = LOADED;
+            p->start = l.start;
+            p->total = l.total;
+            p->fetch_keep = 0;
+            a->had_network = 1;
+            pf_logf("music: library %d items (total %d)", l.count, l.total);
+        }
     }
 }
 

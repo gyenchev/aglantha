@@ -11,8 +11,33 @@
 
 static int lib_is_list(const App *a) { return a->cfg.library_view != 0; }
 
+static int lib_is_music(const Page *p)
+{
+    return p && (p->collection == PF_COLL_MUSIC ||
+                 p->collection == PF_COLL_BOOKS ||
+                 p->collection == PF_COLL_PODCASTS);
+}
+
+static int lib_playlist_detail(const Page *p)
+{
+    return p && p->playlist_id[0];
+}
+
+static const char *music_tab_name(int tab)
+{
+    switch (tab) {
+    case MUSIC_TAB_ARTISTS: return "Artists";
+    case MUSIC_TAB_ALBUMS: return "Albums";
+    case MUSIC_TAB_TRACKS: return "Tracks";
+    default: return "Playlists";
+    }
+}
+
 static int lib_top(const App *a)
 {
+    const Page *p = a && a->depth > 0 ? &a->pages[a->depth - 1] : NULL;
+    if (lib_is_music(p) && !lib_playlist_detail(p))
+        return (lib_is_list(a) ? 44 : 48);
     if (lib_is_list(a)) return 34;
     if (a->cfg.library_titles)
         return a->cfg.ui_size >= 2 ? 32 : 34;
@@ -280,8 +305,40 @@ static void library_jump(App *a, Page *p, int dir)
 
 void page_library_search(App *a)
 {
+    Page *p = app_page(a);
     if (!a) return;
+    if (p && (lib_playlist_detail(p) || p->music_tab == MUSIC_TAB_PLAYLISTS)) {
+        app_begin_edit(a, APP_EDIT_PLAYLIST);
+        return;
+    }
     app_begin_edit(a, APP_EDIT_SEARCH);
+}
+
+void page_library_start(App *a)
+{
+    Page *p = app_page(a);
+    if (!p) return;
+    if (lib_playlist_detail(p)) {
+        app_begin_edit(a, APP_EDIT_PLAYLIST_RENAME);
+    } else if (p->music_tab == MUSIC_TAB_PLAYLISTS) {
+        app_begin_edit(a, APP_EDIT_PLAYLIST);
+    } else {
+        app_open_search(a);
+    }
+}
+
+static void library_music_set_tab(App *a, Page *p, int tab)
+{
+    p->music_tab = tab;
+    if (tab == MUSIC_TAB_ARTISTS)
+        pf_strlcpy(p->include, "MusicArtist", sizeof(p->include));
+    else if (tab == MUSIC_TAB_ALBUMS)
+        pf_strlcpy(p->include, "MusicAlbum", sizeof(p->include));
+    else if (tab == MUSIC_TAB_TRACKS)
+        pf_strlcpy(p->include, "Audio,AudioBook", sizeof(p->include));
+    else
+        pf_strlcpy(p->include, "Playlist", sizeof(p->include));
+    library_reset(a, p);
 }
 
 void page_library_enter(App *a)
@@ -550,6 +607,19 @@ void page_library_draw(App *a)
     } else {
         ui_header(t, p->title, right);
     }
+    if (lib_is_music(p) && !lib_playlist_detail(p)) {
+        int i, tx = UI_MARGIN;
+        for (i = 0; i < 4; i++) {
+            char label[24];
+            int w;
+            snprintf(label, sizeof(label), "%s%s", i == p->music_tab ? "> " : "",
+                     music_tab_name(i));
+            w = text_width(label, 1);
+            text_draw(tx, UI_HEADER_H + 3, label, 1,
+                      i == p->music_tab ? t->accent : t->text_faint);
+            tx += w + 14;
+        }
+    }
 
     if (p->load == LOADING && a->list.count == 0) {
         ui_loading(t, UI_MARGIN, m->body_y, PORT_SCREEN_W - 20, m->body_h,
@@ -586,7 +656,18 @@ void page_library_draw(App *a)
     if (p->load == LOADING)
         text_draw(PORT_SCREEN_W - 76, m->body_y + 2, "Loading...", 1, t->text_faint);
 
-    if (p->focus >= p->start && p->focus < p->start + a->list.count) {
+    if (lib_playlist_detail(p)) {
+        ui_footer2(t, "Playlist",
+                   UI_BTN_CROSS " Play  " UI_BTN_SQUARE " Add  "
+                   UI_BTN_TRIANGLE " Remove  " UI_BTN_START " Rename");
+    } else if (lib_is_music(p)) {
+        ui_footer2(t, music_tab_name(p->music_tab),
+                   p->music_tab == MUSIC_TAB_PLAYLISTS
+                       ? UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
+                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " New"
+                       : UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
+                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " Search");
+    } else if (p->focus >= p->start && p->focus < p->start + a->list.count) {
         char line[200];
         char sub[80];
         const Item *sel = &a->list.items[p->focus - p->start];
@@ -659,19 +740,56 @@ void page_library_input(App *a, PfKey key)
         library_jump(a, p, 1);
         break;
     case PFK_SQUARE:
-        p->menu = 1;
-        p->menu_at = port_now_ms();
-        p->menu_focus = a->cfg.sort_mode;
+        if (lib_playlist_detail(p)) {
+            const Item *cur = app_music_current(a);
+            if (cur)
+                app_music_playlist_action(a, NW_PLAYLIST_ADD, p->playlist_id,
+                                          NULL, cur->id, NULL);
+            else
+                app_toast(a, "Nothing is playing", 1);
+        } else {
+            p->menu = 1;
+            p->menu_at = port_now_ms();
+            p->menu_focus = a->cfg.sort_mode;
+        }
         break;
     case PFK_TRIANGLE:
-        p->menu = 2;
-        p->menu_at = port_now_ms();
-        p->menu_focus = a->cfg.filter_mode;
+        if (lib_playlist_detail(p)) {
+            int idx = p->focus - p->start;
+            if (idx >= 0 && idx < a->list.count) {
+                const Item *it = &a->list.items[idx];
+                if (it->playlist_item_id[0])
+                    app_music_playlist_action(a, NW_PLAYLIST_REMOVE,
+                                              p->playlist_id, NULL, NULL,
+                                              it->playlist_item_id);
+                else
+                    app_toast(a, "The server did not give this entry an id", 1);
+            }
+        } else if (lib_is_music(p)) {
+            library_music_set_tab(a, p, (p->music_tab + 1) % 4);
+        } else {
+            p->menu = 2;
+            p->menu_at = port_now_ms();
+            p->menu_focus = a->cfg.filter_mode;
+        }
         break;
-    case PFK_CROSS:
-        if (p->focus >= p->start && p->focus < p->start + a->list.count)
-            app_open_detail(a, &a->list.items[p->focus - p->start]);
+    case PFK_CROSS: {
+        int idx = p->focus - p->start;
+        if (idx < 0 || idx >= a->list.count) break;
+        {
+            const Item *it = &a->list.items[idx];
+            if (lib_playlist_detail(p)) {
+                app_music_play_list(a, a->list.items, a->list.count, idx);
+            } else if (p->music_tab == MUSIC_TAB_PLAYLISTS) {
+                app_open_playlist(a, it);
+            } else if (it->type == PF_ITEM_AUDIO) {
+                app_music_play_list(a, a->list.items, a->list.count, idx);
+            } else {
+                app_open_detail(a, it);
+            }
+        }
         break;
+    }
     default:
         break;
     }

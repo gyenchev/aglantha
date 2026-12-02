@@ -268,6 +268,77 @@ int nw_take_play_next(NetWorker *w, NwItemEvent *out)
     return got;
 }
 
+int nw_take_music(NetWorker *w, int *req, ListData *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->music_ready) {
+        *out = w->music;
+        if (req) *req = w->music_req;
+        w->music_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_audio(NetWorker *w, NwAudioEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->audio_ready) {
+        *out = w->audio;
+        w->audio_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_lyrics(NetWorker *w, NwLyricsEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->lyrics_ready) {
+        *out = w->lyrics;
+        w->lyrics_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_playlist(NetWorker *w, NwPlaylistEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->playlist_ready) {
+        *out = w->playlist;
+        w->playlist_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_theme(NetWorker *w, NwMusicEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->theme_ready) {
+        *out = w->theme;
+        w->theme_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
 int nw_take_playback(NetWorker *w, NwPlaybackEvent *out)
 {
     int got = 0;

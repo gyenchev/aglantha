@@ -1046,6 +1046,96 @@ unsigned port_decode_calls(void) { return g_decode_calls; }
 
 void port_audio_set_boost_db(int db) { (void)db; }
 
+/* ------------------------------------------------------- audio-only player */
+static const uint8_t *g_audio_data;
+static int g_audio_active;
+static int g_audio_paused;
+static int g_audio_failed;
+static int g_audio_pos_ms;
+static uint32_t g_audio_tick;
+static int g_audio_duration_ms = 1;
+static int g_audio_hint_ms;
+static char g_audio_err[96];
+
+static void audio_tick(void)
+{
+    uint32_t now;
+    int elapsed;
+    if (!g_audio_active || g_audio_paused) return;
+    now = port_now_ms();
+    elapsed = (int)(now - g_audio_tick);
+    if (elapsed <= 0) return;
+    g_audio_tick = now;
+    g_audio_pos_ms += elapsed;
+    if (g_audio_pos_ms >= g_audio_duration_ms) {
+        g_audio_pos_ms = g_audio_duration_ms;
+        g_audio_active = 0;
+    }
+}
+
+void port_audio_set_duration_hint(int ms)
+{
+    g_audio_hint_ms = ms > 0 ? ms : 0;
+}
+
+PfResult port_audio_play_file(const void *data, size_t len, int start_ms)
+{
+    if (!data || len == 0) return PF_E_ARG;
+    g_audio_data = (const uint8_t *)data;
+    g_audio_active = 1;
+    g_audio_paused = 0;
+    g_audio_failed = 0;
+    /* 128 kbps stereo is the transcode target; the real PSP asks sceMp3. */
+    if (g_audio_hint_ms > 0)
+        g_audio_duration_ms = g_audio_hint_ms;
+    else
+        g_audio_duration_ms = (int)((uint64_t)len * 1000u / 16000u);
+    if (g_audio_duration_ms < 1) g_audio_duration_ms = 1;
+    g_audio_pos_ms = start_ms > 0 ? start_ms : 0;
+    if (g_audio_pos_ms >= g_audio_duration_ms) g_audio_pos_ms = 0;
+    g_audio_tick = port_now_ms();
+    g_audio_err[0] = 0;
+    return PF_OK;
+}
+
+void port_audio_stop(void)
+{
+    g_audio_active = 0;
+    g_audio_data = NULL;
+    g_audio_pos_ms = 0;
+}
+
+void port_audio_pause(int paused)
+{
+    audio_tick();
+    g_audio_paused = paused ? 1 : 0;
+    g_audio_tick = port_now_ms();
+}
+
+void port_audio_seek(int ms)
+{
+    if (ms < 0) ms = 0;
+    if (ms > g_audio_duration_ms) ms = g_audio_duration_ms;
+    g_audio_pos_ms = ms;
+    g_audio_tick = port_now_ms();
+}
+
+int port_audio_position_ms(void)
+{
+    audio_tick();
+    return g_audio_pos_ms;
+}
+
+int port_audio_finished(void)
+{
+    audio_tick();
+    return !g_audio_active && g_audio_data != NULL && g_audio_pos_ms >= g_audio_duration_ms;
+}
+
+int port_audio_failed(void) { return g_audio_failed; }
+int port_audio_playing(void) { audio_tick(); return g_audio_active; }
+const char *port_audio_error(void) { return g_audio_err; }
+
 /* --------------------------------------------------------------------- osk */
 static int g_osk_pending;
 static char g_osk_value[256];

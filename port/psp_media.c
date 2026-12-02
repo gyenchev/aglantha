@@ -15,6 +15,7 @@
 #include <pspmpeg.h>
 #include <pspaudio.h>
 #include <pspaudiocodec.h>
+#include <pspmp3.h>
 #include <psputils.h>
 #include <malloc.h>
 #include <stdlib.h>
@@ -710,4 +711,275 @@ void port_video_close(void)
     free(v->work);
     video_block_free();
     pf_mem_free(v);
+}
+
+/* ------------------------------------------------------- audio-only player */
+#define AUDIO_MP3_BUF_BYTES 16384u
+#define AUDIO_PCM_MAX_SAMPLES 1152
+
+typedef struct AudioFileCtx {
+    const uint8_t *data;
+    size_t len;
+    volatile int stop;
+    volatile int paused;
+    volatile int finished;
+    volatile int failed;
+    volatile int position_ms;
+    volatile int seek_ms;
+    volatile int seek_req;
+    int handle;
+    int channel;
+    int src;
+    int rate;
+    int max_samples;
+    int duration_ms;
+    char err[96];
+    PortThread *thread;
+    uint8_t ring[AUDIO_MP3_BUF_BYTES] __attribute__((aligned(64)));
+    int16_t pcm[AUDIO_PCM_MAX_SAMPLES * 2] __attribute__((aligned(64)));
+} AudioFileCtx;
+
+static AudioFileCtx *g_audio_file;
+static int g_mp3_res;
+
+static int audio_file_open(AudioFileCtx *c, int skip_ms)
+{
+    SceMp3InitArg init;
+    c->handle = -1;
+    c->channel = -1;
+    c->src = 0;
+    memset(&init, 0, sizeof(init));
+    init.mp3StreamStart = 0;
+    init.mp3StreamEnd = (SceOff)c->len;
+    init.mp3Buf = c->ring;
+    init.mp3BufSize = (SceInt32)sizeof(c->ring);
+    init.pcmBuf = (SceUChar8 *)c->pcm;
+    init.pcmBufSize = (SceInt32)sizeof(c->pcm);
+    c->handle = sceMp3ReserveMp3Handle(&init);
+    if (c->handle < 0) {
+        snprintf(c->err, sizeof(c->err), "sceMp3ReserveMp3Handle failed");
+        return -1;
+    }
+    if (sceMp3Init(c->handle) < 0) {
+        snprintf(c->err, sizeof(c->err), "sceMp3Init failed");
+        sceMp3ReleaseMp3Handle(c->handle);
+        c->handle = -1;
+        return -1;
+    }
+    c->rate = sceMp3GetSamplingRate(c->handle);
+    if (c->rate <= 0) c->rate = 44100;
+    c->max_samples = sceMp3GetMaxOutputSample(c->handle);
+    if (c->max_samples <= 0) c->max_samples = AUDIO_PCM_MAX_SAMPLES;
+    if (c->max_samples > AUDIO_PCM_MAX_SAMPLES)
+        c->max_samples = AUDIO_PCM_MAX_SAMPLES;
+    {
+        int rc = sceAudioSRCChReserve(c->max_samples, c->rate, 2);
+        if (rc >= 0) {
+            c->src = 1;
+            c->channel = rc;
+        } else {
+            rc = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, c->max_samples,
+                                   PSP_AUDIO_FORMAT_STEREO);
+            if (rc < 0) {
+                snprintf(c->err, sizeof(c->err), "no audio output channel");
+                sceMp3ReleaseMp3Handle(c->handle);
+                c->handle = -1;
+                return -1;
+            }
+            c->channel = rc;
+        }
+    }
+    c->position_ms = skip_ms > 0 ? skip_ms : 0;
+    pf_logf("audio: mp3 %d Hz, %d samples, %d kbps, start %d ms",
+            c->rate, c->max_samples,
+            (int)(sceMp3GetBitRate(c->handle) / 1000), c->position_ms);
+    return 0;
+}
+
+static void audio_file_close(AudioFileCtx *c)
+{
+    if (c->src) {
+        sceAudioSRCChRelease();
+        c->src = 0;
+    } else if (c->channel >= 0) {
+        sceAudioChRelease(c->channel);
+    }
+    c->channel = -1;
+    if (c->handle >= 0) {
+        sceMp3ReleaseMp3Handle(c->handle);
+        c->handle = -1;
+    }
+}
+
+static void audio_file_thread(void *arg)
+{
+    AudioFileCtx *c = (AudioFileCtx *)arg;
+    int skip_ms = c->seek_ms;
+
+    for (;;) {
+        int skip_left = skip_ms;
+        int idle = 0;
+        if (c->stop) break;
+        if (audio_file_open(c, skip_ms) != 0) {
+            c->failed = 1;
+            break;
+        }
+        while (!c->stop) {
+            SceUChar8 *dst = NULL;
+            SceInt32 to_add = 0, offset = 0;
+            SceShort16 *pcm = NULL;
+            int n, bytes;
+            if (c->paused) {
+                port_sleep_ms(20);
+                continue;
+            }
+            if (c->seek_req) {
+                c->seek_req = 0;
+                skip_ms = c->seek_ms;
+                break;
+            }
+            if (sceMp3GetInfoToAddStreamData(c->handle, &dst, &to_add,
+                                             &offset) >= 0 && to_add > 0 &&
+                offset < (int)c->len) {
+                int avail = (int)c->len - offset;
+                int take = to_add < avail ? to_add : avail;
+                memcpy(dst, c->data + offset, (size_t)take);
+                sceKernelDcacheWritebackRange(dst, (unsigned)((take + 63) & ~63));
+                sceMp3NotifyAddStreamData(c->handle, take);
+                idle = 0;
+            }
+            n = sceMp3Decode(c->handle, &pcm);
+            bytes = n;
+            if (bytes > 0) {
+                int frames = bytes / 4;
+                int ms;
+                idle = 0;
+                if (skip_left > 0) {
+                    ms = (int)((long long)frames * 1000 / c->rate);
+                    if (ms < 1) ms = 1;
+                    skip_left -= ms;
+                    continue;
+                }
+                if (frames < c->max_samples)
+                    memset(pcm + frames * 2, 0,
+                           (size_t)(c->max_samples - frames) * 2u *
+                           sizeof(int16_t));
+                if (g_audio_gain_q8 > 256) {
+                    g_audio_clipped += pf_pcm_gain(pcm,
+                        (size_t)c->max_samples * 2u, g_audio_gain_q8);
+                    sceKernelDcacheWritebackRange(pcm,
+                        (unsigned)(c->max_samples * 2 * (int)sizeof(int16_t)));
+                }
+                if (c->src)
+                    sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, pcm);
+                else
+                    sceAudioOutputBlocking(c->channel, PSP_AUDIO_VOLUME_MAX, pcm);
+                ms = (int)((long long)frames * 1000 / c->rate);
+                if (ms < 1) ms = 1;
+                c->position_ms += ms;
+            } else if (bytes < 0) {
+                break;  /* end of stream */
+            } else {
+                idle++;
+                if (idle > 400 && offset >= (int)c->len) break;
+                port_sleep_ms(5);
+            }
+        }
+        audio_file_close(c);
+        if (c->stop) break;
+        if (!c->seek_req) {
+            c->finished = 1;
+            break;
+        }
+    }
+    pf_logf("audio: end at %d ms%s", c->position_ms,
+            c->failed ? " (failed)" : "");
+    pf_log_flush();
+}
+
+void port_audio_set_duration_hint(int ms)
+{
+    (void)ms;
+}
+
+PfResult port_audio_play_file(const void *data, size_t len, int start_ms)
+{
+    AudioFileCtx *c;
+    if (!data || len == 0) return PF_E_ARG;
+    port_audio_stop();
+    c = (AudioFileCtx *)pf_mem_alloc(sizeof(*c));
+    if (!c) return PF_E_MEM;
+    memset(c, 0, sizeof(*c));
+    c->data = (const uint8_t *)data;
+    c->len = len;
+    c->handle = -1;
+    c->channel = -1;
+    c->seek_ms = start_ms > 0 ? start_ms : 0;
+    if (!g_mp3_res) {
+        if (sceMp3InitResource() < 0) {
+            pf_mem_free(c);
+            return PF_E_UNSUPPORTED;
+        }
+        g_mp3_res = 1;
+    }
+    if (port_thread_start(&c->thread, "audio-file", audio_file_thread, c,
+                          32) != PF_OK) {
+        pf_mem_free(c);
+        return PF_E_MEM;
+    }
+    g_audio_file = c;
+    return PF_OK;
+}
+
+void port_audio_stop(void)
+{
+    AudioFileCtx *c = g_audio_file;
+    if (!c) return;
+    c->stop = 1;
+    if (c->thread) {
+        if (port_thread_join(c->thread, 3000) == PF_OK)
+            port_thread_destroy(c->thread);
+        c->thread = NULL;
+    }
+    pf_mem_free(c);
+    g_audio_file = NULL;
+}
+
+void port_audio_pause(int paused)
+{
+    if (g_audio_file) g_audio_file->paused = paused ? 1 : 0;
+}
+
+void port_audio_seek(int ms)
+{
+    if (!g_audio_file) return;
+    if (ms < 0) ms = 0;
+    g_audio_file->seek_ms = ms;
+    g_audio_file->finished = 0;
+    g_audio_file->seek_req = 1;
+}
+
+int port_audio_position_ms(void)
+{
+    return g_audio_file ? g_audio_file->position_ms : 0;
+}
+
+int port_audio_finished(void)
+{
+    return g_audio_file ? g_audio_file->finished : 0;
+}
+
+int port_audio_failed(void)
+{
+    return g_audio_file ? g_audio_file->failed : 0;
+}
+
+int port_audio_playing(void)
+{
+    return g_audio_file && !g_audio_file->finished && !g_audio_file->paused;
+}
+
+const char *port_audio_error(void)
+{
+    return g_audio_file ? g_audio_file->err : "";
 }

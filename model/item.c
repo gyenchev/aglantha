@@ -34,6 +34,11 @@ static const ItemTypeInfo item_types[] = {
     { PF_ITEM_FOLDER,  "Folder",        "CollectionFolder", "Folder",    0, 0, 1 },
     { PF_ITEM_VIEW,    "UserView",      NULL,              "Library",    0, 0, 0 },
     { PF_ITEM_VIDEO,   "Video",         "MusicVideo",      "Video",      1, 1, 0 },
+    { PF_ITEM_ARTIST,  "MusicArtist",   "Artist",          "Artist",     1, 0, 1 },
+    { PF_ITEM_ALBUM,   "MusicAlbum",    "Album",           "Album",      1, 0, 1 },
+    { PF_ITEM_AUDIO,   "Audio",         "MusicTrack",      "Track",      1, 1, 0 },
+    { PF_ITEM_AUDIO,   "AudioBook",     "PodcastEpisode",  "Track",      1, 1, 0 },
+    { PF_ITEM_PLAYLIST,"Playlist",      NULL,              "Playlist",   0, 0, 1 },
     { PF_ITEM_OTHER,   "TvChannel",     "LiveTvProgram",   "Item",       0, 0, 0 }
 };
 
@@ -52,7 +57,8 @@ static const ItemCollectionInfo item_collections[] = {
     { PF_COLL_PHOTOS,    "photos" },
     { PF_COLL_LIVETV,    "livetv" },
     { PF_COLL_BOXSETS,   "boxsets" },
-    { PF_COLL_PLAYLISTS, "playlists" }
+    { PF_COLL_PLAYLISTS, "playlists" },
+    { PF_COLL_PODCASTS,  "podcasts" }
 };
 
 static const ItemTypeInfo *item_type_info(int type)
@@ -130,6 +136,17 @@ void item_subtitle(const Item *it, char *buf, size_t cap)
                      it->episode_number);
     } else if (it->type == PF_ITEM_SEASON && it->series_name[0]) {
         snprintf(buf, cap, "%s", it->series_name);
+    } else if (it->type == PF_ITEM_AUDIO) {
+        if (it->artist_name[0] && it->album_name[0])
+            snprintf(buf, cap, "%s  ·  %s", it->artist_name, it->album_name);
+        else if (it->artist_name[0])
+            snprintf(buf, cap, "%s", it->artist_name);
+        else if (it->album_name[0])
+            snprintf(buf, cap, "%s", it->album_name);
+    } else if (it->type == PF_ITEM_ALBUM) {
+        if (it->artist_name[0]) snprintf(buf, cap, "%s", it->artist_name);
+    } else if (it->type == PF_ITEM_ARTIST && it->play_count > 0) {
+        snprintf(buf, cap, "%d plays", it->play_count);
     }
 }
 
@@ -376,6 +393,29 @@ void detail_cycle_audio(const ItemDetail *d, int *index, int dir)
     else cur = (cur + dir + count) % count;
     (void)pos;
     *index = positions[cur];
+}
+
+int item_is_audio(const Item *it)
+{
+    return it && (it->type == PF_ITEM_AUDIO ||
+                  it->type == PF_ITEM_ALBUM ||
+                  it->type == PF_ITEM_ARTIST);
+}
+
+/* "1. Song" / "2-3. Song" with the disc only when the album has more than
+ * one.  The caller decides whether to include the artist. */
+void item_track_label(const Item *it, char *buf, size_t cap)
+{
+    if (!buf || cap == 0) return;
+    buf[0] = 0;
+    if (!it) return;
+    if (it->disc_number > 1 && it->track_number > 0)
+        snprintf(buf, cap, "%d-%02d  %s", it->disc_number, it->track_number,
+                 it->name);
+    else if (it->track_number > 0)
+        snprintf(buf, cap, "%02d  %s", it->track_number, it->name);
+    else
+        pf_strlcpy(buf, it->name, cap);
 }
 
 void detail_cycle_sub(const ItemDetail *d, int *index, int dir)

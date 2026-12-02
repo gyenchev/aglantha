@@ -195,6 +195,76 @@ void nw_request_stream(NetWorker *w, int req, const char *url,
     nw_enqueue(w, &j);
 }
 
+void nw_request_music(NetWorker *w, int req, const char *parent_id, int recursive,
+                      const char *include_types, int start, int limit,
+                      int sort_mode, int artist_mode)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_MUSIC, req);
+    pf_strlcpy(j.parent, parent_id ? parent_id : "", sizeof(j.parent));
+    pf_strlcpy(j.include, include_types ? include_types : "", sizeof(j.include));
+    j.recursive = recursive;
+    j.start = start;
+    j.limit = limit;
+    j.sort = sort_mode;
+    j.op = artist_mode;
+    nw_enqueue(w, &j);
+}
+
+void nw_request_audio(NetWorker *w, int req, const char *item_id,
+                      long long start_ticks)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_AUDIO, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    j.ticks = start_ticks;
+    nw_enqueue(w, &j);
+}
+
+void nw_audio_release(NetWorker *w)
+{
+    if (!w) return;
+    nw_lock(w);
+    memset(&w->audio, 0, sizeof(w->audio));
+    w->audio_ready = 0;
+    nw_unlock(w);
+}
+
+void nw_request_lyrics(NetWorker *w, int req, const char *item_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_LYRICS, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    nw_enqueue(w, &j);
+}
+
+void nw_request_playlist(NetWorker *w, int req, int op, const char *playlist_id,
+                         const char *name, const char *item_id,
+                         const char *entry_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_PLAYLIST, req);
+    j.op = op;
+    pf_strlcpy(j.id, playlist_id ? playlist_id : "", sizeof(j.id));
+    pf_strlcpy(j.name, name ? name : "", sizeof(j.name));
+    pf_strlcpy(j.parent, item_id ? item_id : "", sizeof(j.parent));
+    pf_strlcpy(j.entry, entry_id ? entry_id : "", sizeof(j.entry));
+    nw_enqueue(w, &j);
+}
+
+void nw_request_theme(NetWorker *w, int req, const char *item_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_THEME, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    nw_enqueue(w, &j);
+}
+
 void nw_request_image(NetWorker *w, int req, const char *id, int backdrop,
                       const char *tag, int slot)
 {

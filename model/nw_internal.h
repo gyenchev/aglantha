@@ -35,6 +35,7 @@
 #define NW_BW_SAMPLE_BYTES (512 * 1024)
 #define NW_BW_SAMPLES 3
 #define NW_BW_TIMEOUT_MS 12000
+#define NW_AUDIO_FILE_CAP (6 * 1024 * 1024)
 
 #define NJ_AUTH NW_JOB_AUTH
 #define NJ_HOME NW_JOB_HOME
@@ -55,6 +56,11 @@
 #define NJ_BROWSE NW_JOB_BROWSE
 #define NJ_BANDWIDTH NW_JOB_BANDWIDTH
 #define NJ_SEARCH NW_JOB_SEARCH
+#define NJ_MUSIC NW_JOB_MUSIC
+#define NJ_AUDIO NW_JOB_AUDIO
+#define NJ_LYRICS NW_JOB_LYRICS
+#define NJ_PLAYLIST NW_JOB_PLAYLIST
+#define NJ_THEME NW_JOB_THEME
 
 typedef struct NetJob {
     int  kind;
@@ -65,12 +71,15 @@ typedef struct NetJob {
     int  item_type;
     int  bitrate;
     int  audio_index, sub_index;
+    int  op;
     long long ticks;
     char id[PF_ID_MAX];
     char parent[PF_ID_MAX];
     char tag[24];
     char include[64];
     char search[64];
+    char name[96];
+    char entry[PF_ID_MAX];
     char url[1200];
     PfPlaybackReport report;
 } NetJob;
@@ -143,6 +152,18 @@ struct NetWorker {
     size_t   plist_cap;
     uint8_t *abuf;
     size_t   abuf_cap;
+    uint8_t *audio_file;
+    size_t   audio_file_cap;
+    int music_ready, music_req;
+    ListData music;
+    int audio_ready;
+    NwAudioEvent audio;
+    int lyrics_ready;
+    NwLyricsEvent lyrics;
+    int playlist_ready;
+    NwPlaylistEvent playlist;
+    int theme_ready;
+    NwMusicEvent theme;
     int stream_stage;       /* 0 playlist/init, 1 segments, 2 done, -1 error */
     int stream_ms;
     int stream_target;
@@ -225,6 +246,11 @@ void nw_job_subtitle(NetWorker *w, NetJob *j);
 void nw_job_mark(NetWorker *w, NetJob *j);
 void nw_job_ping(NetWorker *w);
 void nw_job_bandwidth(NetWorker *w, NetJob *j);
+void nw_job_music(NetWorker *w, NetJob *j);
+void nw_job_audio(NetWorker *w, NetJob *j);
+void nw_job_lyrics(NetWorker *w, NetJob *j);
+void nw_job_playlist(NetWorker *w, NetJob *j);
+void nw_job_theme(NetWorker *w, NetJob *j);
 
 /* nw_image.c */
 void nw_job_image(NetWorker *w, NetJob *j);

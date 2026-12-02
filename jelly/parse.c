@@ -22,6 +22,39 @@ static void image_tag_from(const PfJson *node, const char *key, char *dst, size_
     if (v) pf_strlcpy(dst, v, cap);
 }
 
+/* Jellyfin uses AlbumArtists/ArtistItems arrays of objects and Artists as an
+ * array of names; take the first useful entry from whichever is present. */
+static void music_credits(const PfJson *node, Item *out)
+{
+    const PfJson *arr;
+    const char *s;
+    arr = pf_json_get(node, "AlbumArtists");
+    if (!pf_json_str(pf_json_get(pf_json_at(arr, 0), "Name"), NULL))
+        arr = pf_json_get(node, "ArtistItems");
+    s = pf_json_str(pf_json_get(pf_json_at(arr, 0), "Name"), NULL);
+    if (s && s[0]) pf_strlcpy(out->artist_name, s, sizeof(out->artist_name));
+    s = pf_json_str(pf_json_get(pf_json_at(arr, 0), "Id"), NULL);
+    if (s && s[0]) pf_strlcpy(out->artist_id, s, sizeof(out->artist_id));
+    if (!out->artist_name[0]) {
+        s = pf_json_str(pf_json_get(node, "AlbumArtist"), NULL);
+        if (s && s[0]) pf_strlcpy(out->artist_name, s, sizeof(out->artist_name));
+    }
+    if (!out->artist_name[0]) {
+        s = pf_json_str(pf_json_at(pf_json_get(node, "Artists"), 0), NULL);
+        if (s && s[0]) pf_strlcpy(out->artist_name, s, sizeof(out->artist_name));
+    }
+    if (!out->artist_id[0] && out->type == PF_ITEM_ARTIST)
+        pf_strlcpy(out->artist_id, out->id, sizeof(out->artist_id));
+    s = pf_json_str(pf_json_get(node, "Album"), NULL);
+    if (s && s[0]) pf_strlcpy(out->album_name, s, sizeof(out->album_name));
+    if (!out->album_name[0] && out->type == PF_ITEM_ALBUM)
+        pf_strlcpy(out->album_name, out->name, sizeof(out->album_name));
+    if (!out->album_id[0] && out->type == PF_ITEM_ALBUM)
+        pf_strlcpy(out->album_id, out->id, sizeof(out->album_id));
+    pf_sanitize(out->album_name);
+    pf_sanitize(out->artist_name);
+}
+
 void jelly_parse_item(const PfJson *node, Item *out)
 {
     const PfJson *ud;
@@ -54,7 +87,18 @@ void jelly_parse_item(const PfJson *node, Item *out)
     out->collection = (uint8_t)item_collection_from_wire(pf_json_str(
         pf_json_get(node, "CollectionType"), ""));
     out->is_folder = (uint8_t)pf_json_bool(pf_json_get(node, "IsFolder"), 0);
-    out->can_play = pf_streq_ci(pf_json_str(pf_json_get(node, "MediaType"), ""), "Video");
+    out->can_play = pf_streq_ci(pf_json_str(pf_json_get(node, "MediaType"), ""), "Video") ||
+                    pf_streq_ci(pf_json_str(pf_json_get(node, "MediaType"), ""), "Audio");
+    out->track_number = out->episode_number;
+    out->disc_number = out->season_number;
+    copy_id(out->album_id, sizeof(out->album_id), node, "AlbumId");
+    copy_id(out->playlist_item_id, sizeof(out->playlist_item_id), node,
+            "PlaylistItemId");
+    music_credits(node, out);
+    {
+        const PfJson *music_ud = pf_json_get(node, "UserData");
+        out->play_count = (int)pf_json_int(pf_json_get(music_ud, "PlayCount"), 0);
+    }
 
     image_tag_from(node, "ImageTags", out->image_tag, sizeof(out->image_tag));
     pf_strlcpy(out->image_id, out->id, sizeof(out->image_id));
@@ -80,6 +124,13 @@ void jelly_parse_item(const PfJson *node, Item *out)
         if (stag && out->series_id[0]) {
             pf_strlcpy(out->image_tag, stag, sizeof(out->image_tag));
             pf_strlcpy(out->image_id, out->series_id, sizeof(out->image_id));
+        }
+    }
+    if (!out->image_tag[0] && out->type == PF_ITEM_AUDIO && out->album_id[0]) {
+        const char *atag = pf_json_str(pf_json_get(node, "AlbumPrimaryImageTag"), NULL);
+        if (atag) {
+            pf_strlcpy(out->image_tag, atag, sizeof(out->image_tag));
+            pf_strlcpy(out->image_id, out->album_id, sizeof(out->image_id));
         }
     }
     if (!out->backdrop_tag[0]) {
@@ -189,5 +240,19 @@ int jelly_parse_detail(const PfJson *root, ItemDetail *out)
         }
     }
     out->track_count = jelly_parse_tracks(streams, out->tracks, PF_TRACK_MAX);
+    {
+        const PfJson *chapters = pf_json_get(root, "Chapters");
+        int n = pf_json_count(chapters);
+        if (n > PF_CHAPTER_MAX) n = PF_CHAPTER_MAX;
+        for (i = 0; i < n; i++) {
+            const PfJson *ch = pf_json_at(chapters, i);
+            out->chapters[i].start_ticks =
+                pf_json_int(pf_json_get(ch, "StartPositionTicks"), 0);
+            pf_strlcpy(out->chapters[i].name,
+                       pf_json_str(pf_json_get(ch, "Name"), ""),
+                       sizeof(out->chapters[i].name));
+            out->chapter_count++;
+        }
+    }
     return out->item.id[0] ? PF_OK : PF_E_PARSE;
 }

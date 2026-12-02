@@ -28,6 +28,9 @@ SERVER_NAME = "Test Jellyfin"
 SERVER_VERSION = "10.9.9"
 # Used by the bounded-download fallback when a server has no BitrateTest.
 FALLBACK_BLOB = bytes(range(256)) * 4096  # 1 MiB
+AUDIO = (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" +
+         bytes(32768))
+
 SUBTITLE = (b"1\n"
             b"00:00:01,000 --> 00:00:03,000\n"
             b"Hello from the server\n"
@@ -60,6 +63,9 @@ class State:
         self.last_playing = {}
         self.last_progress = {}
         self.last_stopped = {}
+        self.playlists = {"pl1": ["t1", "t2"]}
+        self.play_counts = {"t1": 12, "t4": 5}
+        self.next_playlist = 2
 
 STATE = State()
 
@@ -117,6 +123,86 @@ ITEMS = {
            "Overview": "An early red sky sends the whole island to the harbour, and the instruments to their limits.",
            "SeriesPrimaryImageTag": "tag-s1", "ParentId": "se1",
            "ParentBackdropItemId": "s1", "ParentBackdropImageTags": ["bd-s1"]},
+    "lib-music": {"Name": "Music", "Type": "CollectionFolder", "CollectionType": "music",
+                  "IsFolder": True, "ImageTags": {"Primary": "tag-lib-music"}},
+    "ar1": {"Name": "Aurora Field", "Type": "MusicArtist", "IsFolder": True,
+            "Overview": "Slow-burning ambient folk recorded on the north coast.",
+            "ImageTags": {"Primary": "tag-ar1"},
+            "BackdropImageTags": ["bd-ar1"], "ParentId": "lib-music",
+            "AlbumArtistId": "ar1"},
+    "ar2": {"Name": "The Long Way Home", "Type": "MusicArtist", "IsFolder": True,
+            "Overview": "A two-piece band that writes songs about trains and weather.",
+            "ImageTags": {"Primary": "tag-ar2"},
+            "BackdropImageTags": ["bd-ar2"], "ParentId": "lib-music",
+            "AlbumArtistId": "ar2"},
+    "al1": {"Name": "Winter Signals", "Type": "MusicAlbum", "IsFolder": True,
+            "AlbumArtist": "Aurora Field", "AlbumArtists": [{"Id": "ar1", "Name": "Aurora Field"}],
+            "ProductionYear": 2023, "RunTimeTicks": 18300000000,
+            "DateCreated": "2024-02-03T10:00:00.0000000Z",
+            "Overview": "Nine quiet pieces for short days.",
+            "ImageTags": {"Primary": "tag-al1"},
+            "BackdropImageTags": ["bd-al1"], "ParentId": "lib-music",
+            "AlbumArtistId": "ar1"},
+    "al2": {"Name": "Paper Lanterns", "Type": "MusicAlbum", "IsFolder": True,
+            "AlbumArtist": "The Long Way Home", "AlbumArtists": [{"Id": "ar2", "Name": "The Long Way Home"}],
+            "ProductionYear": 2021, "RunTimeTicks": 14100000000,
+            "DateCreated": "2023-03-03T10:00:00.0000000Z",
+            "Overview": "Songs for the last train.",
+            "ImageTags": {"Primary": "tag-al2"},
+            "BackdropImageTags": ["bd-al2"], "ParentId": "lib-music",
+            "AlbumArtistId": "ar2"},
+    "t1": {"Name": "First Snow", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al1", "Album": "Winter Signals", "AlbumArtist": "Aurora Field",
+           "AlbumArtists": [{"Id": "ar1", "Name": "Aurora Field"}],
+           "Artists": ["Aurora Field"], "ParentIndexNumber": 1, "IndexNumber": 1,
+           "RunTimeTicks": 2140000000, "ProductionYear": 2023,
+           "DateCreated": "2024-02-03T10:01:00.0000000Z",
+           "AlbumPrimaryImageTag": "tag-al1", "ParentId": "al1",
+           "AlbumArtistId": "ar1"},
+    "t2": {"Name": "Glass Harbour", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al1", "Album": "Winter Signals", "AlbumArtist": "Aurora Field",
+           "AlbumArtists": [{"Id": "ar1", "Name": "Aurora Field"}],
+           "Artists": ["Aurora Field"], "ParentIndexNumber": 1, "IndexNumber": 2,
+           "RunTimeTicks": 2360000000, "ProductionYear": 2023,
+           "DateCreated": "2024-02-03T10:02:00.0000000Z",
+           "AlbumPrimaryImageTag": "tag-al1", "ParentId": "al1",
+           "AlbumArtistId": "ar1"},
+    "t3": {"Name": "Northbound", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al1", "Album": "Winter Signals", "AlbumArtist": "Aurora Field",
+           "AlbumArtists": [{"Id": "ar1", "Name": "Aurora Field"}],
+           "Artists": ["Aurora Field"], "ParentIndexNumber": 1, "IndexNumber": 3,
+           "RunTimeTicks": 1980000000, "ProductionYear": 2023,
+           "DateCreated": "2024-02-03T10:03:00.0000000Z",
+           "AlbumPrimaryImageTag": "tag-al1", "ParentId": "al1",
+           "AlbumArtistId": "ar1"},
+    "t4": {"Name": "Last Train", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al2", "Album": "Paper Lanterns",
+           "AlbumArtist": "The Long Way Home",
+           "AlbumArtists": [{"Id": "ar2", "Name": "The Long Way Home"}],
+           "Artists": ["The Long Way Home"], "ParentIndexNumber": 1, "IndexNumber": 1,
+           "RunTimeTicks": 2210000000, "ProductionYear": 2021,
+           "DateCreated": "2023-03-03T10:01:00.0000000Z",
+           "AlbumPrimaryImageTag": "tag-al2", "ParentId": "al2",
+           "AlbumArtistId": "ar2"},
+    "t5": {"Name": "Lanterns", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al2", "Album": "Paper Lanterns",
+           "AlbumArtist": "The Long Way Home",
+           "AlbumArtists": [{"Id": "ar2", "Name": "The Long Way Home"}],
+           "Artists": ["The Long Way Home"], "ParentIndexNumber": 1, "IndexNumber": 2,
+           "RunTimeTicks": 2060000000, "ProductionYear": 2021,
+           "DateCreated": "2023-03-03T10:02:00.0000000Z",
+           "AlbumPrimaryImageTag": "tag-al2", "ParentId": "al2",
+           "AlbumArtistId": "ar2"},
+    "theme-aurora": {"Name": "Aurora Field Theme", "Type": "Audio", "MediaType": "Audio",
+           "AlbumId": "al1", "Album": "Winter Signals", "AlbumArtist": "Aurora Field",
+           "AlbumArtists": [{"Id": "ar1", "Name": "Aurora Field"}],
+           "Artists": ["Aurora Field"], "ParentIndexNumber": 1, "IndexNumber": 9,
+           "RunTimeTicks": 420000000, "ProductionYear": 2023,
+           "AlbumPrimaryImageTag": "tag-al1", "ParentId": "al1",
+           "AlbumArtistId": "ar1"},
+    "pl1": {"Name": "Quiet Evenings", "Type": "Playlist", "IsFolder": True,
+            "MediaType": "Audio", "ChildCount": 2,
+            "ImageTags": {"Primary": "tag-pl1"}, "ParentId": "lib-music"},
 }
 
 CHILDREN = {
@@ -124,6 +210,9 @@ CHILDREN = {
     "lib-shows": ["s1"],
     "s1": ["se1"],
     "se1": ["e1", "e2", "e3"],
+    "lib-music": ["ar1", "ar2", "al1", "al2"],
+    "al1": ["t1", "t2", "t3"],
+    "al2": ["t4", "t5"],
 }
 
 # Search-only catalogue entries.  They live in the existing libraries but are
@@ -196,6 +285,7 @@ def user_data(item_id):
         "Played": bool(STATE.played.get(item_id, False)),
         "IsFavorite": bool(STATE.favorites.get(item_id, False)),
         "PlaybackPositionTicks": int(STATE.resume.get(item_id, 0)),
+        "PlayCount": int(STATE.play_counts.get(item_id, 0)),
     }
 
 def item_json(item_id, detail=False):
@@ -204,6 +294,8 @@ def item_json(item_id, detail=False):
     base["UserData"] = user_data(item_id)
     base["MediaSources"] = []
     base["ImageTags"] = dict(base.get("ImageTags", {}))
+    if item_id in STATE.playlists:
+        base["ChildCount"] = len(STATE.playlists[item_id])
     if detail:
         streams = [
             {"Type": "Video", "Index": 0, "Codec": "h264", "Width": 1920, "Height": 1080},
@@ -461,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == f"/Users/{uid}/Views":
-            items = [item_json(x) for x in ("lib-movies", "lib-shows")]
+            items = [item_json(x) for x in ("lib-movies", "lib-shows", "lib-music")]
             self.send_json(query_result(items))
             return
         if path == "/UserItems/Resume":
@@ -477,10 +569,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == f"/Users/{uid}/Items":
             parent = qs.get("ParentId", [""])[0]
             search = qs.get("SearchTerm", [""])[0].strip().lower()
-            if parent:
+            types = qs.get("IncludeItemTypes", [""])[0]
+            artists = qs.get("ArtistIds", [""])[0]
+            recursive = qs.get("Recursive", ["false"])[0] == "true"
+            if artists:
+                ids = [i for i in ITEMS
+                       if ITEMS[i].get("AlbumArtistId") == artists]
+            elif types and "Playlist" in types:
+                ids = list(STATE.playlists.keys())
+            elif parent:
                 if search:
                     ids = [i for i in ITEMS
                            if ITEMS[i].get("ParentId") == parent]
+                elif recursive:
+                    ids = []
+
+                    def walk(pid):
+                        for child in CHILDREN.get(pid, []):
+                            ids.append(child)
+                            walk(child)
+
+                    walk(parent)
                 else:
                     ids = list(CHILDREN.get(parent, []))
             elif search:
@@ -489,7 +598,6 @@ class Handler(BaseHTTPRequestHandler):
                 ids = list(ITEMS.keys())
             else:
                 ids = []
-            types = qs.get("IncludeItemTypes", [""])[0]
             if types:
                 allowed = set(t.strip() for t in types.split(",") if t.strip())
                 ids = [i for i in ids if ITEMS[i]["Type"] in allowed]
@@ -506,11 +614,51 @@ class Handler(BaseHTTPRequestHandler):
                 ids.sort(key=lambda i: ITEMS[i].get("DateCreated", ""), reverse=(order == "Descending"))
             elif sort == "CommunityRating":
                 ids.sort(key=lambda i: ITEMS[i].get("CommunityRating", 0), reverse=(order == "Descending"))
+            elif "PlayCount" in sort:
+                ids.sort(key=lambda i: STATE.play_counts.get(i, 0), reverse=(order == "Descending"))
+            elif "ProductionYear" in sort:
+                ids.sort(key=lambda i: (ITEMS[i].get("ProductionYear", 0), ITEMS[i]["Name"].lower()),
+                         reverse=(order == "Descending"))
             else:
                 ids.sort(key=lambda i: ITEMS[i]["Name"].lower(), reverse=(order == "Descending"))
             start = int(qs.get("StartIndex", ["0"])[0])
             limit = int(qs.get("Limit", ["48"])[0])
             self.send_json(query_result([item_json(x) for x in ids], start, limit))
+            return
+        if path.startswith("/Playlists/") and path.endswith("/Items"):
+            playlist_id = path.split("/")[2]
+            if playlist_id not in STATE.playlists:
+                self.send_json({"error": "no playlist"}, 404)
+                return
+            entries = []
+            for n, item_id in enumerate(STATE.playlists[playlist_id]):
+                node = item_json(item_id)
+                node["PlaylistItemId"] = "entry-%s-%d" % (playlist_id, n)
+                entries.append(node)
+            self.send_json(query_result(entries))
+            return
+        if path.startswith("/Items/") and path.endswith("/InstantMix"):
+            seed = path.split("/")[2]
+            mix = ["t1", "t4", "t2", "t5", "t3"]
+            if ITEMS.get(seed, {}).get("MediaType") == "Audio":
+                mix = [seed] + [i for i in mix if i != seed]
+            limit = int(qs.get("Limit", ["32"])[0])
+            self.send_json(query_result([item_json(x) for x in mix[:limit]]))
+            return
+        if path.startswith("/Audio/") and path.endswith("/Lyrics"):
+            self.send_json({"Lyrics": [
+                {"Text": "The first snow on the harbour wall", "Start": 10000000},
+                {"Text": "and the boats asleep below", "Start": 50000000},
+                {"Text": "we kept the lantern burning", "Start": 90000000},
+                {"Text": "for the ones still out in the snow", "Start": 130000000},
+            ]})
+            return
+        if path.startswith("/Items/") and path.endswith("/ThemeMedia"):
+            self.send_json({"ThemeSongs": [item_json("theme-aurora")],
+                            "ThemeVideos": []})
+            return
+        if path.startswith("/Audio/") and ("/stream" in path):
+            self.send_bytes(AUDIO, "audio/mpeg")
             return
         if path.startswith(f"/Users/{uid}/Items/"):
             item_id = path.split("/")[-1]
@@ -568,6 +716,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/Items/") and path.endswith("/PlaybackInfo"):
             item_id = path[len("/Items/"):-len("/PlaybackInfo")]
+            if ITEMS.get(item_id, {}).get("MediaType") == "Audio":
+                self.send_json({
+                    "PlaySessionId": "audio-session-1",
+                    "MediaSources": [{
+                        "Id": item_id,
+                        "Name": "Audio",
+                        "Container": "mp3",
+                        "SupportsDirectPlay": True,
+                        "SupportsTranscoding": True,
+                        "TranscodingUrl": ("/Audio/%s/stream.mp3?AudioCodec=mp3"
+                                           "&Static=false" % item_id),
+                        "MediaStreams": [
+                            {"Type": "Audio", "Index": 0, "Language": "eng",
+                             "Codec": "mp3", "Channels": 2, "IsDefault": True},
+                        ],
+                    }],
+                })
+                return
             self.send_json({
                 "PlaySessionId": "session-1",
                 "MediaSources": [{
@@ -589,6 +755,39 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                 }],
             })
+            return
+        if path == "/Playlists":
+            try:
+                data = json.loads(body.decode() or "{}")
+            except Exception:
+                data = {}
+            name = data.get("Name", "Playlist")
+            with STATE.lock:
+                pid = "pl%d" % STATE.next_playlist
+                STATE.next_playlist += 1
+                STATE.playlists[pid] = list(data.get("Ids", []))
+            ITEMS[pid] = {"Name": name, "Type": "Playlist", "IsFolder": True,
+                          "MediaType": "Audio", "ParentId": "lib-music",
+                          "ImageTags": {"Primary": "tag-pl1"}}
+            self.send_json({"Id": pid, "Name": name})
+            return
+        if path.startswith("/Playlists/") and path.endswith("/Items"):
+            playlist_id = path.split("/")[2]
+            ids = qs.get("Ids", [""])[0]
+            with STATE.lock:
+                for item_id in [x for x in ids.split(",") if x]:
+                    STATE.playlists.setdefault(playlist_id, []).append(item_id)
+            self.send_empty(204)
+            return
+        if path.startswith("/Playlists/") and path.count("/") == 2:
+            playlist_id = path.split("/")[2]
+            try:
+                data = json.loads(body.decode() or "{}")
+            except Exception:
+                data = {}
+            if playlist_id in ITEMS and data.get("Name"):
+                ITEMS[playlist_id]["Name"] = data["Name"]
+            self.send_empty(204)
             return
         parts = path.strip("/").split("/")
         if len(parts) == 4 and parts[2] in ("PlayedItems", "FavoriteItems"):
@@ -613,6 +812,8 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.resume = {"m1": 1800000000, "e1": 300000000}
                 STATE.marks = 0
                 STATE.auths = 0
+                STATE.playlists = {"pl1": ["t1", "t2"]}
+                STATE.play_counts = {"t1": 12, "t4": 5}
             self.send_json({"ok": True})
             return
         self.send_json({"error": "not found"}, 404)
@@ -624,6 +825,27 @@ class Handler(BaseHTTPRequestHandler):
         if not self.require_auth():
             return
         uid = self.authed_user()
+        if path.startswith("/Playlists/") and path.endswith("/Items"):
+            playlist_id = path.split("/")[2]
+            entries = qs.get("EntryIds", [""])[0].split(",")
+            with STATE.lock:
+                lst = STATE.playlists.get(playlist_id, [])
+                for entry in entries:
+                    if entry.startswith("entry-%s-" % playlist_id):
+                        try:
+                            n = int(entry.rsplit("-", 1)[1])
+                        except ValueError:
+                            continue
+                        if 0 <= n < len(lst):
+                            lst.pop(n)
+            self.send_empty(204)
+            return
+        if path.startswith("/Playlists/") and path.count("/") == 2:
+            playlist_id = path.split("/")[2]
+            with STATE.lock:
+                STATE.playlists.pop(playlist_id, None)
+            self.send_empty(204)
+            return
         parts = path.strip("/").split("/")
         if len(parts) == 4 and parts[2] in ("PlayedItems", "FavoriteItems"):
             item_id = parts[3]

@@ -286,6 +286,181 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
     nw_post_bandwidth(w, &ev);
 }
 
+void nw_job_music(NetWorker *w, NetJob *j)
+{
+    ListData tmp;
+    char err[API_ERR_MAX] = "";
+    PfResult r;
+    if (j->op == 1)
+        r = api_artist_albums(&w->api, j->parent, j->start, j->limit, &tmp,
+                              err, sizeof(err));
+    else if (j->op == 2)
+        r = api_artist_tracks(&w->api, j->parent, j->limit, &tmp, err,
+                              sizeof(err));
+    else if (j->op == 3)
+        r = api_instant_mix(&w->api, j->parent, j->limit, &tmp, err,
+                            sizeof(err));
+    else
+        r = api_list(&w->api, j->parent, j->recursive, j->include, NULL,
+                     j->start, j->limit, j->sort, PF_FILTER_ALL, &tmp,
+                     err, sizeof(err));
+    if (r != PF_OK) {
+        pf_logf("music list failed: %s", err);
+        nw_post_error(w, j->req, NJ_MUSIC, err);
+        return;
+    }
+    nw_lock(w);
+    w->music = tmp;
+    w->music_req = j->req;
+    w->music_ready = 1;
+    nw_unlock(w);
+    pf_logf("music: %d items (%d total)", tmp.count, tmp.total);
+}
+
+void nw_job_audio(NetWorker *w, NetJob *j)
+{
+    Item item;
+    ItemDetail detail;
+    PfPlaybackSource src;
+    char err[API_ERR_MAX] = "";
+    size_t len = 0;
+    PfResult r;
+    int chapters = 0;
+
+    memset(&item, 0, sizeof(item));
+    pf_strlcpy(item.id, j->id, sizeof(item.id));
+    r = api_audio_playback_info(&w->api, &item, j->ticks, &src, err,
+                                sizeof(err));
+    if (r != PF_OK) {
+        pf_logf("audio: playback info failed: %s", err);
+        nw_post_error(w, j->req, NJ_AUDIO, err);
+        return;
+    }
+    memset(&detail, 0, sizeof(detail));
+    if (api_detail(&w->api, j->id, &detail, err, sizeof(err)) == PF_OK)
+        chapters = detail.chapter_count;
+    if (!w->audio_file) {
+        w->audio_file = (uint8_t *)port_mem_alloc_large(NW_AUDIO_FILE_CAP);
+        if (!w->audio_file) {
+            nw_post_error(w, j->req, NJ_AUDIO, "No memory for the audio buffer");
+            return;
+        }
+        w->audio_file_cap = NW_AUDIO_FILE_CAP;
+    }
+    pf_logf("audio: fetch %s", src.direct ? "direct mp3" : "mp3 transcode");
+    r = api_fetch_path(&w->api, src.url, w->audio_file, w->audio_file_cap - 1,
+                       &len, err, sizeof(err));
+    if (r == PF_E_MEM) {
+        nw_post_error(w, j->req, NJ_AUDIO,
+                      "Track is too large for the PSP audio buffer");
+        return;
+    }
+    if (r != PF_OK || len == 0) {
+        pf_logf("audio: fetch failed: %s", err);
+        nw_post_error(w, j->req, NJ_AUDIO,
+                      err[0] ? err : "Could not fetch the track");
+        return;
+    }
+    nw_lock(w);
+    memset(&w->audio, 0, sizeof(w->audio));
+    w->audio.req = j->req;
+    w->audio.ok = 1;
+    w->audio.data = w->audio_file;
+    w->audio.len = len;
+    pf_strlcpy(w->audio.item_id, j->id, sizeof(w->audio.item_id));
+    w->audio.src = src;
+    w->audio.chapter_count = chapters;
+    if (chapters > 0)
+        memcpy(w->audio.chapters, detail.chapters,
+               (size_t)chapters * sizeof(Chapter));
+    w->audio_ready = 1;
+    nw_unlock(w);
+    pf_logf("audio: %u KB ready", (unsigned)(len / 1024));
+}
+
+void nw_job_lyrics(NetWorker *w, NetJob *j)
+{
+    PfLyrics lyrics;
+    char err[API_ERR_MAX] = "";
+    PfResult r = api_lyrics(&w->api, j->id, &lyrics, err, sizeof(err));
+    nw_lock(w);
+    memset(&w->lyrics, 0, sizeof(w->lyrics));
+    w->lyrics.req = j->req;
+    w->lyrics.ok = r == PF_OK;
+    if (r == PF_OK) w->lyrics.lyrics = lyrics;
+    else pf_strlcpy(w->lyrics.err, err, sizeof(w->lyrics.err));
+    w->lyrics_ready = 1;
+    nw_unlock(w);
+}
+
+void nw_job_theme(NetWorker *w, NetJob *j)
+{
+    Item item;
+    char err[API_ERR_MAX] = "";
+    PfResult r = api_theme_song(&w->api, j->id, &item, err, sizeof(err));
+    nw_lock(w);
+    memset(&w->theme, 0, sizeof(w->theme));
+    w->theme.req = j->req;
+    w->theme.ok = r == PF_OK;
+    if (r == PF_OK) w->theme.item = item;
+    else pf_strlcpy(w->theme.err, err, sizeof(w->theme.err));
+    w->theme_ready = 1;
+    nw_unlock(w);
+}
+
+void nw_job_playlist(NetWorker *w, NetJob *j)
+{
+    ListData list;
+    char err[API_ERR_MAX] = "";
+    char new_id[PF_ID_MAX] = "";
+    PfResult r = PF_OK;
+
+    memset(&list, 0, sizeof(list));
+    switch (j->op) {
+    case NW_PLAYLIST_LIST:
+        r = api_playlist_list(&w->api, &list, err, sizeof(err));
+        break;
+    case NW_PLAYLIST_ITEMS:
+        r = api_playlist_items(&w->api, j->id, &list, err, sizeof(err));
+        break;
+    case NW_PLAYLIST_CREATE:
+        r = api_playlist_create(&w->api, j->name, j->parent, new_id,
+                                sizeof(new_id), err, sizeof(err));
+        break;
+    case NW_PLAYLIST_RENAME:
+        r = api_playlist_rename(&w->api, j->id, j->name, err, sizeof(err));
+        break;
+    case NW_PLAYLIST_DELETE:
+        r = api_playlist_delete(&w->api, j->id, err, sizeof(err));
+        break;
+    case NW_PLAYLIST_ADD:
+        r = api_playlist_add(&w->api, j->id, j->parent, err, sizeof(err));
+        break;
+    case NW_PLAYLIST_REMOVE:
+        r = api_playlist_remove(&w->api, j->id, j->entry, err, sizeof(err));
+        break;
+    default:
+        snprintf(err, sizeof(err), "Unknown playlist action");
+        r = PF_E_ARG;
+        break;
+    }
+    nw_lock(w);
+    memset(&w->playlist, 0, sizeof(w->playlist));
+    w->playlist.req = j->req;
+    w->playlist.op = j->op;
+    w->playlist.ok = r == PF_OK;
+    if (r == PF_OK) {
+        w->playlist.list = list;
+        pf_strlcpy(w->playlist.id, new_id, sizeof(w->playlist.id));
+    } else {
+        pf_strlcpy(w->playlist.err, err[0] ? err : "Playlist request failed",
+                   sizeof(w->playlist.err));
+    }
+    w->playlist_ready = 1;
+    nw_unlock(w);
+    if (r != PF_OK) pf_logf("playlist: op %d failed: %s", j->op, err);
+}
+
 void nw_job_ping(NetWorker *w)
 {
     char err[API_ERR_MAX] = "";

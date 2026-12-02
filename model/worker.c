@@ -111,6 +111,11 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_BANDWIDTH: nw_job_bandwidth(w, j); break;
     case NJ_VPN_TEST: nw_job_vpn_test(w, j); break;
     case NJ_BROWSE: nw_job_browse(w); break;
+    case NJ_MUSIC: nw_job_music(w, j); break;
+    case NJ_AUDIO: nw_job_audio(w, j); break;
+    case NJ_LYRICS: nw_job_lyrics(w, j); break;
+    case NJ_PLAYLIST: nw_job_playlist(w, j); break;
+    case NJ_THEME: nw_job_theme(w, j); break;
     case NJ_IMAGE: nw_job_image(w, j); break;
     case NJ_MARK_PLAYED:
     case NJ_MARK_FAV: nw_job_mark(w, j); break;
@@ -258,6 +263,7 @@ fail:
     pf_mem_free(w->seg);
     pf_mem_free_aligned(w->fseg);
     port_mem_free_large(w->psmf);
+    port_mem_free_large(w->audio_file);
     pf_mem_free(w);
     return NULL;
 }
@@ -294,5 +300,6 @@ void nw_stop(NetWorker *w)
     pf_mem_free(w->seg);
     pf_mem_free_aligned(w->fseg);
     port_mem_free_large(w->psmf);
+    port_mem_free_large(w->audio_file);
     pf_mem_free(w);
 }

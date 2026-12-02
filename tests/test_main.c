@@ -98,6 +98,7 @@ static TestCase g_tests[] = {
     { "secret", test_secret },
     { "http", test_http },
     { "api", test_api },
+    { "music", test_music_api },
     { "profile", test_profile },
     { "cache", test_cache },
     { "worker", test_worker },
@@ -109,6 +110,7 @@ static TestCase g_tests[] = {
     { "bandwidthworker", test_bandwidth_worker },
     { "bandwidthui", test_bandwidth_ui },
     { "app", test_app },
+    { "musicplay", test_music_app },
     { "integration", test_integration },
     { "wg", test_wg },
 };

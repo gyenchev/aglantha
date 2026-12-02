@@ -19,6 +19,7 @@ void page_library_draw(App *a);
 void page_library_input(App *a, PfKey key);
 int  page_library_page_size(const App *a);
 void page_library_search(App *a);
+void page_library_start(App *a);
 
 void page_search_enter(App *a);
 void page_search_draw(App *a);
@@ -43,6 +44,10 @@ void page_settings_input(App *a, PfKey key);
 void page_diag_enter(App *a);
 void page_diag_draw(App *a);
 void page_diag_input(App *a, PfKey key);
+
+void page_now_playing_enter(App *a);
+void page_now_playing_draw(App *a);
+void page_now_playing_input(App *a, PfKey key);
 
 void page_vpn_enter(App *a);
 void page_vpn_draw(App *a);
