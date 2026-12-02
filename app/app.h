@@ -275,8 +275,6 @@ typedef struct App {
     int  diag_scroll;
     int  quit_after_save;
     int  mark_req;
-    char mark_id[PF_ID_MAX];
-    int  mark_favorite;
 
     int  held_dir;
     uint32_t repeat_at;

@@ -2,6 +2,7 @@
 #include "base/base.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdlib.h>
 
 const char *pf_result_str(PfResult r)
@@ -247,6 +248,44 @@ int pf_url_add_int(char *buf, size_t cap, const char *key, long long value)
     char tmp[32];
     snprintf(tmp, sizeof(tmp), "%lld", value);
     return pf_url_add(buf, cap, key, tmp);
+}
+
+/* Reads the value of a query parameter as an int.  The key only counts at a
+ * parameter boundary ('?' or '&'), so "XSubtitleStreamIndex" is not a match.
+ * Returns def when the parameter is absent, empty, not a plain number, or
+ * outside the int range. */
+int pf_url_get_int(const char *url, const char *key, int def)
+{
+    const char *p;
+    size_t klen;
+    if (!url || !key || !key[0]) return def;
+    klen = strlen(key);
+    for (p = url; *p; p++) {
+        const char *v;
+        unsigned long long acc = 0;
+        unsigned long long limit;
+        int neg = 0, digits = 0, overflow = 0;
+        if (p != url && p[-1] != '?' && p[-1] != '&') continue;
+        if (strncmp(p, key, klen) != 0 || p[klen] != '=') continue;
+        v = p + klen + 1;
+        if (*v == '+' || *v == '-') {
+            neg = (*v == '-');
+            v++;
+        }
+        limit = (unsigned long long)INT_MAX + (neg ? 1u : 0u);
+        for (; *v >= '0' && *v <= '9'; v++) {
+            unsigned int d = (unsigned int)(*v - '0');
+            if (acc > (limit - d) / 10u) {
+                overflow = 1;
+                break;
+            }
+            acc = acc * 10u + d;
+            digits++;
+        }
+        if (overflow || !digits || (*v != 0 && *v != '&')) return def;
+        return neg ? (int)(-(long long)acc) : (int)acc;
+    }
+    return def;
 }
 
 int pf_pcm_gain(int16_t *pcm, size_t samples, int gain_q8)

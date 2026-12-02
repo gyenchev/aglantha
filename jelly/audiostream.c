@@ -79,6 +79,7 @@ int pf_astream_take(PfAudioStream *s, uint8_t *scratch, size_t scratch_cap,
     int empty;
 
     if (!s || s->magic != PF_ASTREAM_MAGIC) return -1;
+    if (s->failed) return -3;
     empty = s->read_samples == s->write_samples;
     if (empty) return (s->end || s->abort) ? -1 : 0;
     __sync_synchronize();
@@ -119,6 +120,13 @@ void pf_astream_abort(PfAudioStream *s)
     s->abort = 1;
     __sync_synchronize();
     s->end = 1;
+}
+
+void pf_astream_fail(PfAudioStream *s)
+{
+    if (!s || s->magic != PF_ASTREAM_MAGIC) return;
+    __sync_synchronize();
+    s->failed = 1;
 }
 
 size_t pf_astream_room(const PfAudioStream *s)

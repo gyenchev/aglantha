@@ -139,17 +139,18 @@ void pf_logf(const char *fmt, ...)
     unlock_log();
 }
 
+/* cap is the size of out, so one byte always goes to the terminating NUL. */
 void pf_log_ring(char *out, size_t cap)
 {
-    size_t i;
+    size_t i, copy;
     if (!out || cap == 0) return;
     lock_log();
-    if (g_ring_len < cap) cap = g_ring_len;
-    for (i = 0; i < cap; i++) {
+    copy = PF_MINV(cap - 1u, g_ring_len);
+    for (i = 0; i < copy; i++) {
         size_t idx = (g_ring_pos + LOG_RING_CAP - g_ring_len + i) % LOG_RING_CAP;
         out[i] = g_ring[idx];
     }
-    out[cap] = 0;
+    out[copy] = 0;
     unlock_log();
 }
 

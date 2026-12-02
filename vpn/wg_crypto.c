@@ -4,6 +4,7 @@
 #include "port/port.h"
 #include "third_party/monocypher/monocypher.h"
 
+#include <limits.h>
 #include <string.h>
 
 void wg_hash(uint8_t out[32], const void *data, size_t len)
@@ -213,25 +214,28 @@ int wg_base64_encode(const uint8_t *in, size_t len, char *out, size_t cap)
 
 int wg_base64_decode(const char *text, uint8_t *out, size_t out_cap)
 {
-    size_t n = 0, len = 0;
-    int acc = 0, bits = 0;
+    size_t len = 0;
+    uint32_t acc = 0;
+    int bits = 0;
     if (!text || !out) return PF_E_ARG;
+    /* The result is returned as int, so more than INT_MAX bytes could not be
+     * reported anyway; clamping also keeps len from overflowing any math. */
+    if (out_cap > (size_t)INT_MAX) out_cap = (size_t)INT_MAX;
     for (; *text && *text != '='; text++) {
         int v;
         char c = *text;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
         v = b64val(c);
         if (v < 0) return PF_E_PARSE;
-        acc = (acc << 6) | v;
+        acc = (acc << 6) | (uint32_t)v;   /* unsigned: no signed-shift UB */
         bits += 6;
         if (bits >= 8) {
             bits -= 8;
             if (len >= out_cap) return PF_E_MEM;
-            out[len++] = (uint8_t)((acc >> bits) & 0xFF);
-            n++;
+            out[len++] = (uint8_t)((acc >> bits) & 0xFFu);
+            acc &= (1u << bits) - 1u;     /* keep only the unemitted bits */
         }
     }
-    (void)n;
     return (int)len;
 }
 

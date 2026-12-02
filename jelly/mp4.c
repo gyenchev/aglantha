@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "jelly/mp4.h"
 
+#include <limits.h>
+
 typedef struct {
     const unsigned char *data;
     size_t len;
@@ -310,7 +312,7 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
                 size_t p = 4;
                 uint32_t count, i;
                 int32_t data_offset = 0;
-                size_t data_pos;
+                uint64_t data_pos;
                 size_t moof_off = (size_t)(moof_start - buf);
                 if (p + 4 > b.len) break;
                 count = be32(b.data + p);
@@ -321,8 +323,17 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
                     p += 4;
                 }
                 if (flags & 0x4) p += 4;
-                data_pos = (flags & 0x1) ? moof_off + (size_t)data_offset
-                                         : (size_t)(mdat.data - buf);
+                /* trun data_offset is signed and relative to the moof start;
+                 * a negative value points before the moof but must still land
+                 * inside the buffer.  Keep the position in uint64_t so neither
+                 * the signed add nor the per-sample bounds check can wrap. */
+                if (flags & 0x1) {
+                    int64_t base = (int64_t)moof_off + (int64_t)data_offset;
+                    if (base < 0 || (uint64_t)base > (uint64_t)len) break;
+                    data_pos = (uint64_t)base;
+                } else {
+                    data_pos = (uint64_t)(size_t)(mdat.data - buf);
+                }
                 frag.track_id = track_id;
                 for (i = 0; i < count && frag.sample_count < PF_MP4_MAX_SAMPLES; i++) {
                     uint32_t duration = traf_default_duration;
@@ -333,8 +344,10 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
                     if ((flags & 0x200) && p + 4 <= b.len) { size = be32(b.data + p); p += 4; }
                     if ((flags & 0x400) && p + 4 <= b.len) { sflags = be32(b.data + p); p += 4; }
                     if (flags & 0x800) p += 4;
-                    if (size == 0 || data_pos + size > len) break;
-                    s->data = buf + data_pos;
+                    if (size == 0 || size > (uint32_t)INT_MAX) break;
+                    if (data_pos > (uint64_t)len ||
+                        (uint64_t)size > (uint64_t)len - data_pos) break;
+                    s->data = buf + (size_t)data_pos;
                     s->size = (int)size;
                     s->duration = (int)duration;
                     s->keyframe = (sflags & 0x10000) ? 0 : 1;

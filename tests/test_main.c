@@ -70,6 +70,7 @@ static TestCase g_tests[] = {
     { "cyrillic", test_cyrillic },
     { "hls", test_hls },
     { "psmf", test_psmf },
+    { "mp4fragment", test_mp4_fragment },
     { "streams", test_streams },
     { "playbackcache", test_playback_cache },
     { "secret", test_secret },

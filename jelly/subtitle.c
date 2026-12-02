@@ -312,6 +312,11 @@ static size_t utf8_encode(char *out, uint32_t cp)
     return 3;
 }
 
+/* Worst case for the CP1251 path: a byte >= 0x80 can map to a code point
+ * above U+07FF (0x82 -> U+201A, 0x88 -> U+20AC), which utf8_encode() writes
+ * as three bytes.  ASCII and unchanged UTF-8 never grow past 1 byte/char. */
+#define CP1251_MAX_UTF8_BYTES 3
+
 static char *to_utf8(const char *data, size_t len, size_t *out_len)
 {
     const unsigned char *s = (const unsigned char *)data;
@@ -319,7 +324,8 @@ static char *to_utf8(const char *data, size_t len, size_t *out_len)
     size_t i, o = 0;
     *out_len = len;
     if (utf8_valid(s, len)) return NULL;
-    out = (char *)malloc(len * 2 + 1);
+    if (len > (SIZE_MAX - 1) / CP1251_MAX_UTF8_BYTES) return NULL;
+    out = (char *)malloc(len * CP1251_MAX_UTF8_BYTES + 1);
     if (!out) return NULL;
     for (i = 0; i < len; i++) {
         uint32_t cp = s[i] >= 0x80 ? cp1251_hi[s[i] - 0x80] : s[i];

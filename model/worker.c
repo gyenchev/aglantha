@@ -72,8 +72,8 @@ struct NetWorker {
     PortMutex *lock;
     PortSema  *wake;
     PortThread *thread;
-    int        stop;
     int        running;
+    volatile int stop;
     Settings   pending_config;
     int        config_pending;
     int        pending_clear_auth;
@@ -1020,12 +1020,35 @@ static void job_playback(NetWorker *w, NetJob *j)
 static void post_subtitle(NetWorker *w, int req, int ok, const char *data,
                           size_t len, const char *err)
 {
+    char *copy = NULL;
+
+    /* Copy before taking the lock so a large subtitle does not stall the UI.
+     * The receiver owns the copy and frees it with pf_mem_free(). */
+    if (ok && data && len != (size_t)-1) {
+        copy = (char *)pf_mem_alloc(len + 1);
+        if (copy) {
+            memcpy(copy, data, len);
+            copy[len] = 0;
+        } else {
+            ok = 0;
+            err = "No memory for subtitles";
+        }
+    } else if (ok) {
+        ok = 0;
+        err = "Subtitle fetch failed";
+    }
+
     lock(w);
+    if (w->subtitle_ready) {
+        pf_mem_free((void *)w->subtitle.data);
+        w->subtitle.data = NULL;
+        w->subtitle_ready = 0;
+    }
     memset(&w->subtitle, 0, sizeof(w->subtitle));
     w->subtitle.req = req;
     w->subtitle.ok = ok;
     if (ok) {
-        w->subtitle.data = data;
+        w->subtitle.data = copy;
         w->subtitle.len = len;
     } else {
         pf_strlcpy(w->subtitle.err, err && err[0] ? err : "Subtitle fetch failed",
@@ -1908,7 +1931,7 @@ static void job_stream(NetWorker *w, NetJob *j)
         if (astream) pf_astream_abort(astream);
     } else if (interrupted) {
         pf_vstream_fail(stream);
-        if (astream) pf_astream_abort(astream);
+        if (astream) pf_astream_fail(astream);
     } else {
         pf_vstream_end(stream);
         if (astream) pf_astream_end(astream);
@@ -2355,6 +2378,7 @@ void nw_stop(NetWorker *w)
     if (w->cache) poster_cache_close(w->cache);
     port_mutex_destroy(w->lock);
     port_sema_destroy(w->wake);
+    if (w->subtitle_ready) pf_mem_free((void *)w->subtitle.data);
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);

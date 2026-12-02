@@ -625,10 +625,10 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
     out->track_count = jelly_parse_tracks(pf_json_get(ms, "MediaStreams"),
                                           out->tracks, PF_TRACK_MAX);
     {
-        const char *p = strstr(out->url, "AudioStreamIndex=");
-        if (p) out->audio_stream = atoi(p + 17);
-        p = strstr(out->url, "SubtitleStreamIndex=");
-        if (p) out->sub_stream = atoi(p + 19);
+        out->audio_stream = pf_url_get_int(out->url, "AudioStreamIndex",
+                                           out->audio_stream);
+        out->sub_stream = pf_url_get_int(out->url, "SubtitleStreamIndex",
+                                         out->sub_stream);
         pf_logf("playback: audio %d, subs %d, start %lld ticks",
                 out->audio_stream, out->sub_stream, out->start_ticks);
     }

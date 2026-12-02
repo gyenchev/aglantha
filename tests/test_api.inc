@@ -505,6 +505,9 @@ static void test_worker(void)
         CHECK_INT(sube.ok, 1);
         CHECK(sube.len > 0);
         CHECK(sube.data != NULL && strstr(sube.data, "Hello from the server") != NULL);
+        CHECK_INT(sube.data[sube.len], 0);
+        /* The event now owns the text; the UI must release it. */
+        pf_mem_free((void *)sube.data);
     }
 
     /* Settings edits from the UI must not alter ApiCtx during an active job. */
