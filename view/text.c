@@ -143,6 +143,11 @@ int text_wrap_line_height(int scale)
     return text_scale(FONT_LINE_H - 4, scale);
 }
 
+int text_top_leading(int scale)
+{
+    return font_top_leading(font_px(scale));
+}
+
 static uint16_t atlas_u(int px)
 {
     long v = (long)px * 65536 / FONT_ATLAS_W;

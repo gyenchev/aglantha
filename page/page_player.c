@@ -933,7 +933,7 @@ static void draw_subtitles(App *a, const Theme *t)
     const char *text;
     const uint8_t *style = NULL;
     int un, ud, num = 1, den = 1;
-    int maxw, line_h, lines, bh, y, bw, thick;
+    int maxw, line_h, lines, bh, y, bw, thick, lift;
 
     if (!a->subtitle_loaded || !a->sub_local_active)
         return;
@@ -984,14 +984,20 @@ static void draw_subtitles(App *a, const Theme *t)
         port_rect_alpha(PORT_SCREEN_W / 2 - bw / 2 - 6, y - 3, bw + 12,
                         bh + 6, 0x0000, 140);
     }
+    /* The font ascent sits above the glyphs, so drawing from the line top
+     * leaves the text hugging the bottom of its background box.  Lift it by
+     * that leading to keep the box symmetric around the ink. */
+    lift = text_top_leading(1);
     if (a->cfg.sub_outline) {
         thick = num >= den + den / 2 ? 2 : 1;
-        text_draw_wrapped_outline_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
-                                         style, a->subtitle.palette, 0x0000,
+        text_draw_wrapped_outline_styled(0, y - lift, PORT_SCREEN_W, 1,
+                                         t->text, text, style,
+                                         a->subtitle.palette, 0x0000,
                                          thick, 4);
     } else {
-        text_draw_wrapped_center_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
-                                        style, a->subtitle.palette, 4);
+        text_draw_wrapped_center_styled(0, y - lift, PORT_SCREEN_W, 1,
+                                        t->text, text, style,
+                                        a->subtitle.palette, 4);
     }
     text_set_scale(un, ud);
 }

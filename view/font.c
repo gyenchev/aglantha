@@ -44,6 +44,8 @@ static uint8_t   *g_data[2];
 static int        g_order[2] = { 0, 1 };   /* primary, then fallback */
 static int        g_font_count;
 static int        g_ready;
+static int        g_lead_px = -1;
+static int        g_lead;
 static char       g_default_name[FONT_NAME_CAP] = "DejaVuSans.ttf";
 static char       g_selected[FONT_NAME_CAP];
 
@@ -221,6 +223,7 @@ static void cache_clear(void)
 
 static int cache_reset(void)
 {
+    g_lead_px = -1;
     cache_clear();
     font_bind_texture();
     return 0;
@@ -274,6 +277,32 @@ int font_ascent(int px)
     FT_Set_Pixel_Sizes(primary, 0, (FT_UInt)px);
     ascent = (int)(primary->size->metrics.ascender >> 6);
     return ascent > 0 ? ascent : 1;
+}
+
+/* Blank rows between the line top and the tallest ascender.  The ascent
+ * metric sits above the glyphs, so text drawn from the line top looks lower
+ * than it is; callers centre background boxes with this value. */
+int font_top_leading(int px)
+{
+    static const char tall[] = "bdlhk";
+    FT_Face primary = g_face[g_order[0]];
+    int best = 0;
+    int i;
+
+    if (!primary || px < 1) return 0;
+    if (px == g_lead_px) return g_lead;
+    FT_Set_Pixel_Sizes(primary, 0, (FT_UInt)px);
+    for (i = 0; tall[i]; i++) {
+        FT_UInt gi = FT_Get_Char_Index(primary, (FT_ULong)tall[i]);
+        int top;
+        if (!gi || FT_Load_Glyph(primary, gi, FT_LOAD_DEFAULT)) continue;
+        top = (int)((primary->glyph->metrics.horiBearingY + 32) >> 6);
+        if (top > best) best = top;
+    }
+    if (best > 0) best = (int)(primary->size->metrics.ascender >> 6) - best;
+    g_lead = best > 0 ? best : 0;
+    g_lead_px = px;
+    return g_lead;
 }
 
 static int has_ext(const char *name)
@@ -369,6 +398,7 @@ void font_shutdown(void)
     g_order[1] = 1;
     g_ready = 0;
     g_selected[0] = '\0';
+    g_lead_px = -1;
     cache_clear();
     if (g_ft) {
         FT_Done_FreeType(g_ft);
