@@ -510,6 +510,77 @@ static void test_player_osd(void)
     a.video_osd_at = port_now_ms() - 5000;
     page_player_tick(&a);
     CHECK_INT(a.video_osd, 1);
+
+    /* Chapters panel: Video -> Chapters, then a chapter jump (PLY-4). */
+    a.video_paused = 0;
+    a.chapter_count = 3;
+    a.chapters[0].start_ticks = 0;
+    pf_strlcpy(a.chapters[0].name, "Opening", sizeof(a.chapters[0].name));
+    a.chapters[1].start_ticks = 300 * 10000000LL;
+    pf_strlcpy(a.chapters[1].name, "The harbour", sizeof(a.chapters[1].name));
+    a.chapters[2].start_ticks = 900 * 10000000LL;
+    pf_strlcpy(a.chapters[2].name, "Credits", sizeof(a.chapters[2].name));
+    a.video_osd = 1;
+    a.video_osd_sel = PF_OSD_VIDEO;
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_VIDEO);
+    page_player_input(&a, PFK_DOWN);   /* Audio */
+    page_player_input(&a, PFK_DOWN);   /* Speed */
+    page_player_input(&a, PFK_DOWN);   /* Chapters */
+    CHECK_INT(a.video_panel_focus, 3);   /* Chapters */
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_CHAPTERS);
+    CHECK_INT(a.chapter_focus, 0);
+    page_player_input(&a, PFK_DOWN);
+    page_player_input(&a, PFK_DOWN);
+    CHECK_INT(a.chapter_focus, 2);     /* first chapter row */
+    page_player_input(&a, PFK_CROSS);  /* jump */
+    CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
+
+    /* Speed is a stored preference, but the PSP decoder stays at 1.0x. */
+    a.video_osd = 1;
+    a.video_osd_sel = PF_OSD_VIDEO;
+    page_player_input(&a, PFK_CROSS);
+    page_player_input(&a, PFK_DOWN);
+    page_player_input(&a, PFK_DOWN);
+    CHECK_INT(a.video_panel_focus, 2);   /* Playback speed */
+    a.cfg.playback_speed = PF_PLAYBACK_SPEED_HW;
+    CHECK_INT(a.cfg.playback_speed, PF_PLAYBACK_SPEED_HW);
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.cfg.playback_speed, 1250);
+    page_player_input(&a, PFK_LEFT);
+    page_player_input(&a, PFK_LEFT);
+    CHECK_INT(a.cfg.playback_speed, 750);
+    page_player_input(&a, PFK_LEFT);
+    CHECK_INT(a.cfg.playback_speed, 500);
+    page_player_input(&a, PFK_CIRCLE);
+
+    /* An active intro offers Square as Skip; skipping clears the chip. */
+    a.segment_count = 1;
+    a.segments[0].start_ticks = 0;
+    a.segments[0].end_ticks = 1000000000;
+    a.segments[0].type = PF_SEG_INTRO;
+    a.video_segment = 0;
+    a.video_osd = 0;
+    page_player_input(&a, PFK_SQUARE);
+    CHECK_INT(a.video_segment, -1);
+
+    /* Autoplay countdown: Circle cancels, Cross starts immediately. */
+    a.video_state = 3;
+    a.autoplay_state = 2;
+    a.autoplay_ok = 1;
+    a.autoplay_at = port_now_ms() + 8000;
+    pf_strlcpy(a.autoplay_item.id, "e2", sizeof(a.autoplay_item.id));
+    pf_strlcpy(a.autoplay_item.name, "Sister City", sizeof(a.autoplay_item.name));
+    CHECK(app_autoplay_remaining(&a) > 0);
+    page_player_input(&a, PFK_CIRCLE);
+    CHECK_INT(a.autoplay_state, 0);
+    CHECK_INT(app_autoplay_remaining(&a), 0);
+    a.autoplay_state = 2;
+    a.autoplay_at = port_now_ms() + 8000;
+    page_player_input(&a, PFK_CROSS);
+    CHECK_INT(a.autoplay_state, 0);
+    CHECK_STR(a.player_item.id, "e2");
 }
 
 /* Reconnection notices stay off the picture while playback is active. */
@@ -674,9 +745,15 @@ static void test_app(void)
     CHECK_STR(app.detail.item.name, "The Quiet Harbour");
     CHECK(app.detail.item.position_ticks > 0);
 
-    /* Play must open the stub without touching marks, resume or decoders. */
+    /* Play with a saved position asks first; Continue resumes it.  The prompt
+     * must not touch marks, resume or the decoders itself. */
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->resume_prompt, 1);
+    CHECK(app_page(&app)->resume_ticks > 0);
+    CHECK_INT(app_page(&app)->resume_focus, 0);
     app_tap(&app, PFK_CROSS);
     CHECK(app_wait(&app, pred_player, 1000));
+    CHECK_INT(app_page(&app)->resume_prompt, 0);
     app_pump(&app, 5);
     CHECK_INT(fake_stat("marks", 0), marks0);
     CHECK_INT(fake_resume("m1"), resume0);

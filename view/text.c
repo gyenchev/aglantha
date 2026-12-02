@@ -197,9 +197,10 @@ static void icon_quad(PortQuad *q, int x, int y, int scale, int icon,
     (void)color;
 }
 
-static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
-                       uint16_t color, int max_w,
-                       const uint8_t *style, const uint16_t *palette)
+static int draw_text_n_impl(int x, int y, const char *s, size_t n, int scale,
+                             uint16_t color, int max_w,
+                             const uint8_t *style, const uint16_t *palette,
+                             int decorate)
 {
     PortQuad quads[128];
     int count = 0;
@@ -233,6 +234,10 @@ static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
             port_draw_quads(PORT_TEX_ICONS, &q, 1);
         } else {
             FontGlyph g;
+            uint8_t sb = style ? style[off] : 0;
+            uint8_t si = (uint8_t)(sb & PF_STYLE_COLOR_MASK);
+            uint16_t gc = color;
+            int bold, italic, underline;
             if (!font_glyph(cp, px, &g) && !font_glyph('?', px, &g)) {
                 pen_q8 += 4 * 256;
                 continue;
@@ -240,25 +245,55 @@ static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
             adv_q8 = g.adv_q8;
             if (limit && (int)(pen_q8 >> 8) + ((adv_q8 + 128) >> 8) - x > limit)
                 break;
+            if (palette && si) gc = palette[si];
+            bold = decorate && (sb & PF_STYLE_BOLD);
+            italic = decorate && (sb & PF_STYLE_ITALIC);
+            underline = decorate && (sb & PF_STYLE_UNDERLINE);
             if (g.w > 0 && g.h > 0) {
-                uint16_t gc = color;
-                if (style && palette) {
-                    uint8_t si = style[off];
-                    if (si) gc = palette[si];
-                }
+                PortQuad q;
+                int gx = (int)(pen_q8 >> 8);
                 if (count && batch != g.large) {
                     port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
                                     quads, count);
                     count = 0;
                 }
-                if (count >= (int)PF_ARRAY_LEN(quads)) {
+                if (count + 6 >= (int)PF_ARRAY_LEN(quads)) {
                     port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
                                     quads, count);
                     count = 0;
                 }
                 batch = g.large;
-                glyph_quad(&quads[count++], (int)(pen_q8 >> 8), baseline,
-                           &g, gc);
+                glyph_quad(&q, gx, baseline, &g, gc);
+                if (italic) {
+                    /* No skew in the quad blitter: draw three horizontal
+                     * slices, each shifted a pixel further right towards the
+                     * top.  Reads as an oblique face at 1x */
+                    int k;
+                    for (k = 0; k < 3; k++) {
+                        PortQuad part = q;
+                        int y0 = q.y + q.h * k / 3;
+                        int y1 = q.y + q.h * (k + 1) / 3;
+                        part.y = (int16_t)y0;
+                        part.h = (int16_t)(y1 - y0);
+                        part.v0 = (uint16_t)(q.v0 + (int)(q.v1 - q.v0) * k / 3);
+                        part.v1 = (uint16_t)(q.v0 + (int)(q.v1 - q.v0) * (k + 1) / 3);
+                        part.x = (int16_t)(q.x + 2 - k);
+                        if (part.h <= 0) continue;
+                        quads[count++] = part;
+                        if (bold) {
+                            part.x = (int16_t)(part.x + 1);
+                            quads[count++] = part;
+                        }
+                    }
+                } else {
+                    quads[count++] = q;
+                    if (bold) {
+                        q.x = (int16_t)(q.x + 1);
+                        quads[count++] = q;
+                    }
+                }
+                if (underline)
+                    port_rect(gx, baseline + 2, (adv_q8 + 128) >> 8, 1, gc);
             }
         }
         pen_q8 += adv_q8;
@@ -267,6 +302,13 @@ static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
         port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
                         quads, count);
     return (int)((pen_q8 + 128) >> 8);
+}
+
+static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
+                       uint16_t color, int max_w,
+                       const uint8_t *style, const uint16_t *palette)
+{
+    return draw_text_n_impl(x, y, s, n, scale, color, max_w, style, palette, 1);
 }
 
 int text_draw(int x, int y, const char *s, int scale, uint16_t color)
@@ -541,9 +583,9 @@ static int draw_wrapped_outline(int x, int y, int max_w, int scale,
             for (i = 0; i < count; i++) {
                 int lx = x + (max_w - lines[i].width) / 2 +
                          ox[d] * outline_radius;
-                draw_text_n(lx, y + i * line_h + oy[d] * outline_radius,
-                            lines[i].start, lines[i].len, scale,
-                            outline_color, max_w, NULL, NULL);
+                draw_text_n_impl(lx, y + i * line_h + oy[d] * outline_radius,
+                                 lines[i].start, lines[i].len, scale,
+                                 outline_color, max_w, NULL, NULL, 0);
             }
         }
     }

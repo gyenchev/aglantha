@@ -157,6 +157,19 @@ void nw_request_play_next(NetWorker *w, int req, const char *item_id, int item_t
     nw_enqueue(w, &j);
 }
 
+void nw_request_next_episode(NetWorker *w, int req, const char *item_id,
+                             const char *season_id, const char *series_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_PLAY_NEXT, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    pf_strlcpy(j.parent, season_id ? season_id : "", sizeof(j.parent));
+    pf_strlcpy(j.series, series_id ? series_id : "", sizeof(j.series));
+    j.item_type = PF_ITEM_EPISODE;
+    nw_enqueue(w, &j);
+}
+
 void nw_request_playback(NetWorker *w, int req, const char *item_id,
                          int bitrate_kbps, long long start_ticks,
                          int audio_stream, int sub_stream)
@@ -181,6 +194,37 @@ void nw_request_subtitle(NetWorker *w, int req, const char *item_id,
     pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
     pf_strlcpy(j.parent, media_source_id ? media_source_id : "", sizeof(j.parent));
     j.sub_index = index;
+    nw_enqueue(w, &j);
+}
+
+void nw_request_extras(NetWorker *w, int req, const char *item_id)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_EXTRAS, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    nw_enqueue(w, &j);
+}
+
+void nw_request_trickplay(NetWorker *w, int req, const char *item_id,
+                          const char *media_source_id, int tile_index,
+                          int width, int tile_w, int tile_h,
+                          int thumb_w, int thumb_h, int sx, int sy)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_TRICKPLAY, req);
+    pf_strlcpy(j.id, item_id ? item_id : "", sizeof(j.id));
+    pf_strlcpy(j.parent, media_source_id ? media_source_id : "",
+               sizeof(j.parent));
+    j.tp_index = tile_index;
+    j.tp_width = width;
+    j.tp_tile_w = tile_w;
+    j.tp_tile_h = tile_h;
+    j.tp_thumb_w = thumb_w;
+    j.tp_thumb_h = thumb_h;
+    j.tp_sx = sx;
+    j.tp_sy = sy;
     nw_enqueue(w, &j);
 }
 

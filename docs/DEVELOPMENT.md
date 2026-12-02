@@ -27,6 +27,13 @@ With no settings, the simulator loads `JELLYFIN_HOST` / `JELLYFIN_USER` /
 (P6) and can be converted with `sips -s format png in.ppm --out out.png` on macOS
 or ImageMagick elsewhere.
 
+`--mock-player <osd|skip|autoplay|seek>` raises the player with the fields a
+running stream would publish (chapters, segments, trickplay geometry and a
+synthetic preview). The host has no Media Engine, so this is the only way to
+capture the deck, chapter list, skip chip, autoplay countdown and seek preview.
+`tools/capture_playback_shots.sh` starts the fake server, drives those screens
+and refreshes `docs/screenshots/playback/*.png`.
+
 Script commands (one per line):
 
 ```

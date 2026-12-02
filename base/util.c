@@ -26,6 +26,11 @@ const char *pf_result_str(PfResult r)
     }
 }
 
+int pf_result_is_transient(PfResult r)
+{
+    return r == PF_E_NET || r == PF_E_TIMEOUT || r == PF_E_BUSY;
+}
+
 size_t pf_strlen(const char *s)
 {
     return s ? strlen(s) : 0;

@@ -163,11 +163,17 @@ uses without reloading the detail page.
 ## Player OSD
 
 The player owns the screen. Triangle/Start/Select raises a bottom transport
-deck: title, `current / total`, a seek rail with the buffered range, the
-−30/−10/play/+10/+30 buttons, and Subtitles and Video buttons. While the film
-plays the deck hides after four seconds of inactivity; pause, seeking and an
-open panel keep it visible. L/R always seek 30 seconds; Left/Right seek 10
-seconds when the deck is down and move focus when it is up.
+deck: title, `current / total`, a seek rail with the buffered range and chapter
+notches, the −30/−10/play/+10/+30 buttons, and Subtitles and Video buttons.
+While the film plays the deck hides after four seconds of inactivity; pause,
+seeking and an open panel keep it visible. L/R always seek 30 seconds;
+Left/Right seek 10 seconds when the deck is down and move focus when it is up.
+
+Above the deck the player draws the active trickplay seek preview, a Skip
+Intro/Credits chip while a media segment is on screen, and the autoplay
+countdown when an episode finishes. The Video panel adds a playback-speed row
+(stored, but fixed at 1.0x by the PSP decoder) and a Chapters panel with
+Previous/Next and the full chapter list.
 
 Subtitles opens a panel over the running film. Text tracks are fetched as cues
 and switched live; Off and another text track do not reload the stream. Size,

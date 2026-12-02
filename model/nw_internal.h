@@ -61,6 +61,8 @@
 #define NJ_LYRICS NW_JOB_LYRICS
 #define NJ_PLAYLIST NW_JOB_PLAYLIST
 #define NJ_THEME NW_JOB_THEME
+#define NJ_EXTRAS NW_JOB_EXTRAS
+#define NJ_TRICKPLAY NW_JOB_TRICKPLAY
 
 typedef struct NetJob {
     int  kind;
@@ -72,9 +74,12 @@ typedef struct NetJob {
     int  bitrate;
     int  audio_index, sub_index;
     int  op;
+    int  tp_width, tp_tile_w, tp_tile_h;
+    int  tp_thumb_w, tp_thumb_h, tp_index, tp_sx, tp_sy;
     long long ticks;
     char id[PF_ID_MAX];
     char parent[PF_ID_MAX];
+    char series[PF_ID_MAX];
     char tag[24];
     char include[64];
     char search[64];
@@ -186,6 +191,13 @@ struct NetWorker {
     int bw_ready;
     int bw_running;
     int bw_progress;
+    NwExtrasEvent extras;
+    int extras_ready;
+    NwTrickEvent trick;
+    int trick_ready;
+    uint16_t *trick_px;
+    uint8_t *trick_buf;
+    size_t trick_buf_cap;
 
     int jobs_done;
     uint32_t last_put_ms;
@@ -243,6 +255,8 @@ void nw_job_detail(NetWorker *w, NetJob *j);
 void nw_job_play_next(NetWorker *w, NetJob *j);
 void nw_job_playback(NetWorker *w, NetJob *j);
 void nw_job_subtitle(NetWorker *w, NetJob *j);
+void nw_job_extras(NetWorker *w, NetJob *j);
+void nw_job_trickplay(NetWorker *w, NetJob *j);
 void nw_job_mark(NetWorker *w, NetJob *j);
 void nw_job_ping(NetWorker *w);
 void nw_job_bandwidth(NetWorker *w, NetJob *j);
@@ -266,6 +280,9 @@ void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
                       size_t len, const char *err);
 void nw_post_bandwidth(NetWorker *w, const NwBandwidthEvent *ev);
 
+void nw_post_trick(NetWorker *w, int req, int ok, int thumb_index,
+                   const uint16_t *pixels, int width, int height,
+                   const char *err);
 /* nw_report.c */
 void nw_drain_reports(NetWorker *w);
 

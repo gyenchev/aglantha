@@ -31,6 +31,9 @@ typedef enum {
 
 const char *pf_result_str(PfResult r);
 
+/* Network hiccups worth retrying without bothering the user. */
+int pf_result_is_transient(PfResult r);
+
 #define PF_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define PF_MINV(a, b) ((a) < (b) ? (a) : (b))
 #define PF_MAXV(a, b) ((a) > (b) ? (a) : (b))

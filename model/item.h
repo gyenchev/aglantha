@@ -3,6 +3,7 @@
 #define MODEL_ITEM_H
 
 #include "base/base.h"
+#include "jelly/segments.h"
 
 #define PF_ID_MAX 40
 #define PF_NAME_MAX 128
@@ -20,7 +21,6 @@
 #define PF_MUSIC_ALBUMS 48
 #define PF_MUSIC_TRACKS 128
 #define PF_MUSIC_QUEUE 96
-#define PF_CHAPTER_MAX 32
 #define PF_LYRIC_MAX 128
 
 typedef enum {
@@ -89,11 +89,6 @@ typedef struct Item {
     uint8_t played;
     uint8_t favorite;
 } Item;
-
-typedef struct Chapter {
-    char name[96];
-    long long start_ticks;
-} Chapter;
 
 typedef struct Track {
     int  index;

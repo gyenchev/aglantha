@@ -655,6 +655,17 @@ void app_take_play_next(App *a)
 {
     NwItemEvent ie;
     while (nw_take_play_next(a->worker, &ie)) {
+        if (ie.req == a->autoplay_req) {
+            a->autoplay_ok = ie.ok;
+            if (ie.ok) {
+                a->autoplay_item = ie.item;
+            } else {
+                a->autoplay_state = 0;
+                item_clear(&a->autoplay_item);
+                pf_logf("autoplay: no next episode");
+            }
+            continue;
+        }
         if (ie.req != a->play_next_req) continue;
         a->play_next_ok = ie.ok;
         if (ie.ok) a->play_next = ie.item;

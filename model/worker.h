@@ -6,6 +6,7 @@
 
 #include "base/session.h"
 #include "jelly/api.h"
+#include "jelly/trickplay.h"
 #include "model/poster_cache.h"
 #include "model/settings.h"
 #include "vpn/wg.h"
@@ -48,7 +49,9 @@ enum {
     NW_JOB_AUDIO,
     NW_JOB_LYRICS,
     NW_JOB_PLAYLIST,
-    NW_JOB_THEME
+    NW_JOB_THEME,
+    NW_JOB_EXTRAS,
+    NW_JOB_TRICKPLAY
 };
 
 /* Playlist worker operations (NetJob.op). */
@@ -181,6 +184,29 @@ typedef struct NwVpnTestEvent {
     char msg[API_ERR_MAX];
 } NwVpnTestEvent;
 
+/* Chapters plus media segments for the item the player is showing.  Fetched
+ * once per playback start; either half may be empty. */
+typedef struct NwExtrasEvent {
+    int  req;
+    int  ok;
+    int  chapter_count;
+    int  segment_count;
+    Chapter chapters[PF_CHAPTER_MAX];
+    PfSegment segments[PF_SEGMENT_MAX];
+    char err[API_ERR_MAX];
+} NwExtrasEvent;
+
+/* A decoded 160x90 trickplay preview.  The pixels travel in the event so a
+ * later job cannot overwrite them while the UI is copying. */
+typedef struct NwTrickEvent {
+    int  req;
+    int  ok;
+    int  thumb_index;
+    uint16_t pixels[PF_TRICK_PREVIEW_W * PF_TRICK_PREVIEW_H];
+    int  width, height;
+    char err[API_ERR_MAX];
+} NwTrickEvent;
+
 typedef struct NwError {
     int  req;
     int  kind;              /* job kind */
@@ -235,12 +261,24 @@ void nw_request_search(NetWorker *w, int req, const char *query,
                        const char *parent_id, int start, int limit);
 void nw_request_detail(NetWorker *w, int req, const char *item_id);
 void nw_request_play_next(NetWorker *w, int req, const char *item_id, int item_type);
+/* Resolves the episode after `item_id` for autoplay. */
+void nw_request_next_episode(NetWorker *w, int req, const char *item_id,
+                             const char *season_id, const char *series_id);
 void nw_request_playback(NetWorker *w, int req, const char *item_id,
                          int bitrate_kbps, long long start_ticks,
                          int audio_stream, int sub_stream);
 /* Fetches a text subtitle track as SRT for local rendering. */
 void nw_request_subtitle(NetWorker *w, int req, const char *item_id,
                          const char *media_source_id, int index);
+/* Fetches chapters and media segments for the playing item. */
+void nw_request_extras(NetWorker *w, int req, const char *item_id);
+int  nw_take_extras(NetWorker *w, NwExtrasEvent *out);
+/* Decodes one trickplay thumbnail for a seek position. */
+void nw_request_trickplay(NetWorker *w, int req, const char *item_id,
+                          const char *media_source_id, int tile_index,
+                          int width, int tile_w, int tile_h,
+                          int thumb_w, int thumb_h, int sx, int sy);
+int  nw_take_trickplay(NetWorker *w, NwTrickEvent *out);
 /* Downloads HLS segments and muxes a PSMF window for the video decoder. */
 void nw_request_stream(NetWorker *w, int req, const char *url,
                        long long start_ticks);

@@ -93,7 +93,27 @@ GET /Users/{userId}/Items/{itemId}
 
 The first media source supplies container, bitrate, video size and audio/text
 track metadata. Track languages are persisted as playback preferences and the
-player OSD can change them without reloading the detail page.
+player OSD can change them without reloading the detail page. `Chapters` is
+parsed into up to 32 start-time/name pairs for the seek rail and chapter list.
+
+## Chapters, media segments and trickplay
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/Users/{userId}/Items/{itemId}?Fields=Chapters` | chapters when the player was opened without the detail page |
+| GET | `/MediaSegments/{itemId}` | intro/outro/recap ranges (10.10+) |
+| GET | `/Videos/{itemId}/Trickplay/{width}/{index}.jpg` | one trickplay tile |
+
+`/MediaSegments` returns `{ "Items": [...] }` on 10.10 and a bare array on some
+older builds; both are accepted, and a 404 means the feature is unavailable.
+Entries carry `Type` (`Intro`, `Outro`, `Recap`, `Preview`, `Commercial`),
+`StartTicks` and `EndTicks`.
+
+PlaybackInfo's media source carries `Trickplay`, keyed by thumbnail width, with
+`Width`, `Height`, `TileWidth`, `TileHeight`, `ThumbnailCount` and `Interval`.
+The client picks the smallest width that is at least the 160 px preview, and
+computes `tile = thumb / (TileWidth*TileHeight)` and the sprite offset from the
+tile-local thumbnail. Decoded previews are cached in `cache/posters.pak`.
 
 ## Music
 
@@ -213,7 +233,22 @@ endpoint (404/405), the test falls back to a bounded download of a playable
 item (`GET /Items/{id}/Download`) and explicitly labels the result as a
 fallback. It refuses to run while a stream is starting or playing.
 
+## Direct play
+
+Direct play is advertised for H.264 + AAC in `mp4`, `m4v` and `mov`. When a
+server returns no `TranscodingUrl`, the client only uses the `static=true`
+direct URL if the media source really is H.264/AAC in one of those containers;
+otherwise it builds the same `/Videos/{id}/stream.mp4` URL the transcoding
+profile describes (H.264 baseline, AAC stereo, 480x272, the selected bitrate
+and stream indices). That keeps HEVC/MKV/DTS files from being handed to a
+decoder that cannot play them.
+
 ## Error handling
+
+Transient failures are retried before an error reaches the UI: GET requests
+retry once (network/timeout/5xx/408/429), PlaybackInfo retries once, and stream
+segment/playlist fetches keep retrying while the link is down or the server is
+busy.
 
 - no route / connect refused → `network error`, retry offered
 - timeout → `network timeout`, retry offered

@@ -12,7 +12,8 @@
 #define PORT_TEX_FONT       28
 #define PORT_TEX_ICONS      29
 #define PORT_TEX_FONT_LARGE 30
-#define PORT_TEX_COUNT      31
+#define PORT_TEX_PREVIEW    31   /* 160x90 trickplay seek preview */
+#define PORT_TEX_COUNT      32
 
 typedef enum {
     PORT_FMT_RGB565 = 0,

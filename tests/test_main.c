@@ -88,6 +88,7 @@ static TestCase g_tests[] = {
     { "connfile", test_connfile },
     { "log", test_log },
     { "settings", test_settings },
+    { "segments", test_segments },
     { "subtitles", test_subtitles },
     { "cyrillic", test_cyrillic },
     { "hls", test_hls },

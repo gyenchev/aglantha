@@ -3,6 +3,7 @@
 #define VIEW_TEXT_H
 
 #include "base/base.h"
+#include "base/textstyle.h"
 #include "view/theme.h"
 
 void font_bind_texture(void);

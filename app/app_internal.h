@@ -43,9 +43,17 @@ void app_start_pending_seek(App *a);
 void app_take_playback(App *a);
 void app_take_subtitle(App *a);
 void app_take_video(App *a);
+void app_take_extras(App *a);
+void app_take_trickplay(App *a);
+void app_autoplay_begin(App *a);
+void app_autoplay_tick(App *a);
+void app_update_segment(App *a);
+void app_adaptive_check(App *a);
 
 /* app_player.c */
 int  app_player_fetch_sub(App *a, int index);
+void app_player_play_item(App *a, const Item *item);
+void app_player_apply_sub_profile(App *a);
 
 /* app_images.c */
 void app_take_images(App *a);

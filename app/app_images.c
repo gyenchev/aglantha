@@ -122,6 +122,11 @@ void app_upload_textures(App *a)
         a->backdrop_img.dirty = 0;
         a->uploads_this_frame++;
     }
+    if (a->trick_dirty) {
+        port_tex_upload(PORT_TEX_PREVIEW, a->preview_px, PF_TRICK_PREVIEW_W,
+                        PF_TRICK_PREVIEW_H, PORT_FMT_RGB565);
+        a->trick_dirty = 0;
+    }
 }
 
 static void app_handle_image(App *a, const NwImageEvent *ev)

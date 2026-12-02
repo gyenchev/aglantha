@@ -6,6 +6,7 @@
 #include "port/port.h"
 #include "model/settings.h"
 #include "jelly/subtitle.h"
+#include "jelly/trickplay.h"
 #include "view/theme.h"
 
 #define APP_PAGE_MAX 8
@@ -26,7 +27,8 @@ enum {
     PF_OSD_PANEL_NONE = 0,
     PF_OSD_PANEL_SUBS,
     PF_OSD_PANEL_VIDEO,
-    PF_OSD_PANEL_INFO
+    PF_OSD_PANEL_INFO,
+    PF_OSD_PANEL_CHAPTERS
 };
 
 enum {
@@ -35,6 +37,8 @@ enum {
     APP_BW_DONE,
     APP_BW_FAILED
 };
+#define PF_AUTOPLAY_DELAY_MS 8000
+#define PF_AUTOPLAY_TICK_MS  1000
 
 typedef enum {
     PAGE_NONE = 0,
@@ -122,6 +126,9 @@ typedef struct Page {
     int  desc_open;       /* full-description popup */
     int  desc_scroll;
     uint32_t desc_at;
+    int  resume_prompt;   /* Continue / Start over popup */
+    int  resume_focus;
+    long long resume_ticks;
     int  audio_index;
     char query[64];
     int  recent_focus;
@@ -276,6 +283,42 @@ typedef struct App {
     int  subtitle_loaded;
     int  subtitle_index;      /* MediaStream index of the loaded cues */
     PfSubtitle subtitle;
+
+    /* Chapters and media segments of the playing item. */
+    char extras_item[PF_ID_MAX];
+    int  extras_req;
+    int  chapter_count;
+    Chapter chapters[PF_CHAPTER_MAX];
+    int  segment_count;
+    PfSegment segments[PF_SEGMENT_MAX];
+    int  video_segment;       /* active intro/credits segment, -1 = none */
+    int  chapter_focus;
+    int  chapter_scroll;
+
+    /* Autoplay next episode: 0 idle, 1 resolving, 2 counting down, 3 none. */
+    int  autoplay_state;
+    int  autoplay_req;
+    int  autoplay_ok;
+    Item autoplay_item;
+    uint32_t autoplay_at;
+    int  autoplay_secs;
+
+    /* Adaptive bitrate: one step down per sustained stall, with a cooldown. */
+    uint32_t adapt_stall_at;
+    uint32_t adapt_at;
+    int  adapt_steps;
+
+    /* Trickplay seek preview. */
+    int  trick_req;
+    int  trick_pending;
+    int  trick_ok;
+    int  trick_thumb;         /* thumbnail shown (preview_thumb when -1) */
+    int  trick_req_thumb;     /* thumbnail of the in-flight request */
+    int  trick_fail;
+    int  trick_dirty;
+    uint16_t preview_px[PF_TRICK_PREVIEW_W * PF_TRICK_PREVIEW_H]
+        __attribute__((aligned(16)));
+
     char video_err[API_ERR_MAX];
 
     PfPlaybackReport report;
@@ -416,8 +459,18 @@ void app_player_prune_pending(App *a);
 void app_player_discard_pending(App *a);
 int  app_player_apply_pending(App *a, int reopen_osd);
 void app_player_toggle_subtitles(App *a);
+/* Per-language subtitle style memory. */
+void app_player_apply_sub_profile(App *a);
+void app_player_remember_sub_profile(App *a);
 void     app_report_progress(App *a);
 long long app_video_position_ticks(const App *a);
+/* Autoplay countdown: >0 while "Next episode in N" is on screen. */
+int      app_autoplay_remaining(const App *a);
+/* Player OSD actions: skip the active intro/credits range, and control the
+ * autoplay countdown. */
+int      app_player_skip_segment(App *a);
+void     app_autoplay_cancel(App *a);
+int      app_autoplay_start_now(App *a);
 void     app_sign_in(App *a);
 void     app_mark(App *a, const Item *item, int favorite, int value);
 void     app_go_connect(App *a, const char *msg);

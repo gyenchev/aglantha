@@ -44,6 +44,7 @@ enum {
     SR_VIDEO_BUFFER,
     SR_VIDEO_CACHE,
     SR_SEEK_REPEAT,
+    SR_AUTOPLAY,
     SR_CPU,
     SR_LOGGING,
     SR_CACHE,
@@ -73,7 +74,7 @@ static const int tab_library_rows[] = {
     SR_SORT, SR_FILTER, SR_LIB_TITLES, SR_LIB_VIEW
 };
 static const int tab_playback_rows[] = {
-    SR_BITRATE, SR_VIDEO_BUFFER, SR_VIDEO_CACHE, SR_SEEK_REPEAT,
+    SR_BITRATE, SR_VIDEO_BUFFER, SR_VIDEO_CACHE, SR_SEEK_REPEAT, SR_AUTOPLAY,
     SR_AUDIO, SR_BOOST, SR_SUBS, SR_SUB_RENDER, SR_SUB_SIZE, SR_SUB_POS,
     SR_SUB_OUTLINE, SR_SUB_BG, SR_SUB_DELAY
 };
@@ -340,6 +341,8 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         *index = settings_find_index(&settings_seek_repeats,
                                      a->cfg.seek_repeat_ms);
         return 1;
+    case SR_AUTOPLAY:
+        *steps = 2; *index = a->cfg.autoplay_next ? 1 : 0; return 1;
     case SR_CPU:
         *steps = settings_option_count(&settings_cpu_speeds);
         *index = settings_find_index(&settings_cpu_speeds, a->cfg.cpu_mhz);
@@ -542,6 +545,10 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         pf_strlcpy(value, option_label(&settings_seek_repeats,
                                        a->cfg.seek_repeat_ms), vcap);
         break;
+    case SR_AUTOPLAY:
+        pf_strlcpy(label, "Autoplay next episode", lcap);
+        pf_strlcpy(value, a->cfg.autoplay_next ? "On" : "Off", vcap);
+        break;
     case SR_CPU:
         pf_strlcpy(label, "CPU clock", lcap);
         snprintf(value, vcap, "%d MHz", port_cpu_mhz());
@@ -693,6 +700,9 @@ static void settings_cycle(App *a, int row, int dir)
         a->cfg.seek_repeat_ms = settings_option_cycle(&settings_seek_repeats,
                                                       a->cfg.seek_repeat_ms,
                                                       dir);
+        break;
+    case SR_AUTOPLAY:
+        a->cfg.autoplay_next = !a->cfg.autoplay_next;
         break;
     case SR_CPU:
         a->cfg.cpu_mhz = settings_option_cycle(&settings_cpu_speeds,

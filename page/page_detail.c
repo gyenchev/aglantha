@@ -205,6 +205,77 @@ static int detail_can_start_over(const App *a, const ItemDetail *d)
     return d->item.position_ticks > 0;
 }
 
+/* The position Play would resume from, for any playable item type. */
+static long long detail_play_position(const App *a, const ItemDetail *d)
+{
+    if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON)
+        return a->play_next_ok ? a->play_next.position_ticks : 0;
+    return d->item.position_ticks;
+}
+
+static void detail_clock(char *buf, size_t cap, long long ticks)
+{
+    long long s = ticks / 10000000LL;
+    if (s < 0) s = 0;
+    if (s >= 3600)
+        snprintf(buf, cap, "%lld:%02lld:%02lld", s / 3600, (s / 60) % 60,
+                 s % 60);
+    else
+        snprintf(buf, cap, "%02lld:%02lld", (s / 60) % 60, s % 60);
+}
+
+static void detail_open_play(App *a, Page *p, int start_over)
+{
+    ItemDetail *d = &a->detail;
+    p->resume_prompt = 0;
+    if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON) {
+        if (!a->play_next_ok) {
+            app_play_next(a);
+            return;
+        }
+        if (start_over) app_open_player_from_start(a, &a->play_next);
+        else app_open_player(a, &a->play_next);
+        return;
+    }
+    if (start_over) app_open_player_from_start(a, &d->item);
+    else app_open_player(a, &d->item);
+}
+
+static void draw_resume_popup(App *a, const Theme *t, Page *p)
+{
+    char when[32], line[96];
+    int w = 320, h = 108;
+    int x = (PORT_SCREEN_W - w) / 2;
+    int y = 92;
+    int i;
+
+    port_rect_alpha(0, UI_HEADER_H, PORT_SCREEN_W,
+                    PORT_SCREEN_H - UI_HEADER_H, 0x0000, 140);
+    ui_panel(t, x, y, w, h, t->panel, t->accent);
+    text_draw(x + 12, y + 8, "Continue playback", 1, t->accent);
+    detail_clock(when, sizeof(when), p->resume_ticks);
+    snprintf(line, sizeof(line), "Continue from %s", when);
+    for (i = 0; i < 2; i++) {
+        int ry = y + 34 + i * 24;
+        const char *label = i == 0 ? line : "Start over";
+        int on = p->resume_focus == i;
+        if (on) {
+            ui_gradient_round(x + 6, ry, w - 12, 22, 3,
+                              ui_mix(t->panel_hi, t->accent, 1, 8),
+                              t->panel_hi);
+            port_rect(x + 7, ry + 2, 3, 18, t->accent);
+        }
+        if (i == 1)
+            text_draw_max(x + 30, ry + 4, label, 1,
+                          on ? t->text : t->text_dim, w - 50);
+        else
+            text_draw_max(x + 14, ry + 4, label, 1,
+                          on ? t->text : t->text_dim, w - 28);
+    }
+    text_draw(x + 12, y + h - 18, UI_BTN_CROSS " Play  " UI_BTN_CIRCLE
+              " Cancel", 1, t->text_faint);
+}
+
 static int detail_actions(const App *a, const Page *p, const ItemDetail *d, int *acts)
 {
     int n = 0;
@@ -771,11 +842,13 @@ void page_detail_draw(App *a)
     if (d->item.type == PF_ITEM_SERIES) {
         detail_draw_series(a, t, p, d);
         if (p->desc_open) draw_desc_popup(a, t, p);
+        if (p->resume_prompt) draw_resume_popup(a, t, p);
         return;
     }
     if (d->item.type == PF_ITEM_SEASON) {
         detail_draw_season(a, t, p, d);
         if (p->desc_open) draw_desc_popup(a, t, p);
+        if (p->resume_prompt) draw_resume_popup(a, t, p);
         return;
     }
 
@@ -867,6 +940,7 @@ void page_detail_draw(App *a)
         ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_L " " UI_BTN_R " Track  " UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav  " UI_BTN_CIRCLE " Back");
     if (p->menu) draw_track_menu(a, t, p);
     if (p->desc_open) draw_desc_popup(a, t, p);
+    if (p->resume_prompt) draw_resume_popup(a, t, p);
 }
 
 /* Watched/Favourite act on what is focused: an episode in the season list, a
@@ -1055,6 +1129,16 @@ void page_detail_input(App *a, PfKey key)
     int acts[DA_MAX];
     int nacts;
     if (!p) return;
+    if (p->resume_prompt) {
+        if (key == PFK_UP || key == PFK_DOWN || key == PFK_LEFT ||
+            key == PFK_RIGHT)
+            p->resume_focus = p->resume_focus ? 0 : 1;
+        else if (key == PFK_CIRCLE)
+            p->resume_prompt = 0;
+        else if (key == PFK_CROSS)
+            detail_open_play(a, p, p->resume_focus == 1);
+        return;
+    }
     if (p->desc_open) {
         if (key == PFK_UP) {
             if (p->desc_scroll > 0) p->desc_scroll--;
@@ -1213,11 +1297,17 @@ void page_detail_input(App *a, PfKey key)
     }
     if (key != PFK_CROSS) return;
     switch (acts[p->detail_focus]) {
-    case DA_PLAY:
-        if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON)
-            app_play_next(a);
-        else app_open_player(a, &d->item);
+    case DA_PLAY: {
+        long long pos = detail_play_position(a, d);
+        if (pos > 0) {
+            p->resume_prompt = 1;
+            p->resume_focus = 0;
+            p->resume_ticks = pos;
+        } else {
+            detail_open_play(a, p, 0);
+        }
         break;
+    }
     case DA_START:
         if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON)
             app_open_player_from_start(a, &a->play_next);

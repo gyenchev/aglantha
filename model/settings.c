@@ -79,6 +79,16 @@ const SettingsOptions settings_ui_sizes = {
     ui_size_items, (int)PF_ARRAY_LEN(ui_size_items)
 };
 
+/* Permille.  The PSP decoder runs at 1.0x; the setting is kept so a future
+ * port with real rate control can honour it. */
+static const SettingsOption speed_items[] = {
+    { 500, "0.5x" },   { 750, "0.75x" }, { 1000, "1.0x" },
+    { 1250, "1.25x" }, { 1500, "1.5x" }, { 2000, "2.0x" }
+};
+const SettingsOptions settings_speeds = {
+    speed_items, (int)PF_ARRAY_LEN(speed_items)
+};
+
 static const SettingsLang audio_lang_items[] = {
     { "", "Default" },       { "eng", "English" },
     { "jpn", "Japanese" },   { "spa", "Spanish" },
@@ -233,6 +243,7 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("sub_delay_ms",     sub_delay_ms,      0),
     SETTINGS_INT("audio_boost_db",   audio_boost_db,    0),
     SETTINGS_INT("autoplay_next",    autoplay_next,     0),
+    SETTINGS_INT("playback_speed",   playback_speed,    PF_PLAYBACK_SPEED_HW),
     SETTINGS_INT("ui_size",          ui_size,           0),
     SETTINGS_TEXT("ui_font",         ui_font,           ""),
     SETTINGS_INT("vpn_enabled",      vpn_enabled,       0),
@@ -357,6 +368,14 @@ PfResult settings_load(Settings *s, const char *path)
         else
             *field_int(s, f) = pf_prefs_get_int(&p, f->key, *field_int(s, f));
     }
+    /* Per-language subtitle styles are keyed by slot, so they stay out of the
+     * descriptor table (which cannot address a two-dimensional field). */
+    for (i = 0; i < PF_SUB_PROFILE_MAX; i++) {
+        char key[24];
+        snprintf(key, sizeof(key), "sub_profile%u", (unsigned)i);
+        pf_strlcpy(s->sub_profiles[i], pf_prefs_get(&p, key, ""),
+                   sizeof(s->sub_profiles[i]));
+    }
     if (!s->device_id[0]) settings_ensure_device_id(s);
     /* Migration reads this before the sealed file is considered: a password
      * the user asked us to forget must not be moved into it. */
@@ -424,6 +443,11 @@ PfResult settings_save(Settings *s, const char *path)
             pf_prefs_set(&p, f->key, field_text(s, f));
         else
             pf_prefs_set_int(&p, f->key, *field_int(s, f));
+    }
+    for (i = 0; i < PF_SUB_PROFILE_MAX; i++) {
+        char key[24];
+        snprintf(key, sizeof(key), "sub_profile%u", (unsigned)i);
+        pf_prefs_set(&p, key, s->sub_profiles[i]);
     }
     if (pf_prefs_save(&p, path) != PF_OK) return PF_E_IO;
     {
@@ -504,6 +528,8 @@ void settings_sanitize(Settings *s)
     if (s->audio_boost_db > 18) s->audio_boost_db = 18;
     s->audio_boost_db -= s->audio_boost_db % 3;
     s->autoplay_next = s->autoplay_next ? 1 : 0;
+    s->playback_speed = sanitize_option(&settings_speeds,
+                                        s->playback_speed);
     s->ui_size       = sanitize_option(&settings_ui_sizes, s->ui_size);
     s->vpn_enabled   = s->vpn_enabled ? 1 : 0;
     if (s->network_profile < 0 || s->network_profile > 8)
@@ -626,4 +652,78 @@ const char *settings_boost_name(int db)
     for (i = 0; i < PF_AUDIO_BOOST_COUNT; i++)
         if (pf_audio_boost_steps[i] == db) return boost_names[i];
     return boost_names[0];
+}
+
+const char *settings_speed_name(int permille)
+{
+    return lookup_name(speed_items, (int)PF_ARRAY_LEN(speed_items), permille,
+                       "1.0x");
+}
+
+/* ------------------------------------------------- subtitle style memory */
+
+void settings_sub_profile_key(const char *lang, char *buf, size_t cap)
+{
+    size_t i, n;
+    if (!buf || cap == 0) return;
+    if (!lang || !lang[0]) {
+        pf_strlcpy(buf, "und", cap);
+        return;
+    }
+    n = strlen(lang);
+    if (n >= cap) n = cap - 1;
+    for (i = 0; i < n; i++) {
+        char c = lang[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        buf[i] = (c == ',' || c == ' ' || c == '\r' || c == '\n') ? '_' : c;
+    }
+    buf[n] = 0;
+    if (!buf[0]) pf_strlcpy(buf, "und", cap);
+}
+
+int settings_sub_profile_lookup(const Settings *s, const char *key,
+                                int *delay_ms, int *size)
+{
+    int i;
+    if (!s || !key) return 0;
+    for (i = 0; i < PF_SUB_PROFILE_MAX; i++) {
+        char lang[16] = "";
+        int d = 0, sz = 0;
+        if (!s->sub_profiles[i][0]) continue;
+        if (sscanf(s->sub_profiles[i], "%15[^,],%d,%d", lang, &d, &sz) != 3)
+            continue;
+        if (strcmp(lang, key)) continue;
+        if (delay_ms) *delay_ms = d;
+        if (size) *size = sz;
+        return 1;
+    }
+    return 0;
+}
+
+void settings_sub_profile_store(Settings *s, const char *key, int delay_ms,
+                                int size)
+{
+    unsigned h = 0;
+    int i, slot = -1;
+    const char *p;
+    if (!s || !key || !key[0]) return;
+    for (i = 0; i < PF_SUB_PROFILE_MAX; i++) {
+        char lang[16] = "";
+        int d = 0, sz = 0;
+        if (!s->sub_profiles[i][0]) {
+            if (slot < 0) slot = i;
+            continue;
+        }
+        if (sscanf(s->sub_profiles[i], "%15[^,],%d,%d", lang, &d, &sz) == 3 &&
+            !strcmp(lang, key)) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        for (p = key; *p; p++) h = h * 31u + (unsigned char)*p;
+        slot = (int)(h % PF_SUB_PROFILE_MAX);
+    }
+    snprintf(s->sub_profiles[slot], sizeof(s->sub_profiles[slot]),
+             "%s,%d,%d", key, delay_ms, size);
 }

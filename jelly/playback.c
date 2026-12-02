@@ -2,6 +2,8 @@
 #include "jelly/playback.h"
 #include "port/port.h"
 
+#include <strings.h>
+
 void pf_device_profile_default(PfDeviceProfile *p, const Settings *s)
 {
     memset(p, 0, sizeof(*p));
@@ -30,7 +32,7 @@ int pf_device_profile_json(const PfDeviceProfile *p, char *buf, size_t cap)
         "\"MaxStreamingBitrate\":%d,"
         "\"MaxStaticBitrate\":%d,"
         "\"DirectPlayProfiles\":[{"
-            "\"Container\":\"mp4,m4v\",\"Type\":\"Video\","
+            "\"Container\":\"mp4,m4v,mov\",\"Type\":\"Video\","
             "\"VideoCodec\":\"h264\",\"AudioCodec\":\"aac\"}],"
         "\"TranscodingProfiles\":[{"
             "\"Container\":\"mp4\",\"Type\":\"Video\","
@@ -183,10 +185,55 @@ int pf_audio_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
     return body_length(&out);
 }
 
+int pf_direct_play_supported(const char *container, const char *video_codec,
+                              const char *audio_codec)
+{
+    if (!container || !video_codec) return 0;
+    if (strcasecmp(container, "mp4") && strcasecmp(container, "m4v") &&
+        strcasecmp(container, "mov"))
+        return 0;
+    if (strcasecmp(video_codec, "h264")) return 0;
+    /* A video-only file is fine; any audio must be AAC (the Media Engine has
+     * no AC-3/DTS/MP3 decoder in this build). */
+    if (audio_codec && audio_codec[0] && strcasecmp(audio_codec, "aac"))
+        return 0;
+    return 1;
+}
+
+void pf_transcode_stream_url(const ApiCtx *ctx, const char *item_id,
+                             const char *media_source_id,
+                             long long start_ticks, int audio_stream,
+                             int sub_stream, int bitrate_kbps,
+                             char *buf, size_t cap)
+{
+    char source[PF_ID_MAX + 1];
+    if (!buf || cap == 0) return;
+    buf[0] = 0;
+    if (!ctx || !item_id) return;
+    pf_strlcpy(source, media_source_id && media_source_id[0]
+               ? media_source_id : item_id, sizeof(source));
+    snprintf(buf, cap, "/Videos/%s/stream.mp4", item_id);
+    pf_url_add(buf, cap, "DeviceId", ctx->session.device_id);
+    pf_url_add(buf, cap, "MediaSourceId", source);
+    pf_url_add(buf, cap, "VideoCodec", "h264");
+    pf_url_add(buf, cap, "AudioCodec", "aac");
+    pf_url_add(buf, cap, "VideoProfile", "baseline");
+    pf_url_add_int(buf, cap, "MaxWidth", 480);
+    pf_url_add_int(buf, cap, "MaxHeight", 272);
+    pf_url_add_int(buf, cap, "AudioChannels", 2);
+    pf_url_add_int(buf, cap, "VideoBitrate",
+                   (long long)(bitrate_kbps > 0 ? bitrate_kbps : 2800) * 1000);
+    pf_url_add_int(buf, cap, "StartTimeTicks", start_ticks);
+    if (audio_stream != -2)
+        pf_url_add_int(buf, cap, "AudioStreamIndex", audio_stream);
+    if (sub_stream != -2)
+        pf_url_add_int(buf, cap, "SubtitleStreamIndex", sub_stream);
+    pf_url_add(buf, cap, "Static", "false");
+}
+
 int pf_playback_report_body(const PfPlaybackReport *report, char *buf,
                             size_t cap)
-{
-    PfStr out;
+{    PfStr out;
     if (!report || !buf) return 0;
     pf_str_init(&out, buf, cap);
     pf_str_put(&out, "{\"ItemId\":\"");

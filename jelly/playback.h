@@ -40,4 +40,16 @@ int  pf_audio_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
 int  pf_playback_report_body(const PfPlaybackReport *report,
                              char *buf, size_t cap);
 
+/* Direct play is attempted only for the formats the PSP Media Engine can
+ * decode without a transcode: H.264 video + AAC audio in an MP4 container. */
+int  pf_direct_play_supported(const char *container, const char *video_codec,
+                              const char *audio_codec);
+/* Fallback stream URL when PlaybackInfo returns no TranscodingUrl for a file
+ * the client cannot direct-play. */
+void pf_transcode_stream_url(const ApiCtx *ctx, const char *item_id,
+                             const char *media_source_id,
+                             long long start_ticks, int audio_stream,
+                             int sub_stream, int bitrate_kbps,
+                             char *buf, size_t cap);
+
 #endif
