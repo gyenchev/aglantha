@@ -32,7 +32,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **34 groups, 3161 checks, 0 failures**.
+`make test` reports **37 groups, 3222 checks, 0 failures**.
 
 ## Install
 

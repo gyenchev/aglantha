@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-34 test groups, 3161 checks, 0 failures
+37 test groups, 3222 checks, 0 failures
 ```
 
 Covered:
@@ -32,6 +32,8 @@ Covered:
 - poster pack persistence, corruption preservation, explicit clear, compaction
   without evicting live entries, capacity limits and cache hits across restarts
 - worker auth/home/detail/image/mark, cache hit after worker restart
+- bandwidth sample parsing, worker measurement, fallback and VPN paths, and
+  the settings suggestion UI
 - WireGuard: BLAKE2s/HKDF/AEAD vectors, config parsing, timestamp monotonicity
   and crash invariants, local handshake and lwIP TCP/HTTP through a test peer,
   optional real-server tunnel probe
