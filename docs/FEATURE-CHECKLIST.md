@@ -26,7 +26,7 @@ individual variants only when you want part of a feature. Add notes inline.
 | Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
 | Global search | `feature/global-search` | DIS-1 | 🚧 |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
-| UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 |
+| UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
 IPv6, 4K/HDR/HEVC/VP9/AV1 direct play, 5.1/AC3/DTS passthrough, Chromecast/DLNA,
@@ -234,7 +234,7 @@ video playback inside PPSSPP.
 - [ ] **UI-4 Screensaver / backdrop slideshow** — Idle screen with artwork and clock. `M`, Low
 - [ ] **UI-5 Clock/date overlay** — Optional in the header or player OSD. `S`, Low
 - [ ] **UI-6 In-app notifications** — Toasts for server events, downloads, errors (partly exists). `S`, Low
-- [X] **UI-7 Auto-update** — Check for a new EBOOT and update from the app. `L`, Low — ☐
+- [X] **UI-7 Auto-update** — Check for a new EBOOT and update from the app. `L`, Low — 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39))
 - [ ] **UI-8 Crash reporting** — Optional log upload/export after a crash. `M`, Low
 - [ ] **UI-9 Multiple settings profiles** — Per-user or per-server UI settings. `M`, Low
 - [ ] **UI-10 Performance mode** — Disable animations/blur for slow cards. `S`, Low
@@ -242,7 +242,7 @@ video playback inside PPSSPP.
 - [ ] **UI-12 Sleep timer** — App-wide timer. `S`, Low (overlaps PLY-15)
 - [ ] **UI-13 Parental/app lock** — PIN required to open the app or a profile. `S`, Low
 - [ ] **UI-14 Guest mode** — Browse-only or restricted mode. `M`, Low
-- [X] **UI-15 Diagnostics export** — Save a support bundle to the Memory Stick. `S`, Low — ☐
+- [X] **UI-15 Diagnostics export** — Save a support bundle to the Memory Stick. `S`, Low — 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39))
 
 ## 9. Administration
 
