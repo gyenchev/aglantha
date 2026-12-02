@@ -29,8 +29,12 @@ typedef struct FontGlyph {
 } FontGlyph;
 
 /* Loads the default font (DejaVu Sans) from <data>/fonts.  Returns 0 on
- * success; text drawing stays blank when no font is available. */
+ * success; text drawing stays blank when no font is available.  Calling it
+ * again after a successful init is a no-op. */
 int  font_init(void);
+/* Releases FreeType, every loaded face and the font blobs.  Safe to call
+ * more than once and after a failed font_init(). */
+void font_shutdown(void);
 /* Makes `file` (a name inside <data>/fonts, or empty for the default) the
  * primary face.  DejaVu Sans remains the fallback for missing glyphs. */
 int  font_select(const char *file);

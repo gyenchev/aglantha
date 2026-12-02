@@ -208,7 +208,7 @@ static void fill_glyph(const FontCache *c, FontGlyph *g)
     g->adv_q8 = c->adv_q8;
 }
 
-static int cache_reset(void)
+static void cache_clear(void)
 {
     memset(g_atlas_small, 0, sizeof(g_atlas_small));
     memset(g_atlas_large, 0, sizeof(g_atlas_large));
@@ -217,6 +217,11 @@ static int cache_reset(void)
     g_next_small = 0;
     g_next_large = 0;
     g_stamp = 0;
+}
+
+static int cache_reset(void)
+{
+    cache_clear();
     font_bind_texture();
     return 0;
 }
@@ -306,13 +311,13 @@ int font_init(void)
     char path[512];
     PickCtx pick;
 
-    g_font_count = 0;
-    g_ready = 0;
-    g_data[0] = g_data[1] = NULL;
+    if (g_ready) return 0;
+    /* A previous failed init may have left a library behind. */
+    font_shutdown();
     g_order[0] = 0;
     g_order[1] = 1;
-    g_face[0] = g_face[1] = NULL;
     if (FT_Init_FreeType(&g_ft)) {
+        g_ft = NULL;
         pf_logf("font: FreeType init failed");
         return -1;
     }
@@ -323,16 +328,19 @@ int font_init(void)
         port_fs_list_dir(path, pick_cb, &pick);
         if (!pick.name[0]) {
             pf_logf("font: no usable font in %s/fonts", port_data_dir());
+            font_shutdown();
             return -1;
         }
         pf_strlcpy(g_default_name, pick.name, sizeof(g_default_name));
         if (default_path(path, sizeof(path)) != 0) {
             pf_logf("font: no usable font in %s/fonts", port_data_dir());
+            font_shutdown();
             return -1;
         }
     }
     if (load_font(0, path) != 0) {
         pf_logf("font: cannot load %s", path);
+        font_shutdown();
         return -1;
     }
     g_font_count = 1;
@@ -341,6 +349,31 @@ int font_init(void)
     cache_reset();
     pf_logf("font: %s loaded", g_default_name);
     return 0;
+}
+
+void font_shutdown(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        if (g_face[i]) {
+            FT_Done_Face(g_face[i]);
+            g_face[i] = NULL;
+        }
+        if (g_data[i]) {
+            pf_mem_free(g_data[i]);
+            g_data[i] = NULL;
+        }
+    }
+    g_font_count = 0;
+    g_order[0] = 0;
+    g_order[1] = 1;
+    g_ready = 0;
+    g_selected[0] = '\0';
+    cache_clear();
+    if (g_ft) {
+        FT_Done_FreeType(g_ft);
+        g_ft = NULL;
+    }
 }
 
 int font_select(const char *file)

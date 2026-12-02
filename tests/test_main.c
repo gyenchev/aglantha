@@ -121,6 +121,7 @@ int main(int argc, char **argv)
         g_tests[i].fn();
         passed++;
     }
+    font_shutdown();
     port_shutdown();
     printf("\n%u test groups, %d checks, %d failure(s)\n", passed, g_checks, g_failures);
     return g_failures ? 1 : 0;

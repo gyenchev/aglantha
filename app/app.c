@@ -2368,6 +2368,7 @@ void app_shutdown(App *a)
     }
     port_cpu_restore();
     pf_logf("cpu: restored %d MHz", port_cpu_mhz());
+    font_shutdown();
     pf_logf("shutdown");
     pf_log_close();
     port_cpu_restore();

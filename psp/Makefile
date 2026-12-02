@@ -15,12 +15,13 @@ PSP_EBOOT_ICON = icon0.png
 PSP_EBOOT_PIC1 = pic1.png
 EXTRA_TARGETS = EBOOT.PBP
 
-# -G0 keeps small data in the normal segments; section GC drops unused code.
-CFLAGS = -O2 -G0 -ffunction-sections -fdata-sections \
+# -G0 keeps small data in the normal segments.  Section GC is deliberately
+# off: it strips the import-stub sections that psp-fixup-imports needs.
+CFLAGS = -O2 -G0 \
          -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
          -std=c99 -Wno-format-truncation -I.. -I../vpn -I../third_party/lwip/src/include \
          -I$(PSPDEV)/psp/include/freetype2 -MMD -MP
-LDFLAGS = -Wl,--gc-sections
+LDFLAGS =
 LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpsprtc \
        -lpspnet_inet -lpspnet_resolver -lpspwlan -lfreetype -lpng16 -lz -lbz2 -lm
 
