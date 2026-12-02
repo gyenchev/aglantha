@@ -21,6 +21,8 @@ typedef struct PfDeviceProfile {
 
 void pf_device_profile_default(PfDeviceProfile *p, const Settings *s);
 int  pf_device_profile_json(const PfDeviceProfile *p, char *buf, size_t cap);
+/* MP3-only audio profile: the PSP's sceMp3 path needs no video stream. */
+int  pf_audio_profile_json(const PfDeviceProfile *p, char *buf, size_t cap);
 
 void pf_playback_info_path(const ApiCtx *ctx, const char *item_id, char *buf, size_t cap);
 void pf_playback_report_path(const ApiCtx *ctx, int kind, char *buf, size_t cap);
@@ -32,6 +34,9 @@ int  pf_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
                            const char *play_session_id, long long position_ticks,
                            int audio_stream, int sub_stream,
                            char *buf, size_t cap);
+int  pf_audio_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
+                                 const Item *item, const char *play_session_id,
+                                 long long position_ticks, char *buf, size_t cap);
 int  pf_playback_report_body(const PfPlaybackReport *report,
                              char *buf, size_t cap);
 

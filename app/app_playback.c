@@ -235,6 +235,8 @@ void app_start_playback(App *a)
 long long app_video_position_ticks(const App *a)
 {
     if (!a) return 0;
+    if (a->music_audio_state == 2 && a->video_state == 0)
+        return a->music_pos_ticks;
     if (a->video_seek_pending)
         return a->video_seek_ticks;
     if (a->video_seeking)

@@ -17,6 +17,11 @@
 #define PF_SEARCH_ITEMS 16
 #define PF_SEARCH_GROUPS 5
 #define PF_SEARCH_TEXT_MAX 64
+#define PF_MUSIC_ALBUMS 48
+#define PF_MUSIC_TRACKS 128
+#define PF_MUSIC_QUEUE 96
+#define PF_CHAPTER_MAX 32
+#define PF_LYRIC_MAX 128
 
 typedef enum {
     PF_ITEM_UNKNOWN = 0,
@@ -28,6 +33,10 @@ typedef enum {
     PF_ITEM_FOLDER,
     PF_ITEM_VIEW,
     PF_ITEM_VIDEO,
+    PF_ITEM_ARTIST,
+    PF_ITEM_ALBUM,
+    PF_ITEM_AUDIO,
+    PF_ITEM_PLAYLIST,
     PF_ITEM_OTHER
 } PfItemType;
 
@@ -41,6 +50,7 @@ typedef enum {
     PF_COLL_LIVETV,
     PF_COLL_BOXSETS,
     PF_COLL_PLAYLISTS,
+    PF_COLL_PODCASTS,
     PF_COLL_UNKNOWN
 } PfCollectionType;
 
@@ -51,6 +61,11 @@ typedef struct Item {
     char series_id[PF_ID_MAX];
     char season_id[PF_ID_MAX];
     char series_name[96];
+    char album_id[PF_ID_MAX];
+    char artist_id[PF_ID_MAX];
+    char album_name[96];
+    char artist_name[96];
+    char playlist_item_id[PF_ID_MAX];
     char overview[PF_OVERVIEW_MAX];
     char official_rating[12];
     char image_id[PF_ID_MAX];
@@ -63,14 +78,22 @@ typedef struct Item {
     int  year;
     int  season_number;
     int  episode_number;
+    int  track_number;
+    int  disc_number;
+    int  play_count;
     int  community_rating;      /* permille, 0..1000 */
     uint8_t type;               /* PfItemType */
     uint8_t collection;         /* PfCollectionType for views */
     uint8_t is_folder;
-    uint8_t can_play;           /* video media type */
+    uint8_t can_play;           /* video or audio media type */
     uint8_t played;
     uint8_t favorite;
 } Item;
+
+typedef struct Chapter {
+    char name[96];
+    long long start_ticks;
+} Chapter;
 
 typedef struct Track {
     int  index;
@@ -90,6 +113,8 @@ typedef struct ItemDetail {
     int  width, height;
     int  track_count;
     Track tracks[PF_TRACK_MAX];
+    int  chapter_count;
+    Chapter chapters[PF_CHAPTER_MAX];
 } ItemDetail;
 
 typedef struct HomeData {
@@ -129,6 +154,9 @@ int  item_collection_from_wire(const char *wire);
 const char *item_type_name(int type);
 int  item_is_playable(const Item *it);
 int  item_is_container(const Item *it);
+int  item_is_audio(const Item *it);
+/* "1. Song" / "2-3. Song" with the disc only when more than one. */
+void item_track_label(const Item *it, char *buf, size_t cap);
 /* 1 when a library listing includes this item type (Movie, Series, Episode,
  * Video, BoxSet); see app_open_library's default include filter. */
 int  item_type_in_library(int type);

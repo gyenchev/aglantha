@@ -17,6 +17,7 @@ const char *app_page_name(PageId id)
     case PAGE_DIAGNOSTICS: return "diagnostics";
     case PAGE_VPN: return "vpn";
     case PAGE_SEARCH: return "search";
+    case PAGE_NOW_PLAYING: return "now-playing";
     default: return "none";
     }
 }
@@ -50,6 +51,7 @@ void app_enter_page(App *a, Page *p)
     case PAGE_DIAGNOSTICS: page_diag_enter(a); break;
     case PAGE_VPN: page_vpn_enter(a); break;
     case PAGE_SEARCH: page_search_enter(a); break;
+    case PAGE_NOW_PLAYING: page_now_playing_enter(a); break;
     default: break;
     }
     pf_logf("nav: %s depth=%d", app_page_name(p->id), a->depth);
@@ -85,6 +87,10 @@ static void app_resume_detail(App *a, Page *p)
     } else if (p->detail_type == PF_ITEM_SEASON) {
         app_load_episodes(a, p->parent_id);
         app_load_play_next(a, p->parent_id, p->detail_type);
+    } else if (p->detail_type == PF_ITEM_ARTIST) {
+        app_load_music_albums(a, p->parent_id);
+    } else if (p->detail_type == PF_ITEM_ALBUM) {
+        app_load_music_tracks(a, p->parent_id, 0);
     }
     app_load_detail(a);
 }
@@ -153,8 +159,18 @@ void app_open_detail(App *a, const Item *item)
     p->detail_focus = 0;
     p->detail_type = item->type;
     p->detail_zone = 0;
+    p->music_zone = 0;
+    p->music_focus = 0;
+    p->music_scroll = 0;
+    p->lyrics_open = 0;
     p->season_focus = 0;
     p->season_scroll = 0;
+    a->music_album_count = 0;
+    a->music_album_state = LOAD_IDLE;
+    a->music_album_req = 0;
+    a->music_track_count = 0;
+    a->music_track_state = LOAD_IDLE;
+    a->music_track_req = 0;
     a->detail_state = LOADING;
     a->season_count = 0;
     a->season_state = LOAD_IDLE;
@@ -174,7 +190,32 @@ void app_open_detail(App *a, const Item *item)
     } else if (item->type == PF_ITEM_SEASON) {
         app_load_episodes(a, item->id);
         app_load_play_next(a, item->id, item->type);
+    } else if (item->type == PF_ITEM_ARTIST) {
+        app_load_music_albums(a, item->id);
+    } else if (item->type == PF_ITEM_ALBUM) {
+        app_load_music_tracks(a, item->id, 0);
     }
+    if (item->type == PF_ITEM_MOVIE || item->type == PF_ITEM_SERIES ||
+        item->type == PF_ITEM_ALBUM || item->type == PF_ITEM_ARTIST)
+        app_music_theme_start(a, item->id);
+}
+
+void app_open_playlist(App *a, const Item *playlist)
+{
+    Page *p;
+    if (!playlist || !playlist->id[0]) return;
+    p = app_push(a, PAGE_LIBRARY, playlist->name);
+    pf_strlcpy(p->parent_id, playlist->id, sizeof(p->parent_id));
+    pf_strlcpy(p->playlist_id, playlist->id, sizeof(p->playlist_id));
+    pf_strlcpy(p->title, playlist->name, sizeof(p->title));
+    p->collection = PF_COLL_PLAYLISTS;
+    p->music_tab = MUSIC_TAB_PLAYLISTS;
+    p->recursive = 0;
+    pf_strlcpy(p->include, "Audio", sizeof(p->include));
+    memset(&a->list, 0, sizeof(a->list));
+    a->list_state = LOAD_IDLE;
+    app_enter_page(a, p);
+    app_load_list(a);
 }
 
 /* Opens the search screen from Home or any browsing page.  A library page
@@ -216,6 +257,19 @@ void app_open_library(App *a, const Item *view)
     case PF_COLL_MOVIES: pf_strlcpy(p->include, "Movie", sizeof(p->include)); break;
     case PF_COLL_TVSHOWS: pf_strlcpy(p->include, "Series", sizeof(p->include)); break;
     case PF_COLL_BOXSETS: pf_strlcpy(p->include, "BoxSet", sizeof(p->include)); break;
+    case PF_COLL_MUSIC:
+        p->music_tab = MUSIC_TAB_ARTISTS;
+        pf_strlcpy(p->include, "MusicArtist", sizeof(p->include));
+        break;
+    case PF_COLL_BOOKS:
+    case PF_COLL_PODCASTS:
+        p->music_tab = MUSIC_TAB_TRACKS;
+        pf_strlcpy(p->include, "Audio,AudioBook", sizeof(p->include));
+        break;
+    case PF_COLL_PLAYLISTS:
+        p->music_tab = MUSIC_TAB_PLAYLISTS;
+        pf_strlcpy(p->include, "Playlist", sizeof(p->include));
+        break;
     default: pf_strlcpy(p->include, "Movie,Series,Episode,Video,BoxSet",
                         sizeof(p->include)); break;
     }

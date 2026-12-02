@@ -559,7 +559,7 @@ static void test_app(void)
     CHECK_INT(port_gfx_init(), PF_OK);
     CHECK_INT(app_init(&app, "build/test-app"), PF_OK);
     CHECK(app_wait(&app, pred_home_loaded, 12000));
-    CHECK_INT(app.home.library_count, 2);
+    CHECK_INT(app.home.library_count, 3);
     CHECK_INT(app.home.resume_count, 2);
     CHECK_INT(app.home.nextup_count, 1);
     CHECK_INT(app.home.latest_count, 4);
@@ -850,7 +850,7 @@ static void test_app(void)
     for (i = 0; i < 30; i++) app_pump(&app, 1);
     CHECK(app.frame_ms_max < 60);
     CHECK(app_wait(&app, pred_home_loaded, 12000));
-    CHECK_INT(app.home.library_count, 2);
+    CHECK_INT(app.home.library_count, 3);
     fake_delay(0);
 
     /* Steady-state frames do not allocate. */
@@ -977,6 +977,105 @@ static void test_app(void)
         CHECK_INT(port_thread_count(), 0);
     }
 
+    fake_stop();
+    unsetenv("JELLYFIN_HOST");
+    unsetenv("JELLYFIN_USER");
+    unsetenv("JELLYFIN_PASSWORD");
+}
+
+static int pred_music_list(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_LIBRARY && p->load == LOADED && a->list.count > 0;
+}
+
+static int pred_music_ready(App *a)
+{
+    return a->music_track_state == LOADED && a->music_track_count > 0;
+}
+
+static int pred_audio_ready(App *a)
+{
+    return a->music_audio_state == 2;
+}
+
+static void test_music_app(void)
+{
+    static App app;
+    int port = fake_port() + 3;
+    char host[64];
+    int i;
+
+    if (fake_start(port, "normal") != 0) { CHECK(0); return; }
+    system("rm -rf build/test-music-app");
+    snprintf(host, sizeof(host), "http://127.0.0.1:%d", port);
+    setenv("JELLYFIN_HOST", host, 1);
+    setenv("JELLYFIN_USER", "admin", 1);
+    setenv("JELLYFIN_PASSWORD", "secret", 1);
+    unsetenv("AGLANTHA_NO_AUTOCONN");
+    unsetenv("AGLANTHA_OSK_TEXT");
+    CHECK_INT(port_gfx_init(), PF_OK);
+    CHECK_INT(app_init(&app, "build/test-music-app"), PF_OK);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+    CHECK_INT(app.home.library_count, 3);
+
+    /* Open the music library and the first artist. */
+    app_open_library(&app, &app.home.libraries[2]);
+    CHECK(app_wait(&app, pred_music_list, 12000));
+    CHECK_INT(app.list.count, 2);
+    CHECK_INT(app.list.items[0].type, PF_ITEM_ARTIST);
+    app_open_detail(&app, &app.list.items[0]);
+    CHECK(app_wait(&app, pred_detail_loaded, 12000));
+    for (i = 0; i < 400 && app.music_album_state != LOADED; i++)
+        app_pump(&app, 1);
+    CHECK_INT(app.music_album_state, LOADED);
+    CHECK_INT(app.music_album_count, 1);
+
+    /* Open the album and play its tracks through the audio worker. */
+    app_open_detail(&app, &app.music_albums[0]);
+    CHECK(app_wait(&app, pred_detail_loaded, 12000));
+    CHECK(app_wait(&app, pred_music_ready, 12000));
+    CHECK_INT(app.music_track_count, 3);
+    CHECK_INT(app.music_tracks[0].track_number, 1);
+    app_music_play_list(&app, app.music_tracks, app.music_track_count, 0);
+    CHECK(app_wait(&app, pred_audio_ready, 12000));
+    CHECK_INT(app.music_queue_count, 3);
+    CHECK_INT(app.music_queue_index, 0);
+    CHECK(app_music_current(&app) != NULL);
+    CHECK(strlen(app.music_item.name) > 0);
+    CHECK_INT(port_audio_playing(), 1);
+    CHECK(app.music_pos_ticks >= 0);
+
+    /* The bar opens the now-playing page; transport and queue controls work. */
+    app_tap(&app, PFK_SELECT);
+    CHECK_INT(app_page(&app)->id, PAGE_NOW_PLAYING);
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app.music_paused, 1);
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app.music_paused, 0);
+    app_tap(&app, PFK_RIGHT);
+    CHECK(app.music_pos_ticks > 0);
+    app_tap(&app, PFK_SQUARE);
+    CHECK_INT(app.music_shuffle, 1);
+    app_tap(&app, PFK_TRIANGLE);
+    CHECK_INT(app.music_repeat, MUSIC_REPEAT_ALL);
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->menu, 3);
+    app_tap(&app, PFK_LEFT);
+    CHECK_INT(app_page(&app)->music_focus, 0);
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->menu, 0);
+    app_tap(&app, PFK_R);
+    CHECK(app.music_queue_index >= 0);
+    app_tap(&app, PFK_L);
+    CHECK(app.music_audio_state == 1 || app.music_audio_state == 2);
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_DETAIL);
+
+    app_music_stop(&app);
+    CHECK_INT(port_audio_playing(), 0);
+    app_shutdown(&app);
+    CHECK_INT(port_thread_count(), 0);
     fake_stop();
     unsetenv("JELLYFIN_HOST");
     unsetenv("JELLYFIN_USER");

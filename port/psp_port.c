@@ -1619,7 +1619,8 @@ void port_jpeg_shutdown(void)
     g_jpeg_ctx_h = 0;
 }
 
-/* ----------------------------------------------------------- deferred ports */
+/* The audio-only player lives in port/psp_media.c next to the video audio
+ * thread; these counters keep the diagnostics page linkable. */
 static unsigned g_audio_calls, g_decode_calls;
 
 int port_audio_open(int rate, int channels)

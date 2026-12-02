@@ -78,6 +78,22 @@ void port_decode_close(void);
 unsigned port_audio_calls(void);
 unsigned port_decode_calls(void);
 
+/* Audio-only player: a complete MP3 rendition owned by the caller, valid until
+ * port_audio_stop().  The PSP decodes with sceMp3 on its own thread; the host
+ * stub simulates the clock so the UI and tests can drive it. */
+/* Optional UI duration for the host simulator's clock; the PSP derives its
+ * position from decoded MP3 frames and ignores it. */
+void     port_audio_set_duration_hint(int ms);
+PfResult port_audio_play_file(const void *data, size_t len, int start_ms);
+void     port_audio_stop(void);
+void     port_audio_pause(int paused);
+void     port_audio_seek(int ms);
+int      port_audio_position_ms(void);
+int      port_audio_finished(void);
+int      port_audio_failed(void);
+int      port_audio_playing(void);
+const char *port_audio_error(void);
+
 /* Digital gain applied to decoded PCM before it reaches the audio channel.
  * The PSP output call already runs at the hardware volume ceiling, so this is
  * the only way to lift a quiet track.  0..12 dB, clamped by the port. */

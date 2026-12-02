@@ -53,6 +53,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_input(a, dir); break;
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
+            case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             case PAGE_SEARCH: page_search_input(a, dir); break;
             default: break;
@@ -68,6 +69,7 @@ void app_input(App *a, const PortInput *in)
                 case PAGE_SETTINGS: page_settings_input(a, dir); break;
                 case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
                 case PAGE_VPN: page_vpn_input(a, dir); break;
+                case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
                 case PAGE_CONNECT: page_connect_input(a, dir); break;
                 case PAGE_SEARCH: page_search_input(a, dir); break;
                 default: break;
@@ -83,6 +85,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_input(a, dir); break;
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
+            case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             case PAGE_SEARCH: page_search_input(a, dir); break;
             default: break;
@@ -99,6 +102,8 @@ void app_input(App *a, const PortInput *in)
         if (!(in->pressed & PFK_BIT(k))) continue;
         if (k == PFK_SELECT) {
             if (p->id == PAGE_PLAYER) { page_player_input(a, k); continue; }
+            if (p->id == PAGE_NOW_PLAYING) { app_pop(a); continue; }
+            if (app_music_active(a)) { app_music_open_now(a); continue; }
             if (p->id == PAGE_VPN && p->vpn_modal) {
                 p->vpn_modal = 0;
                 continue;
@@ -114,7 +119,11 @@ void app_input(App *a, const PortInput *in)
         if (k == PFK_START) {
             if (p->id == PAGE_PLAYER) { page_player_input(a, k); continue; }
             if (p->id == PAGE_SEARCH) { page_search_input(a, k); continue; }
-            if (p->id != PAGE_CONNECT) app_open_search(a);
+            if (p->id == PAGE_LIBRARY) {
+                page_library_start(a);
+            } else if (p->id != PAGE_CONNECT) {
+                app_open_search(a);
+            }
             continue;
         }
         if (k == PFK_CIRCLE) {
@@ -125,6 +134,7 @@ void app_input(App *a, const PortInput *in)
             if (p->id == PAGE_VPN && p->vpn_modal) { p->vpn_modal = 0; continue; }
             if (p->desc_open) { p->desc_open = 0; continue; }
             if (p->desc_focus) { p->desc_focus = 0; continue; }
+            if (p->lyrics_open) { p->lyrics_open = 0; continue; }
             if (p->menu) { p->menu = 0; continue; }
             if (p->id == PAGE_HOME || p->id == PAGE_CONNECT) {
                 /* Home root stays; the connect screen is the fallback. */
@@ -141,6 +151,7 @@ void app_input(App *a, const PortInput *in)
         case PAGE_SETTINGS: page_settings_input(a, k); break;
         case PAGE_DIAGNOSTICS: page_diag_input(a, k); break;
         case PAGE_VPN: page_vpn_input(a, k); break;
+        case PAGE_NOW_PLAYING: page_now_playing_input(a, k); break;
         case PAGE_CONNECT: page_connect_input(a, k); break;
         case PAGE_SEARCH: page_search_input(a, k); break;
         default: break;

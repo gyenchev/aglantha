@@ -22,7 +22,7 @@ CFLAGS = -O2 -G0 \
          -std=c99 -Wno-format-truncation -I.. -I../vpn -I../third_party/lwip/src/include \
          -I$(PSPDEV)/psp/include/freetype2 -MMD -MP
 LDFLAGS =
-LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpsprtc \
+LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpspmp3 -lpsprtc \
        -lpspnet_inet -lpspnet_resolver -lpspwlan -lfreetype -lpng16 -lz -lbz2 -lm
 
 include $(ROOT)/mk/core.mk

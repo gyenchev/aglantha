@@ -12,7 +12,8 @@
 enum {
     APP_CONFIRM_NONE = 0,
     APP_CONFIRM_NETCONF,
-    APP_CONFIRM_BANDWIDTH
+    APP_CONFIRM_BANDWIDTH,
+    APP_CONFIRM_PLAYLIST_DELETE
 };
 
 /* app_requests.c — worker result handlers, called once per frame. */
@@ -20,6 +21,7 @@ void app_take_home(App *a);
 void app_take_list(App *a);
 void app_take_search(App *a);
 void app_take_detail(App *a);
+void app_take_music(App *a);
 void app_take_play_next(App *a);
 void app_take_bandwidth(App *a);
 void app_take_mark(App *a);

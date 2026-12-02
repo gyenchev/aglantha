@@ -46,8 +46,22 @@ typedef enum {
     PAGE_SETTINGS,
     PAGE_DIAGNOSTICS,
     PAGE_VPN,
-    PAGE_SEARCH
+    PAGE_SEARCH,
+    PAGE_NOW_PLAYING
 } PageId;
+
+enum {
+    MUSIC_REPEAT_OFF = 0,
+    MUSIC_REPEAT_ALL,
+    MUSIC_REPEAT_ONE
+};
+
+enum {
+    MUSIC_TAB_ARTISTS = 0,
+    MUSIC_TAB_ALBUMS,
+    MUSIC_TAB_TRACKS,
+    MUSIC_TAB_PLAYLISTS
+};
 
 typedef enum {
     LOAD_IDLE = 0,
@@ -90,6 +104,13 @@ typedef struct Page {
     uint32_t menu_at;
     int  menu;          /* 0 none, 1 sort, 2 filter */
     int  menu_focus;
+    int  music_tab;     /* MUSIC_TAB_* for music libraries/playlists */
+    int  music_zone;    /* detail: 0 actions, 1 albums/tracks, 2 tracks */
+    int  music_focus;
+    int  music_scroll;
+    int  lyrics_open;
+    int  lyrics_scroll;
+    char playlist_id[PF_ID_MAX];
     int  detail_focus;
     int  detail_type;     /* item type when the detail page was opened */
     int  detail_zone;     /* 0 = actions, 1 = seasons / episodes */
@@ -149,6 +170,56 @@ typedef struct App {
     int  episode_count;
     LoadState episode_state;
     int  episode_req;
+
+    /* Music browsing.  Artist albums and top tracks load one at a time so a
+     * single worker result slot can serve both. */
+    ListData music;
+    LoadState music_state;
+    int  music_req;
+    Item music_albums[PF_MUSIC_ALBUMS];
+    int  music_album_count;
+    LoadState music_album_state;
+    int  music_album_req;
+    Item music_tracks[PF_MUSIC_TRACKS];
+    int  music_track_count;
+    LoadState music_track_state;
+    int  music_track_req;
+    int  music_mix_req;
+    int  music_mix_shuffle;
+
+    /* Audio queue and now-playing state.  This outlives the page stack, so
+     * music keeps playing while the user browses. */
+    Item music_queue[PF_MUSIC_QUEUE];
+    int  music_queue_count;
+    int  music_queue_index;
+    int  music_shuffle;
+    int  music_repeat;
+    int  music_paused;
+    int  music_audio_state;   /* 0 idle, 1 loading, 2 playing, 3 finished, 4 failed */
+    int  music_audio_req;
+    int  music_queue_wanted;  /* index the in-flight audio request is for */
+    Item music_item;
+    PfPlaybackSource music_src;
+    long long music_pos_ticks;
+    long long music_base_ticks;
+    int  music_duration_ms;
+    uint32_t music_report_at;
+    int  music_chapter_count;
+    Chapter music_chapters[PF_CHAPTER_MAX];
+    int  music_lyrics_state;
+    int  music_lyrics_req;
+    PfLyrics lyrics;
+    int  music_theme_state;
+    int  music_theme_req;
+    Item music_theme;
+    int  playlist_req;
+    int  playlist_op;
+    char playlist_id[PF_ID_MAX];
+    char playlist_name[96];
+    char playlist_item[PF_ID_MAX];
+    char playlist_entry[PF_ID_MAX];
+    int  playlist_pending_delete;
+    int  music_busy;          /* a worker request owns the audio buffer */
 
     Item play_next;
     int  play_next_ok;
@@ -315,6 +386,7 @@ void     app_save_settings(App *a);
 void     app_toast(App *a, const char *msg, int bad);
 /* Opens the PSP Wi-Fi dialog, asking first when a connection would be dropped. */
 void     app_open_netconf(App *a);
+void     app_confirm_playlist_delete(App *a, const Item *playlist);
 int      app_next_req(App *a);
 void     app_load_home(App *a);
 void     app_load_list(App *a);
@@ -325,6 +397,9 @@ void     app_load_detail(App *a);
 void     app_load_seasons(App *a, const char *series_id);
 void     app_load_episodes(App *a, const char *season_id);
 void     app_load_play_next(App *a, const char *item_id, int item_type);
+void     app_load_music_albums(App *a, const char *artist_id);
+void     app_load_music_tracks(App *a, const char *parent_id, int artist_mode);
+void     app_open_playlist(App *a, const Item *playlist);
 void     app_play_next(App *a);
 void     app_start_playback(App *a);
 void     app_seek_playback(App *a, long long ticks);
@@ -360,13 +435,45 @@ enum {
     APP_EDIT_USER,
     APP_EDIT_PASSWORD,
     APP_EDIT_DEVICE,
-    APP_EDIT_SEARCH
+    APP_EDIT_SEARCH,
+    APP_EDIT_PLAYLIST,
+    APP_EDIT_PLAYLIST_RENAME
 };
 
 const Theme *app_theme(const App *a);
 void    app_begin_edit(App *a, int field);
 void    app_open_player(App *a, const Item *item);
 void    app_open_player_from_start(App *a, const Item *item);
+
+/* app_music.c — audio queue, now playing and music detail helpers. */
+void app_music_play_item(App *a, const Item *item);
+void app_music_play_list(App *a, const Item *items, int count, int start);
+void app_music_queue_album(App *a, const Item *items, int count, int start,
+                           int play);
+void app_music_open_now(App *a);
+void app_music_toggle(App *a);
+void app_music_next(App *a, int user);
+void app_music_prev(App *a);
+void app_music_seek(App *a, long long delta_ticks);
+void app_music_toggle_shuffle(App *a);
+void app_music_cycle_repeat(App *a);
+void app_music_stop(App *a);
+void app_music_tick(App *a);
+void app_music_take(App *a);
+void app_music_load_lyrics(App *a);
+int  app_music_active(const App *a);
+const Item *app_music_current(const App *a);
+void app_music_remove_queue(App *a, int index);
+void app_music_move_queue(App *a, int from, int dir);
+void app_music_draw_bar(App *a, const Theme *t);
+void app_music_playlist_action(App *a, int op, const char *playlist_id,
+                               const char *name, const char *item_id,
+                               const char *entry_id);
+void app_music_take_playlist(App *a);
+void app_music_theme_start(App *a, const char *item_id);
+void app_music_take_theme(App *a);
+void app_music_play_theme(App *a);
+void app_music_instant_mix(App *a, const Item *seed, int shuffle);
 Page   *app_page(App *a);
 Page   *app_push(App *a, PageId id, const char *title);
 void    app_pop(App *a);

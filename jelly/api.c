@@ -361,9 +361,10 @@ static int library_supported(const Item *it)
     case PF_COLL_TVSHOWS:
     case PF_COLL_BOXSETS:
     case PF_COLL_PLAYLISTS:
-        return 1;
     case PF_COLL_MUSIC:
     case PF_COLL_BOOKS:
+    case PF_COLL_PODCASTS:
+        return 1;
     case PF_COLL_PHOTOS:
     case PF_COLL_LIVETV:
         return 0;
@@ -496,6 +497,8 @@ PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
     query_add_int(&q, "Limit", limit);
     if (sort_mode == API_SORT_INDEX) {
         sort = "ParentIndexNumber,IndexNumber";
+    } else if (sort_mode == API_SORT_TRACK) {
+        sort = "ParentIndexNumber,IndexNumber,SortName";
     } else {
         switch (sort_mode) {
         case PF_SORT_DATE: sort = "DateCreated"; order = "Descending"; break;
@@ -752,6 +755,399 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
             out->direct ? "direct" : "transcode", out->width, out->height,
             out->bitrate / 1000, out->play_session_id);
     return PF_OK;
+}
+
+PfResult api_audio_playback_info(ApiCtx *ctx, const Item *item,
+                                 long long start_ticks, PfPlaybackSource *out,
+                                 char *err, size_t errcap)
+{
+    PfDeviceProfile profile;
+    char api_path[500], path[700], body[7000], session[64];
+    char url[1200] = "";
+    PfJson *root;
+    const PfJson *sources, *ms;
+    const char *sid, *turl, *container;
+    size_t len = 0;
+    int body_len, direct = 0;
+    PfResult r;
+
+    if (!ctx || !item || !item->id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(session, sizeof(session), "aglantha-a-%08x", (unsigned)port_random());
+    pf_device_profile_default(&profile, NULL);
+
+    pf_playback_info_path(ctx, item->id, api_path, sizeof(api_path));
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    body_len = pf_audio_playback_info_body(&profile, ctx, item, session,
+                                           start_ticks, body, sizeof(body));
+    if (body_len <= 0) {
+        if (err && errcap) snprintf(err, errcap, "Audio request is too large");
+        return PF_E_MEM;
+    }
+
+    ensure_arena();
+    pf_arena_reset(&g_arena);
+    r = api_request(ctx, "POST", path, "application/json", body, (size_t)body_len,
+                    1, 1, g_body, sizeof(g_body), &len, err, errcap);
+    if (r != PF_OK) return r;
+    if (pf_json_parse((const char *)g_body, len, &g_arena, &root) != PF_OK || !root) {
+        if (err && errcap) snprintf(err, errcap, "Could not read the audio response");
+        return PF_E_PARSE;
+    }
+    sid = pf_json_str(pf_json_get(root, "PlaySessionId"), session);
+    sources = pf_json_get(root, "MediaSources");
+    ms = pf_json_at(sources, 0);
+    if (!ms) {
+        if (err && errcap) snprintf(err, errcap, "No playable audio source");
+        return PF_E_NOTFOUND;
+    }
+    turl = pf_json_str(pf_json_get(ms, "TranscodingUrl"), "");
+    container = pf_json_str(pf_json_get(ms, "Container"), "");
+    if (turl && turl[0]) {
+        pf_strlcpy(url, turl, sizeof(url));
+    } else if (pf_streq_ci(container, "mp3")) {
+        snprintf(url, sizeof(url),
+                 "/Audio/%s/stream.mp3?static=true&MediaSourceId=%s",
+                 item->id, item->id);
+        direct = 1;
+    } else {
+        snprintf(url, sizeof(url),
+                 "/Audio/%s/stream.mp3?AudioCodec=mp3&MaxStreamingBitrate=%d"
+                 "&MediaSourceId=%s&DeviceId=%s&PlaySessionId=%s",
+                 item->id, profile.max_bitrate, item->id,
+                 ctx->session.device_id, sid);
+    }
+    pf_strlcpy(out->url, url, sizeof(out->url));
+    pf_strlcpy(out->play_session_id, sid, sizeof(out->play_session_id));
+    pf_strlcpy(out->media_source_id,
+               pf_json_str(pf_json_get(ms, "Id"), item->id),
+               sizeof(out->media_source_id));
+    out->direct = direct;
+    out->audio_only = 1;
+    out->start_ticks = start_ticks;
+    out->audio_stream = -1;
+    out->sub_stream = -1;
+    out->track_count = jelly_parse_tracks(pf_json_get(ms, "MediaStreams"),
+                                          out->tracks, PF_TRACK_MAX);
+    out->bitrate = profile.max_bitrate;
+    pf_logf("audio: %s session %s start %lld ticks", direct ? "direct" : "transcode",
+            out->play_session_id, start_ticks);
+    return PF_OK;
+}
+
+static PfResult music_query(ApiCtx *ctx, const char *artist_id, int start,
+                            int limit, const char *include, const char *sort,
+                            int descending, ListData *out, char *err,
+                            size_t errcap)
+{
+    char api_path[600], path[1400];
+    PfStr q;
+    PfJson *root;
+    if (!ctx || !artist_id || !artist_id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "ArtistIds", artist_id);
+    query_add(&q, "Recursive", "true");
+    query_add(&q, "IncludeItemTypes", include);
+    query_add(&q, "Fields", "Overview,PrimaryImageAspectRatio");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "EnableUserData", "true");
+    query_add(&q, "EnableTotalRecordCount", "true");
+    query_add_int(&q, "StartIndex", start);
+    query_add_int(&q, "Limit", limit);
+    query_add(&q, "SortBy", sort);
+    query_add(&q, "SortOrder", descending ? "Descending" : "Ascending");
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    out->start = start;
+    out->limit = limit;
+    return PF_OK;
+}
+
+PfResult api_artist_albums(ApiCtx *ctx, const char *artist_id, int start,
+                           int limit, ListData *out, char *err, size_t errcap)
+{
+    return music_query(ctx, artist_id, start, limit, "MusicAlbum",
+                       "ProductionYear,SortName", 1, out, err, errcap);
+}
+
+PfResult api_artist_tracks(ApiCtx *ctx, const char *artist_id, int limit,
+                           ListData *out, char *err, size_t errcap)
+{
+    return music_query(ctx, artist_id, 0, limit, "Audio", "PlayCount,SortName",
+                       1, out, err, errcap);
+}
+
+PfResult api_instant_mix(ApiCtx *ctx, const char *item_id, int limit,
+                         ListData *out, char *err, size_t errcap)
+{
+    char api_path[500], path[700];
+    PfStr q;
+    PfJson *root;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Items/%s/InstantMix", item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    query_add_int(&q, "Limit", limit > 0 ? limit : PF_MUSIC_TRACKS);
+    query_add(&q, "Fields", "Overview,PrimaryImageAspectRatio");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add(&q, "EnableUserData", "true");
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    out->limit = limit > 0 ? limit : PF_MUSIC_TRACKS;
+    return out->count > 0 ? PF_OK : PF_E_NOTFOUND;
+}
+
+PfResult api_lyrics(ApiCtx *ctx, const char *item_id, PfLyrics *out,
+                    char *err, size_t errcap)
+{
+    char api_path[500], path[700];
+    PfStr q;
+    PfJson *root;
+    const char *plain;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Audio/%s/Lyrics", item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    plain = pf_json_str(pf_json_get(root, "PlainText"), "");
+    if (plain && plain[0]) {
+        const char *p = plain;
+        while (*p && out->count < PF_LYRIC_MAX) {
+            const char *eol = strchr(p, '\n');
+            size_t n = eol ? (size_t)(eol - p) : strlen(p);
+            if (n && p[n - 1] == '\r') n--;
+            if (n >= sizeof(out->lines[0].text)) n = sizeof(out->lines[0].text) - 1;
+            memcpy(out->lines[out->count].text, p, n);
+            out->lines[out->count].text[n] = 0;
+            pf_sanitize(out->lines[out->count].text);
+            out->count++;
+            if (!eol) break;
+            p = eol + 1;
+        }
+        return out->count > 0 ? PF_OK : PF_E_NOTFOUND;
+    }
+    {
+        const PfJson *lines = pf_json_get(root, "Lyrics");
+        int i, n = pf_json_count(lines);
+        for (i = 0; i < n && out->count < PF_LYRIC_MAX; i++) {
+            const PfJson *line = pf_json_at(lines, i);
+            const char *text = pf_json_str(pf_json_get(line, "Text"), "");
+            long long start = pf_json_int(pf_json_get(line, "Start"), -1);
+            if (start >= 0) out->timed = 1;
+            pf_strlcpy(out->lines[out->count].text, text,
+                       sizeof(out->lines[out->count].text));
+            pf_sanitize(out->lines[out->count].text);
+            out->lines[out->count].start_ticks = start >= 0 ? start : 0;
+            out->count++;
+        }
+    }
+    return out->count > 0 ? PF_OK : PF_E_NOTFOUND;
+}
+
+PfResult api_theme_song(ApiCtx *ctx, const char *item_id, Item *out,
+                        char *err, size_t errcap)
+{
+    char api_path[500], path[700];
+    PfStr q;
+    PfJson *root;
+    const PfJson *songs, *first;
+    int count = 0;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    item_clear(out);
+    if (err && errcap) err[0] = 0;
+    snprintf(api_path, sizeof(api_path), "/Items/%s/ThemeMedia", item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    query_add(&q, "InheritFromParent", "true");
+    query_add(&q, "EnableUserData", "true");
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    songs = pf_json_get(root, "ThemeSongs");
+    first = pf_json_at(songs, 0);
+    if (!first) return PF_E_NOTFOUND;
+    jelly_parse_items(songs, out, 1, &count, NULL);
+    return count > 0 ? PF_OK : PF_E_NOTFOUND;
+}
+
+static PfResult playlist_items_from_json(PfJson *root, ListData *out,
+                                         char *err, size_t errcap)
+{
+    if (!root) {
+        if (err && errcap && !err[0]) snprintf(err, errcap, "Could not read the playlist");
+        return PF_E_NET;
+    }
+    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    return PF_OK;
+}
+
+PfResult api_playlist_list(ApiCtx *ctx, ListData *out, char *err, size_t errcap)
+{
+    char api_path[600], path[900];
+    PfStr q;
+    PfJson *root;
+    if (!ctx || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "Recursive", "true");
+    query_add(&q, "IncludeItemTypes", "Playlist");
+    query_add(&q, "Fields", "PrimaryImageAspectRatio");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add_int(&q, "Limit", PF_MUSIC_TRACKS);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    return playlist_items_from_json(root, out, err, errcap);
+}
+
+PfResult api_playlist_items(ApiCtx *ctx, const char *playlist_id, ListData *out,
+                            char *err, size_t errcap)
+{
+    char api_path[600], path[900];
+    PfStr q;
+    PfJson *root;
+    if (!ctx || !playlist_id || !playlist_id[0] || !out) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Playlists/%s/Items", playlist_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    query_add(&q, "Fields", "PrimaryImageAspectRatio,Overview");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add(&q, "EnableUserData", "true");
+    query_add_int(&q, "Limit", PF_MUSIC_TRACKS);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    return playlist_items_from_json(root, out, err, errcap);
+}
+
+PfResult api_playlist_create(ApiCtx *ctx, const char *name, const char *item_id,
+                             char *out_id, size_t idcap, char *err,
+                             size_t errcap)
+{
+    char path[700], body[700], api_path[200], new_id[PF_ID_MAX] = "";
+    PfStr jb;
+    PfJson *root;
+    size_t len = 0;
+    PfResult r;
+    if (!ctx || !name || !name[0]) return PF_E_ARG;
+    pf_conn_path(&ctx->conn, "/Playlists", path, sizeof(path));
+    pf_str_init(&jb, body, sizeof(body));
+    pf_str_put(&jb, "{\"Name\":\"");
+    pf_json_escape(&jb, name);
+    pf_str_put(&jb, "\",\"UserId\":\"");
+    pf_json_escape(&jb, ctx->session.user_id);
+    pf_str_put(&jb, "\",\"MediaType\":\"Audio\",\"Ids\":[");
+    if (item_id && item_id[0]) {
+        pf_str_put(&jb, "\"");
+        pf_json_escape(&jb, item_id);
+        pf_str_put(&jb, "\"");
+    }
+    pf_str_put(&jb, "]}");
+    if (jb.overflow) {
+        if (err && errcap) snprintf(err, errcap, "Playlist name is too long");
+        return PF_E_MEM;
+    }
+    ensure_arena();
+    pf_arena_reset(&g_arena);
+    r = api_request(ctx, "POST", path, "application/json", body, jb.len,
+                    1, 1, g_body, sizeof(g_body), &len, err, errcap);
+    if (r != PF_OK) return r;
+    if (len > 0 && pf_json_parse((const char *)g_body, len, &g_arena, &root) == PF_OK) {
+        pf_strlcpy(new_id, pf_json_str(pf_json_get(root, "Id"), ""),
+                   sizeof(new_id));
+    }
+    if (!new_id[0] && len > 0 && g_body[0] == '"') {
+        size_t i, n = 0;
+        for (i = 1; i < len && g_body[i] != '"' && n + 1 < sizeof(new_id); i++)
+            new_id[n++] = (char)g_body[i];
+        new_id[n] = 0;
+    }
+    if (out_id && idcap) pf_strlcpy(out_id, new_id, idcap);
+    (void)api_path;
+    return PF_OK;
+}
+
+PfResult api_playlist_rename(ApiCtx *ctx, const char *playlist_id,
+                             const char *name, char *err, size_t errcap)
+{
+    char api_path[300], path[700], body[700];
+    PfStr jb;
+    if (!ctx || !playlist_id || !playlist_id[0] || !name) return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Playlists/%s", playlist_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    pf_str_init(&jb, body, sizeof(body));
+    pf_str_put(&jb, "{\"Name\":\"");
+    pf_json_escape(&jb, name);
+    pf_str_put(&jb, "\"}");
+    if (jb.overflow) {
+        if (err && errcap) snprintf(err, errcap, "Playlist name is too long");
+        return PF_E_MEM;
+    }
+    return api_request(ctx, "POST", path, "application/json", body, jb.len,
+                       1, 1, NULL, 0, NULL, err, errcap);
+}
+
+PfResult api_playlist_delete(ApiCtx *ctx, const char *playlist_id, char *err,
+                             size_t errcap)
+{
+    char api_path[300], path[700];
+    if (!ctx || !playlist_id || !playlist_id[0]) return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Playlists/%s", playlist_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    return api_request(ctx, "DELETE", path, NULL, NULL, 0, 1, 1, NULL, 0, NULL,
+                       err, errcap);
+}
+
+PfResult api_playlist_add(ApiCtx *ctx, const char *playlist_id,
+                          const char *item_id, char *err, size_t errcap)
+{
+    char api_path[300], path[900];
+    PfStr q;
+    if (!ctx || !playlist_id || !playlist_id[0] || !item_id || !item_id[0])
+        return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Playlists/%s/Items", playlist_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "Ids", item_id);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    return api_request(ctx, "POST", path, NULL, NULL, 0, 1, 1, NULL, 0, NULL,
+                       err, errcap);
+}
+
+PfResult api_playlist_remove(ApiCtx *ctx, const char *playlist_id,
+                             const char *entry_id, char *err, size_t errcap)
+{
+    char api_path[300], path[900];
+    PfStr q;
+    if (!ctx || !playlist_id || !playlist_id[0] || !entry_id || !entry_id[0])
+        return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Playlists/%s/Items", playlist_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "EntryIds", entry_id);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    return api_request(ctx, "DELETE", path, NULL, NULL, 0, 1, 1, NULL, 0, NULL,
+                       err, errcap);
 }
 
 PfResult api_report_playback(ApiCtx *ctx, const PfPlaybackReport *report,

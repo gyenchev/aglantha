@@ -26,8 +26,9 @@ returns to the connect screen.
 | GET | `/Shows/NextUp?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary&EnableTotalRecordCount=false` |
 | GET | `/Items/Latest?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary` |
 
-`/Items/Latest` returns a bare array. Live TV, music, books, photos and
-recordings libraries are filtered out in the client.
+`/Items/Latest` returns a bare array. Live TV, photos and recordings libraries
+are filtered out in the client. Music, books and podcast libraries are browsed
+(see `docs/MUSIC.md`).
 
 ## Library / seasons / episodes
 
@@ -93,6 +94,31 @@ GET /Users/{userId}/Items/{itemId}
 The first media source supplies container, bitrate, video size and audio/text
 track metadata. Track languages are persisted as playback preferences and the
 player OSD can change them without reloading the detail page.
+
+## Music
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/Users/{userId}/Items?ParentId=…&IncludeItemTypes=MusicArtist\|MusicAlbum\|Audio` | library tabs |
+| GET | `/Users/{userId}/Items?ArtistIds=…&IncludeItemTypes=MusicAlbum` | artist albums |
+| GET | `/Users/{userId}/Items?ArtistIds=…&IncludeItemTypes=Audio&SortBy=PlayCount` | artist top tracks |
+| GET | `/Items/{id}/InstantMix?UserId=…&Limit=…` | instant mix |
+| GET | `/Audio/{id}/Lyrics?UserId=…` | timed or plain lyrics |
+| GET | `/Items/{id}/ThemeMedia?UserId=…&InheritFromParent=true` | theme songs |
+| GET | `/Users/{userId}/Items?IncludeItemTypes=Playlist` | playlists |
+| GET | `/Playlists/{id}/Items?UserId=…` | playlist entries |
+| POST | `/Playlists` | create (`Name`, `Ids`, `UserId`, `MediaType: Audio`) |
+| POST / DELETE | `/Playlists/{id}` | rename / delete |
+| POST / DELETE | `/Playlists/{id}/Items?Ids=… / EntryIds=…` | add / remove entries |
+
+Tracks carry `AlbumId`, `Album`, `AlbumArtist`, `Artists`, `IndexNumber`,
+`ParentIndexNumber`, `AlbumPrimaryImageTag` and `UserData.PlayCount`.
+Playlist rows carry `PlaylistItemId`, which is what removal sends back as
+`EntryIds`.
+
+Audio uses `PlaybackInfo` with an audio-only MP3 profile
+(`jelly/playback.c`), then fetches `/Audio/{id}/stream.mp3` or the returned
+transcode URL. Reporting is the same as video, with `AudioStreamIndex=null`.
 
 ## Artwork
 

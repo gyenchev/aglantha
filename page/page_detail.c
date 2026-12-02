@@ -13,6 +13,8 @@ enum {
     DA_SUB,
     DA_WATCHED,
     DA_FAV,
+    DA_SHUFFLE,
+    DA_MIX,
     DA_MAX
 };
 
@@ -68,6 +70,12 @@ static void action_grid(int act, int *col, int *row)
         break;
     case DA_SUB:
         *col = 2; *row = 1;
+        break;
+    case DA_SHUFFLE:
+        *col = 1; *row = 1;
+        break;
+    case DA_MIX:
+        *col = 3; *row = 1;
         break;
     default:
         *col = 0; *row = 0;
@@ -203,9 +211,24 @@ static int detail_actions(const App *a, const Page *p, const ItemDetail *d, int 
     int audio = track_count_of(d->tracks, d->track_count, 0);
     int has_audio = audio > 0;
     int has_sub = d->track_count > audio;
+    if (d->item.type == PF_ITEM_ARTIST || d->item.type == PF_ITEM_ALBUM) {
+        acts[n++] = DA_PLAY;
+        acts[n++] = DA_SHUFFLE;
+        acts[n++] = DA_MIX;
+        acts[n++] = DA_FAV;
+        (void)p;
+        return n;
+    }
     if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON ||
         item_is_playable(&d->item))
         acts[n++] = DA_PLAY;
+    if (d->item.type == PF_ITEM_AUDIO) {
+        acts[n++] = DA_SHUFFLE;
+        acts[n++] = DA_MIX;
+        acts[n++] = DA_FAV;
+        (void)p;
+        return n;
+    }
     if (detail_can_start_over(a, d)) acts[n++] = DA_START;
     if (has_audio) acts[n++] = DA_AUDIO;
     if (has_sub) acts[n++] = DA_SUB;
@@ -512,6 +535,180 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
                   UI_BTN_CIRCLE " Back");
 }
 
+static int music_track_rows(void)
+{
+    int rows = (UI_BODY_Y + UI_BODY_H - 150) / 22;
+    return rows > 0 ? rows : 1;
+}
+
+static void draw_music_track_row(App *a, const Theme *t, Page *p, int idx,
+                                 int y)
+{
+    const Item *it = &a->music_tracks[idx];
+    int focused = (p->detail_zone == 1 || p->detail_zone == 2) &&
+                  idx == p->episode_focus;
+    char num[24], dur[24], plays[24];
+    if (focused) {
+        ui_gradient_round(UI_MARGIN, y, PORT_SCREEN_W - UI_MARGIN * 2, 20, 3,
+                          ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
+        ui_round_rect(UI_MARGIN + 1, y + 2, 3, 16, 2, t->accent);
+    }
+    if (it->disc_number > 1)
+        snprintf(num, sizeof(num), "%d-%02d", it->disc_number, it->track_number);
+    else
+        snprintf(num, sizeof(num), "%02d", it->track_number > 0
+                                              ? it->track_number : idx + 1);
+    text_draw(UI_MARGIN + 6, y + 3, num, 1, t->accent);
+    text_draw_max(UI_MARGIN + 42, y + 3, it->name, 1,
+                  focused ? t->accent : t->text, 300);
+    if (it->runtime_ticks > 0) {
+        pf_format_ticks(dur, sizeof(dur), it->runtime_ticks);
+        text_draw(PORT_SCREEN_W - UI_MARGIN - text_width(dur, 1) - 46,
+                  y + 3, dur, 1, t->text_dim);
+    }
+    if (it->play_count > 0) {
+        snprintf(plays, sizeof(plays), "%d", it->play_count);
+        text_draw(PORT_SCREEN_W - UI_MARGIN - text_width(plays, 1) - 20,
+                  y + 3, plays, 1, t->text_faint);
+    }
+    if (it->favorite)
+        text_draw(PORT_SCREEN_W - UI_MARGIN - 10, y + 3, "\xE2\x98\x85", 1,
+                  t->warn);
+}
+
+static void draw_music_actions(App *a, const Theme *t, Page *p)
+{
+    int acts[DA_MAX];
+    int nacts = detail_actions(a, p, &a->detail, acts);
+    int i, focus = p->detail_focus, can_start = 0;
+    if (focus >= nacts) focus = nacts - 1;
+    if (focus < 0) focus = 0;
+    p->detail_focus = focus;
+    for (i = 0; i < nacts; i++) {
+        int act = acts[i];
+        int f = p->detail_zone == 0 && i == focus;
+        if (act == DA_PLAY) {
+            ui_action(t, 96, 118, 86, 24,
+                      a->detail.item.type == PF_ITEM_AUDIO ? "Play" : "Play all",
+                      f, 1, 0, t->accent);
+            can_start = 1;
+        } else if (act == DA_SHUFFLE) {
+            ui_action(t, 188, 118, 78, 24, "Shuffle", f, 1,
+                      a->music_shuffle, t->accent);
+        } else if (act == DA_MIX) {
+            ui_action(t, 272, 118, 90, 24, "Instant mix", f, 1, 0, t->panel_hi);
+        } else if (act == DA_FAV) {
+            ui_action(t, 368, 118, 98, 24, "\xE2\x98\x85 Favourite", f, 1,
+                      a->detail.item.favorite, t->warn);
+        }
+    }
+    (void)can_start;
+}
+
+static void detail_draw_artist(App *a, const Theme *t, Page *p, ItemDetail *d)
+{
+    char buf[256];
+    ui_poster(t, app_poster_slot(a, &d->item, (int)a->frame_no), 14, 34, 72, 108,
+              d->item.name, 0, 0, d->item.favorite, 0);
+    text_draw_max(96, 34, d->item.name, 2, t->text, 372);
+    item_meta_line(&d->item, buf, sizeof(buf));
+    if (buf[0]) text_draw_max(96, 60, buf, 1, t->text_dim, 372);
+    text_draw_wrapped(96, 78, 372, 1, t->text, d->item.overview, 2);
+    draw_music_actions(a, t, p);
+
+    text_draw(96, 148, "Albums", 1,
+              p->detail_zone == 1 ? t->accent : t->text_dim);
+    text_draw(166, 148, "Top tracks", 1,
+              p->detail_zone == 2 ? t->accent : t->text_dim);
+    if (p->detail_zone == 1) {
+        int cols = (PORT_SCREEN_W - UI_MARGIN * 2) / 66;
+        int i, cw = 58, ch = 87;
+        if (cols < 1) cols = 1;
+        if (a->music_album_state == LOADING && a->music_album_count == 0) {
+            text_draw(UI_MARGIN, 168, "Loading albums...", 1, t->text_faint);
+        } else if (a->music_album_count == 0) {
+            text_draw(UI_MARGIN, 168, "No albums", 1, t->text_faint);
+        } else {
+            if (p->season_focus >= a->music_album_count)
+                p->season_focus = a->music_album_count - 1;
+            for (i = 0; i < cols; i++) {
+                int idx = p->season_scroll + i;
+                int x;
+                if (idx >= a->music_album_count) break;
+                x = UI_MARGIN + i * 66;
+                ui_poster(t, app_poster_slot(a, &a->music_albums[idx],
+                                             (int)a->frame_no),
+                          x, 166, cw, ch, a->music_albums[idx].name,
+                          idx == p->season_focus, 0,
+                          a->music_albums[idx].favorite, 0);
+                text_draw_max(x, 166 + ch + 1, a->music_albums[idx].name, 1,
+                              idx == p->season_focus ? t->accent : t->text_dim,
+                              62);
+            }
+        }
+    } else if (p->detail_zone == 2) {
+        int rows = music_track_rows();
+        int i;
+        if (a->music_track_state == LOADING && a->music_track_count == 0) {
+            text_draw(UI_MARGIN, 168, "Loading tracks...", 1, t->text_faint);
+        } else if (a->music_track_count == 0) {
+            text_draw(UI_MARGIN, 168, "No tracks", 1, t->text_faint);
+        } else {
+            detail_list_ensure(&p->episode_focus, &p->episode_scroll,
+                               a->music_track_count, rows);
+            for (i = 0; i < rows; i++) {
+                int idx = p->episode_scroll + i;
+                if (idx >= a->music_track_count) break;
+                draw_music_track_row(a, t, p, idx, 164 + i * 22);
+            }
+        }
+    }
+    if (p->detail_zone == 1)
+        ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_DOWN " Tracks  "
+                  UI_BTN_CIRCLE " Back");
+    else if (p->detail_zone == 2)
+        ui_footer(t, UI_BTN_CROSS " Play  " UI_BTN_UP " Albums  "
+                  UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav");
+    else
+        ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_DOWN " Browse  "
+                  UI_BTN_CIRCLE " Back");
+}
+
+static void detail_draw_album(App *a, const Theme *t, Page *p, ItemDetail *d)
+{
+    char buf[256];
+    char sub[140];
+    ui_poster(t, app_poster_slot(a, &d->item, (int)a->frame_no), 14, 34, 72, 108,
+              d->item.name, 0, 0, d->item.favorite, 0);
+    text_draw_max(96, 34, d->item.name, 2, t->text, 372);
+    item_subtitle(&d->item, sub, sizeof(sub));
+    if (sub[0]) text_draw_max(96, 60, sub, 1, t->text_dim, 372);
+    item_meta_line(&d->item, buf, sizeof(buf));
+    if (buf[0]) text_draw_max(96, 76, buf, 1, t->text_dim, 372);
+    draw_music_actions(a, t, p);
+    text_draw(96, 148, "Tracks", 1,
+              p->detail_zone == 1 ? t->accent : t->text_dim);
+    {
+        int rows = music_track_rows();
+        int i;
+        if (a->music_track_state == LOADING && a->music_track_count == 0) {
+            text_draw(96, 166, "Loading tracks...", 1, t->text_faint);
+        } else if (a->music_track_count == 0) {
+            text_draw(96, 166, "No tracks", 1, t->text_faint);
+        } else {
+            detail_list_ensure(&p->episode_focus, &p->episode_scroll,
+                               a->music_track_count, rows);
+            for (i = 0; i < rows; i++) {
+                int idx = p->episode_scroll + i;
+                if (idx >= a->music_track_count) break;
+                draw_music_track_row(a, t, p, idx, 164 + i * 22);
+            }
+        }
+    }
+    ui_footer(t, UI_BTN_CROSS " Play  " UI_BTN_DOWN " Tracks  "
+              UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav");
+}
+
 void page_detail_draw(App *a)
 {
     const Theme *t = app_theme(a);
@@ -561,6 +758,16 @@ void page_detail_draw(App *a)
         port_rect(0, UI_HEADER_H, PORT_SCREEN_W, 140, t->bg_alt);
     }
 
+    if (d->item.type == PF_ITEM_ARTIST) {
+        detail_draw_artist(a, t, p, d);
+        if (p->desc_open) draw_desc_popup(a, t, p);
+        return;
+    }
+    if (d->item.type == PF_ITEM_ALBUM) {
+        detail_draw_album(a, t, p, d);
+        if (p->desc_open) draw_desc_popup(a, t, p);
+        return;
+    }
     if (d->item.type == PF_ITEM_SERIES) {
         detail_draw_series(a, t, p, d);
         if (p->desc_open) draw_desc_popup(a, t, p);
@@ -695,6 +902,152 @@ static int desc_input(Page *p, PfKey key)
     return 0;
 }
 
+static void music_play_tracks(App *a, int start, int shuffle)
+{
+    if (a->music_track_count <= 0) {
+        app_toast(a, "No tracks to play", 1);
+        return;
+    }
+    if (shuffle) a->music_shuffle = 1;
+    app_music_play_list(a, a->music_tracks, a->music_track_count, start);
+}
+
+static void music_activate(App *a, Page *p, int act, int start)
+{
+    ItemDetail *d = &a->detail;
+    switch (act) {
+    case DA_PLAY:
+        music_play_tracks(a, start, 0);
+        break;
+    case DA_SHUFFLE:
+        music_play_tracks(a, 0, 1);
+        break;
+    case DA_MIX:
+        app_music_instant_mix(a, &d->item, 0);
+        break;
+    case DA_FAV:
+        app_mark(a, &d->item, 1, !d->item.favorite);
+        break;
+    default:
+        (void)p;
+        break;
+    }
+}
+
+static void artist_input(App *a, Page *p, PfKey key)
+{
+    ItemDetail *d = &a->detail;
+    int acts[DA_MAX];
+    int nacts = detail_actions(a, p, d, acts);
+    if (p->detail_zone == 0) {
+        if (key == PFK_DOWN) {
+            p->detail_zone = 1;
+            return;
+        }
+        if (key == PFK_UP) {
+            if (d->item.overview[0]) p->desc_focus = 1;
+            return;
+        }
+        if (key == PFK_LEFT || key == PFK_RIGHT || key == PFK_UP ||
+            key == PFK_DOWN) {
+            detail_move_focus(acts, nacts, &p->detail_focus, key);
+            return;
+        }
+        if (key == PFK_CROSS) {
+            music_activate(a, p, acts[p->detail_focus], 0);
+            return;
+        }
+        return;
+    }
+    if (p->detail_zone == 1) {
+        int cols = (PORT_SCREEN_W - UI_MARGIN * 2) / 66;
+        if (cols < 1) cols = 1;
+        if (key == PFK_UP) { p->detail_zone = 0; return; }
+        if (key == PFK_DOWN) { p->detail_zone = 2; return; }
+        if (key == PFK_LEFT && p->season_focus > 0) p->season_focus--;
+        if (key == PFK_RIGHT && p->season_focus + 1 < a->music_album_count)
+            p->season_focus++;
+        if (p->season_focus < p->season_scroll) p->season_scroll = p->season_focus;
+        if (p->season_focus >= p->season_scroll + cols)
+            p->season_scroll = p->season_focus - cols + 1;
+        if (key == PFK_CROSS && p->season_focus < a->music_album_count)
+            app_open_detail(a, &a->music_albums[p->season_focus]);
+        if (key == PFK_SQUARE && p->season_focus < a->music_album_count)
+            app_mark(a, &a->music_albums[p->season_focus], 0,
+                     !a->music_albums[p->season_focus].played);
+        if (key == PFK_TRIANGLE && p->season_focus < a->music_album_count)
+            app_mark(a, &a->music_albums[p->season_focus], 1,
+                     !a->music_albums[p->season_focus].favorite);
+        return;
+    }
+    /* Track list. */
+    if (key == PFK_UP) {
+        if (p->episode_focus > 0) p->episode_focus--;
+        else p->detail_zone = 1;
+        return;
+    }
+    if (key == PFK_DOWN) {
+        if (p->episode_focus + 1 < a->music_track_count) p->episode_focus++;
+        return;
+    }
+    if (key == PFK_CROSS && p->episode_focus < a->music_track_count) {
+        music_play_tracks(a, p->episode_focus, 0);
+        return;
+    }
+    if (key == PFK_SQUARE && p->episode_focus < a->music_track_count)
+        app_mark(a, &a->music_tracks[p->episode_focus], 0,
+                 !a->music_tracks[p->episode_focus].played);
+    if (key == PFK_TRIANGLE && p->episode_focus < a->music_track_count)
+        app_mark(a, &a->music_tracks[p->episode_focus], 1,
+                 !a->music_tracks[p->episode_focus].favorite);
+}
+
+static void album_input(App *a, Page *p, PfKey key)
+{
+    ItemDetail *d = &a->detail;
+    int acts[DA_MAX];
+    int nacts = detail_actions(a, p, d, acts);
+    if (p->detail_zone == 0) {
+        if (key == PFK_DOWN) {
+            p->detail_zone = 1;
+            return;
+        }
+        if (key == PFK_UP) {
+            if (d->item.overview[0]) p->desc_focus = 1;
+            return;
+        }
+        if (key == PFK_LEFT || key == PFK_RIGHT || key == PFK_UP ||
+            key == PFK_DOWN) {
+            detail_move_focus(acts, nacts, &p->detail_focus, key);
+            return;
+        }
+        if (key == PFK_CROSS) {
+            music_activate(a, p, acts[p->detail_focus], 0);
+            return;
+        }
+        return;
+    }
+    if (key == PFK_UP) {
+        if (p->episode_focus > 0) p->episode_focus--;
+        else p->detail_zone = 0;
+        return;
+    }
+    if (key == PFK_DOWN) {
+        if (p->episode_focus + 1 < a->music_track_count) p->episode_focus++;
+        return;
+    }
+    if (key == PFK_CROSS && p->episode_focus < a->music_track_count) {
+        music_play_tracks(a, p->episode_focus, 0);
+        return;
+    }
+    if (key == PFK_SQUARE && p->episode_focus < a->music_track_count)
+        app_mark(a, &a->music_tracks[p->episode_focus], 0,
+                 !a->music_tracks[p->episode_focus].played);
+    if (key == PFK_TRIANGLE && p->episode_focus < a->music_track_count)
+        app_mark(a, &a->music_tracks[p->episode_focus], 1,
+                 !a->music_tracks[p->episode_focus].favorite);
+}
+
 void page_detail_input(App *a, PfKey key)
 {
     Page *p = app_page(a);
@@ -734,6 +1087,25 @@ void page_detail_input(App *a, PfKey key)
         return;
     }
     if (!d->item.id[0]) return;
+    if (key == PFK_R && a->music_theme_state == LOADED &&
+        a->music_theme.id[0]) {
+        app_music_play_theme(a);
+        return;
+    }
+    if (d->item.type == PF_ITEM_ARTIST) {
+        if (p->desc_focus) {
+            if (desc_input(p, key)) return;
+        }
+        artist_input(a, p, key);
+        return;
+    }
+    if (d->item.type == PF_ITEM_ALBUM) {
+        if (p->desc_focus) {
+            if (desc_input(p, key)) return;
+        }
+        album_input(a, p, key);
+        return;
+    }
     if (d->item.type == PF_ITEM_SEASON) {
         int list = a->episode_count > 0 && a->episode_state == LOADED;
         if (p->desc_focus) {

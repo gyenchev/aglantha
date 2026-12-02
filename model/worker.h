@@ -43,7 +43,23 @@ enum {
     NW_JOB_VPN_TEST,
     NW_JOB_BROWSE,
     NW_JOB_BANDWIDTH,
-    NW_JOB_SEARCH
+    NW_JOB_SEARCH,
+    NW_JOB_MUSIC,
+    NW_JOB_AUDIO,
+    NW_JOB_LYRICS,
+    NW_JOB_PLAYLIST,
+    NW_JOB_THEME
+};
+
+/* Playlist worker operations (NetJob.op). */
+enum {
+    NW_PLAYLIST_LIST = 0,
+    NW_PLAYLIST_ITEMS,
+    NW_PLAYLIST_CREATE,
+    NW_PLAYLIST_RENAME,
+    NW_PLAYLIST_DELETE,
+    NW_PLAYLIST_ADD,
+    NW_PLAYLIST_REMOVE
 };
 
 typedef struct NwBandwidthEvent {
@@ -121,6 +137,43 @@ typedef struct NwItemEvent {
     Item item;
 } NwItemEvent;
 
+/* The worker owns the file buffer; it stays valid until the next audio request
+ * or nw_audio_release().  The UI hands it straight to the port decoder. */
+typedef struct NwAudioEvent {
+    int  req;
+    int  ok;
+    const void *data;
+    size_t len;
+    char item_id[PF_ID_MAX];
+    char err[API_ERR_MAX];
+    PfPlaybackSource src;
+    int chapter_count;
+    Chapter chapters[PF_CHAPTER_MAX];
+} NwAudioEvent;
+
+typedef struct NwLyricsEvent {
+    int  req;
+    int  ok;
+    PfLyrics lyrics;
+    char err[API_ERR_MAX];
+} NwLyricsEvent;
+
+typedef struct NwPlaylistEvent {
+    int  req;
+    int  op;
+    int  ok;
+    ListData list;
+    char id[PF_ID_MAX];
+    char err[API_ERR_MAX];
+} NwPlaylistEvent;
+
+typedef struct NwMusicEvent {
+    int  req;
+    int  ok;
+    Item item;
+    char err[API_ERR_MAX];
+} NwMusicEvent;
+
 typedef struct NwVpnTestEvent {
     int  req;
     int  ok;
@@ -191,6 +244,25 @@ void nw_request_subtitle(NetWorker *w, int req, const char *item_id,
 /* Downloads HLS segments and muxes a PSMF window for the video decoder. */
 void nw_request_stream(NetWorker *w, int req, const char *url,
                        long long start_ticks);
+/* Music child lists (artist albums, album tracks, playlist lists) use their
+ * own result slot so a fast track request cannot drop an album page. */
+void nw_request_music(NetWorker *w, int req, const char *parent_id, int recursive,
+                      const char *include_types, int start, int limit,
+                      int sort_mode, int artist_mode);
+/* Resolves PlaybackInfo for an audio item and downloads an MP3 rendition. */
+void nw_request_audio(NetWorker *w, int req, const char *item_id,
+                      long long start_ticks);
+void nw_audio_release(NetWorker *w);
+void nw_request_lyrics(NetWorker *w, int req, const char *item_id);
+void nw_request_playlist(NetWorker *w, int req, int op, const char *playlist_id,
+                         const char *name, const char *item_id,
+                         const char *entry_id);
+void nw_request_theme(NetWorker *w, int req, const char *item_id);
+int  nw_take_music(NetWorker *w, int *req, ListData *out);
+int  nw_take_audio(NetWorker *w, NwAudioEvent *out);
+int  nw_take_lyrics(NetWorker *w, NwLyricsEvent *out);
+int  nw_take_playlist(NetWorker *w, NwPlaylistEvent *out);
+int  nw_take_theme(NetWorker *w, NwMusicEvent *out);
 void nw_request_image(NetWorker *w, int req, const char *id, int backdrop,
                       const char *tag, int slot);
 void nw_request_mark(NetWorker *w, int req, const char *item_id, int favorite, int value);

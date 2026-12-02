@@ -25,6 +25,16 @@ drawing at 60 FPS while the Media Engine decodes at the stream frame rate.
 Seeking restarts the decoder at the nearest keyframe and the worker continues
 from the network.
 
+## Audio-only playback
+
+Music does not enter the video path. `api_audio_playback_info()` posts to
+`/Items/{id}/PlaybackInfo` with an MP3-only audio profile, the worker downloads
+the returned MP3 (direct or transcoded) into a bounded 6 MB buffer, and
+`port_audio_play_file()` starts the port's audio thread. On the PSP the thread
+feeds `sceMp3` and outputs with `sceAudio`; the host simulator runs a clock.
+The queue, now-playing page and reporting live in `app/app_music.c`; see
+`docs/MUSIC.md`.
+
 ## Stream setup and reporting
 
 - `api_playback_info()` posts to `/Items/{id}/PlaybackInfo` with the PSP device

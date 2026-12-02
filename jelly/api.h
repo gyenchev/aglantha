@@ -27,6 +27,8 @@ enum {
 /* Sort override for child lists (seasons, episodes): Jellyfin's own order,
  * ParentIndexNumber then IndexNumber, instead of a user library sort. */
 #define API_SORT_INDEX (-1)
+/* Album tracks: disc then track, with a stable name tie-break. */
+#define API_SORT_TRACK (-2)
 
 typedef struct PfPlaybackSource {
     char url[1200];              /* relative stream URL from the server */
@@ -39,8 +41,21 @@ typedef struct PfPlaybackSource {
     int  audio_stream;           /* Jellyfin stream index, -1 = default */
     int  sub_stream;             /* Jellyfin stream index, -1 = off */
     int  track_count;            /* audio/subtitle tracks of this media source */
+    int  audio_only;              /* decoded by the audio-only player */
     Track tracks[PF_TRACK_MAX];
 } PfPlaybackSource;
+
+#define PF_LYRIC_TEXT 160
+typedef struct PfLyricLine {
+    long long start_ticks;
+    char text[PF_LYRIC_TEXT];
+} PfLyricLine;
+
+typedef struct PfLyrics {
+    int count;
+    int timed;                    /* 1 when the server sent start times */
+    PfLyricLine lines[PF_LYRIC_MAX];
+} PfLyrics;
 
 /* kind: 0 start, 1 progress, 2 stop.  Sent by the worker so the Jellyfin
  * dashboard and resume points follow playback. */
@@ -97,6 +112,40 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
                            long long start_ticks, int audio_stream,
                            int sub_stream, PfPlaybackSource *out,
                            char *err, size_t errcap);
+/* Audio-only PlaybackInfo: asks for an MP3 stream the PSP can decode, and
+ * falls back to a direct MP3 file when the server already has one. */
+PfResult api_audio_playback_info(ApiCtx *ctx, const Item *item,
+                                 long long start_ticks, PfPlaybackSource *out,
+                                 char *err, size_t errcap);
+/* Artist pages: the album list and the most-played tracks. */
+PfResult api_artist_albums(ApiCtx *ctx, const char *artist_id, int start,
+                           int limit, ListData *out, char *err, size_t errcap);
+PfResult api_artist_tracks(ApiCtx *ctx, const char *artist_id, int limit,
+                           ListData *out, char *err, size_t errcap);
+/* Jellyfin's /Items/{id}/InstantMix. */
+PfResult api_instant_mix(ApiCtx *ctx, const char *item_id, int limit,
+                         ListData *out, char *err, size_t errcap);
+/* /Audio/{id}/Lyrics; timed and plain responses are both accepted. */
+PfResult api_lyrics(ApiCtx *ctx, const char *item_id, PfLyrics *out,
+                    char *err, size_t errcap);
+/* The item's theme song, if the server has one (ThemeMedia/ThemeSongs). */
+PfResult api_theme_song(ApiCtx *ctx, const char *item_id, Item *out,
+                        char *err, size_t errcap);
+/* Server playlists (GET /Items?IncludeItemTypes=Playlist and /Playlists/...). */
+PfResult api_playlist_list(ApiCtx *ctx, ListData *out, char *err, size_t errcap);
+PfResult api_playlist_items(ApiCtx *ctx, const char *playlist_id, ListData *out,
+                            char *err, size_t errcap);
+PfResult api_playlist_create(ApiCtx *ctx, const char *name, const char *item_id,
+                             char *out_id, size_t idcap, char *err,
+                             size_t errcap);
+PfResult api_playlist_rename(ApiCtx *ctx, const char *playlist_id,
+                             const char *name, char *err, size_t errcap);
+PfResult api_playlist_delete(ApiCtx *ctx, const char *playlist_id, char *err,
+                             size_t errcap);
+PfResult api_playlist_add(ApiCtx *ctx, const char *playlist_id,
+                          const char *item_id, char *err, size_t errcap);
+PfResult api_playlist_remove(ApiCtx *ctx, const char *playlist_id,
+                             const char *entry_id, char *err, size_t errcap);
 /* Reports start/progress/stop to Jellyfin's Sessions/Playing endpoints. */
 PfResult api_report_playback(ApiCtx *ctx, const PfPlaybackReport *report,
                              char *err, size_t errcap);

@@ -43,6 +43,10 @@ static void app_poll_worker(App *a)
     app_take_video(a);
     app_take_play_next(a);
     app_take_detail(a);
+    app_take_music(a);
+    app_music_take(a);
+    app_music_take_playlist(a);
+    app_music_take_theme(a);
 }
 
 /* Joins a data-dir file name.  A result that does not fit is dropped (dst
@@ -186,6 +190,7 @@ void app_shutdown(App *a)
     app_save_settings(a);
     pf_logf("exit: stopping video");
     pf_log_flush();
+    app_music_stop(a);
     app_stop_video(a);
     port_set_suspend_hook(NULL, NULL);
     if (a->worker) nw_wait_reports(a->worker, 1500);
@@ -345,6 +350,7 @@ void app_frame(App *a, const PortInput *in)
         app_start_pending_seek(a);
         if (app_page(a) && app_page(a)->id == PAGE_PLAYER)
             page_player_tick(a);
+        app_music_tick(a);
         app_upload_textures(a);
         port_gfx_begin();
         p = app_page(a);
@@ -365,10 +371,12 @@ void app_frame(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_draw(a); break;
             case PAGE_DIAGNOSTICS: page_diag_draw(a); break;
             case PAGE_VPN: page_vpn_draw(a); break;
+            case PAGE_NOW_PLAYING: page_now_playing_draw(a); break;
             case PAGE_CONNECT: page_connect_draw(a); break;
             case PAGE_SEARCH: page_search_draw(a); break;
             default: break;
             }
+            app_music_draw_bar(a, t);
         }
         {
             int pct = ui_anim_pct(a->page_anim_at, 160);

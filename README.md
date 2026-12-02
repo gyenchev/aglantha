@@ -90,6 +90,7 @@ the commit and publishes the release with both attached.
 | [`docs/WIREGUARD.md`](docs/WIREGUARD.md) | VPN setup, keys, network profile |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | layers, threads, UI metrics, memory |
 | [`docs/PLAYBACK.md`](docs/PLAYBACK.md) | stream pipeline, buffering, subtitles, OSD |
+| [`docs/MUSIC.md`](docs/MUSIC.md) | music browsing, audio queue, playlists, lyrics |
 | [`docs/API.md`](docs/API.md) | Jellyfin endpoints and device profile |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | host simulator, fake server, PSPLink, releases |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | measured results and known gaps |
@@ -101,7 +102,10 @@ the commit and publishes the release with both attached.
 - The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
   must transcode other sources.
-- No music, live TV, DVR, downloads or sync play.
+- Music streams are transcoded to MP3 and held in a 6 MB buffer; very long
+  audiobooks are a follow-up. Background audio keeps playing while browsing,
+  but a user-mode EBOOT cannot turn the PSP screen off.
+- No live TV, DVR, downloads or sync play.
 - The saved password and token are sealed to the console's WLAN MAC. That stops
   a Memory Stick being read on a PC, not a determined owner of the console. See
   [`docs/USAGE.md`](docs/USAGE.md#credentials).
