@@ -32,6 +32,19 @@ int  text_draw_wrapped_center_styled(int x, int y, int w, int scale,
                                      uint16_t color, const char *s,
                                      const uint8_t *style,
                                      const uint16_t *palette, int max_lines);
+/* Centred wrapped text with a black outline of outline_radius pixels around
+ * every glyph (radius 0 draws the fill only).  Lays the lines out once. */
+int  text_draw_wrapped_outline(int x, int y, int max_w, int scale,
+                               const char *s, uint16_t color,
+                               uint16_t outline_color, int outline_radius,
+                               int max_lines);
+/* Same, with one palette index per text byte (0 = the default color). */
+int  text_draw_wrapped_outline_styled(int x, int y, int max_w, int scale,
+                                      uint16_t color, const char *s,
+                                      const uint8_t *style,
+                                      const uint16_t *palette,
+                                      uint16_t outline_color,
+                                      int outline_radius, int max_lines);
 /* Rasterizes every glyph in `s` now, so playback does not hitch later. */
 void text_prewarm(const char *s);
 /* Number of wrapped lines the text needs at that width. */

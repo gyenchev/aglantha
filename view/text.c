@@ -6,6 +6,9 @@
 
 static int g_scale_num = 1;
 static int g_scale_den = 1;
+/* Last persistent UI scale, kept while a subtitle draw borrows the globals. */
+static int g_ui_num = 1;
+static int g_ui_den = 1;
 
 /* The subtitle renderer switches to its own scale for one draw and restores
  * the UI scale afterwards.  Trimming the glyph cache on those transitions
@@ -26,6 +29,10 @@ void text_set_scale(int num, int den)
     old_den = g_scale_den;
     g_scale_num = num;
     g_scale_den = den;
+    if (ui_scale(num, den)) {
+        g_ui_num = num;
+        g_ui_den = den;
+    }
     port_set_font_smoothing(num != den);
     if (ui_scale(old_num, old_den) && ui_scale(num, den))
         font_cache_trim();
@@ -43,14 +50,19 @@ static int text_scale(int value, int scale)
     return (v + g_scale_den / 2) / g_scale_den;
 }
 
-/* Pixel height to rasterize at for the current text scale. */
-static int font_px(int scale)
+/* Pixel height to rasterize at for one text scale. */
+static int font_px_at(int scale, int num, int den)
 {
-    int v = (FONT_PIXEL_H * scale * g_scale_num + g_scale_den / 2) /
-            g_scale_den;
+    int v = (FONT_PIXEL_H * scale * num + den / 2) / den;
     if (v < 7) v = 7;
     if (v > 32) v = 32;
     return v;
+}
+
+/* Pixel height to rasterize at for the current text scale. */
+static int font_px(int scale)
+{
+    return font_px_at(scale, g_scale_num, g_scale_den);
 }
 
 static int icon_advance_q8(uint32_t cp, int scale)
@@ -435,12 +447,134 @@ int text_draw_wrapped_center_styled(int x, int y, int w, int scale,
     return drawn * text_wrap_line_height(scale);
 }
 
-void text_prewarm(const char *s)
+/* One laid-out wrapped line: the bytes, their length and the width used for
+ * centring.  An outline pass needs the same lines eight times, so lay them
+ * out once instead of re-wrapping on every draw. */
+#define TEXT_WRAP_MAX_LINES 8
+
+typedef struct TextLine {
+    const char *start;
+    size_t len;
+    int width;
+} TextLine;
+
+/* Mirrors the wrapping in wrapped_walk(), stopping after max_lines non-empty
+ * lines.  Returns the number of lines stored. */
+static int wrap_layout(TextLine *lines, int max_lines, int w, int scale,
+                       const char *s)
+{
+    int count = 0;
+    int px = font_px(scale);
+    const char *p = s;
+    if (!s || w <= 0 || max_lines <= 0) return 0;
+
+    while (*p && count < max_lines) {
+        const char *line_start = p;
+        const char *last_space = NULL;
+        const char *last_fit = NULL;
+        const char *q = p;
+        long long width_q8 = 0;
+        size_t n;
+
+        while (*q) {
+            const char *before = q;
+            uint32_t cp = utf8_next(&q);
+            if (cp == '\n') break;
+            width_q8 += ui_icon_index(cp) >= 0
+                      ? icon_advance_q8(cp, scale)
+                      : glyph_advance_q8(cp, px);
+            if (cp == ' ') last_space = q;
+            if (width_q8 <= (long long)w << 8) {
+                last_fit = q;
+            } else {
+                if (last_space && last_space > line_start) q = last_space;
+                else if (last_fit && last_fit > line_start) q = last_fit;
+                else q = before;
+                break;
+            }
+        }
+        if (q == line_start && *q && *q != '\n') {
+            /* Guarantee progress on a glyph wider than the whole line. */
+            utf8_next(&q);
+        }
+        n = (size_t)(q - line_start);
+        while (n > 0 && (line_start[n - 1] == ' ' || line_start[n - 1] == '\r'))
+            n--;
+        if (n > 0) {
+            lines[count].start = line_start;
+            lines[count].len = n;
+            lines[count].width = text_width_n(line_start, n, scale);
+            count++;
+        }
+        if (*q == '\n') q++;
+        while (*q == ' ') q++;
+        p = q;
+    }
+    return count;
+}
+
+static int draw_wrapped_outline(int x, int y, int max_w, int scale,
+                                uint16_t color, const char *s,
+                                const uint8_t *style, const uint16_t *palette,
+                                uint16_t outline_color, int outline_radius,
+                                int max_lines)
+{
+    static const int ox[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+    static const int oy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+    TextLine lines[TEXT_WRAP_MAX_LINES];
+    int line_h = text_wrap_line_height(scale);
+    int count, i, d;
+
+    if (max_lines <= 0 || max_lines > TEXT_WRAP_MAX_LINES)
+        max_lines = TEXT_WRAP_MAX_LINES;
+    count = wrap_layout(lines, max_lines, max_w, scale, s);
+
+    /* Outline first, offset outermost, so later lines cannot paint over an
+     * earlier line's fill: matches the previous eight full passes. */
+    if (outline_radius > 0) {
+        for (d = 0; d < 8; d++) {
+            for (i = 0; i < count; i++) {
+                int lx = x + (max_w - lines[i].width) / 2 +
+                         ox[d] * outline_radius;
+                draw_text_n(lx, y + i * line_h + oy[d] * outline_radius,
+                            lines[i].start, lines[i].len, scale,
+                            outline_color, max_w, NULL, NULL);
+            }
+        }
+    }
+    for (i = 0; i < count; i++) {
+        int lx = x + (max_w - lines[i].width) / 2;
+        draw_text_n(lx, y + i * line_h, lines[i].start, lines[i].len, scale,
+                    color, max_w,
+                    style ? style + (lines[i].start - s) : NULL, palette);
+    }
+    return count * line_h;
+}
+
+int text_draw_wrapped_outline(int x, int y, int max_w, int scale,
+                              const char *s, uint16_t color,
+                              uint16_t outline_color, int outline_radius,
+                              int max_lines)
+{
+    return draw_wrapped_outline(x, y, max_w, scale, color, s, NULL, NULL,
+                                outline_color, outline_radius, max_lines);
+}
+
+int text_draw_wrapped_outline_styled(int x, int y, int max_w, int scale,
+                                     uint16_t color, const char *s,
+                                     const uint8_t *style,
+                                     const uint16_t *palette,
+                                     uint16_t outline_color,
+                                     int outline_radius, int max_lines)
+{
+    return draw_wrapped_outline(x, y, max_w, scale, color, s, style, palette,
+                                outline_color, outline_radius, max_lines);
+}
+
+static void prewarm_px(const char *s, int px)
 {
     const char *p = s;
     FontGlyph g;
-    int px = font_px(1);
-    if (!s) return;
     while (*p) {
         uint32_t cp;
         if (font_cache_full()) break;
@@ -448,6 +582,17 @@ void text_prewarm(const char *s)
         if (ui_icon_index(cp) >= 0) continue;
         font_glyph(cp, px, &g);
     }
+}
+
+void text_prewarm(const char *s)
+{
+    int ui_px;
+    if (!s) return;
+    ui_px = font_px_at(1, g_ui_num, g_ui_den);
+    prewarm_px(s, ui_px);
+    /* A subtitle draw is borrowing the scale globals; warm its size too. */
+    if (!ui_scale(g_scale_num, g_scale_den) && font_px(1) != ui_px)
+        prewarm_px(s, font_px(1));
 }
 
 void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,

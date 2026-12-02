@@ -930,12 +930,10 @@ static void panel_input(App *a, PfKey key)
 
 static void draw_subtitles(App *a, const Theme *t)
 {
-    static const int ox[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
-    static const int oy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
     const char *text;
     const uint8_t *style = NULL;
     int un, ud, num = 1, den = 1;
-    int maxw, line_h, lines, bh, y, bw, i, thick;
+    int maxw, line_h, lines, bh, y, bw, thick;
 
     if (!a->subtitle_loaded || !a->sub_local_active)
         return;
@@ -988,12 +986,13 @@ static void draw_subtitles(App *a, const Theme *t)
     }
     if (a->cfg.sub_outline) {
         thick = num >= den + den / 2 ? 2 : 1;
-        for (i = 0; i < 8; i++)
-            text_draw_wrapped_center(ox[i] * thick, y + oy[i] * thick,
-                                     PORT_SCREEN_W, 1, 0x0000, text, 4);
+        text_draw_wrapped_outline_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
+                                         style, a->subtitle.palette, 0x0000,
+                                         thick, 4);
+    } else {
+        text_draw_wrapped_center_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
+                                        style, a->subtitle.palette, 4);
     }
-    text_draw_wrapped_center_styled(0, y, PORT_SCREEN_W, 1, t->text, text,
-                                    style, a->subtitle.palette, 4);
     text_set_scale(un, ud);
 }
 

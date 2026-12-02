@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "base/json.h"
 
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 
 typedef struct {
@@ -154,26 +156,63 @@ static PfJson *new_node(Parser *ps, PfJsonType type)
 static int parse_number(Parser *ps, PfJson *node)
 {
     const char *start = ps->p;
-    char tmp[64];
-    size_t n = 0;
-    char *endp = NULL;
+    const char *p = start;
+    const char *end = ps->end;
+    int neg = 0;
+    int ndig = 0;
+    int is_int = 1;
+    int fits = 1;
+    unsigned long long mag = 0;
     double d;
-    if (ps->p < ps->end && (*ps->p == '-' || *ps->p == '+')) ps->p++;
-    while (ps->p < ps->end) {
-        char c = *ps->p;
-        if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' ||
-            c == '+' || c == '-') {
-            if (n + 1 < sizeof(tmp)) tmp[n++] = c;
-            ps->p++;
-        } else {
-            break;
+
+    /* JSON grammar: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?.
+     * A leading '+' or zero, a bare '-' and inf/nan are all rejected. */
+    if (p < end && *p == '-') { neg = 1; p++; }
+    if (p >= end || *p < '0' || *p > '9') { ps->err = "bad number"; return 0; }
+    if (*p == '0') {
+        p++;
+        ndig = 1;
+        if (p < end && *p >= '0' && *p <= '9') { ps->err = "bad number"; return 0; }
+    } else {
+        while (p < end && *p >= '0' && *p <= '9') {
+            if (ndig < 18) mag = mag * 10ull + (unsigned long long)(*p - '0');
+            else fits = 0;
+            ndig++;
+            p++;
         }
     }
-    if (ps->p == start) { ps->err = "bad number"; return 0; }
-    tmp[n] = 0;
-    d = strtod(tmp, &endp);
-    if (!endp || *endp) { ps->err = "bad number"; return 0; }
-    node->v.number = d;
+    if (p < end && *p == '.') {
+        is_int = 0;
+        p++;
+        if (p >= end || *p < '0' || *p > '9') { ps->err = "bad number"; return 0; }
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        is_int = 0;
+        p++;
+        if (p < end && (*p == '+' || *p == '-')) p++;
+        if (p >= end || *p < '0' || *p > '9') { ps->err = "bad number"; return 0; }
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+
+    if (is_int && fits) {
+        /* Plain integer with <= 18 digits: PSP soft-float division is slow and
+         * strtod costs far more than a multiply-add chain.  Values up to 2^53
+         * convert exactly; larger ones round like strtod does. */
+        d = (double)mag;
+        node->v.number = neg ? -d : d;
+    } else {
+        char tmp[160];
+        size_t n = (size_t)(p - start);
+        char *endp = NULL;
+        if (n >= sizeof(tmp)) n = sizeof(tmp) - 1;  /* absurdly long token */
+        memcpy(tmp, start, n);
+        tmp[n] = 0;
+        d = strtod(tmp, &endp);
+        if (!endp || *endp) { ps->err = "bad number"; return 0; }
+        node->v.number = d;
+    }
+    ps->p = p;
     return 1;
 }
 
@@ -338,10 +377,26 @@ const char *pf_json_str(const PfJson *v, const char *def)
 long long pf_json_int(const PfJson *v, long long def)
 {
     if (!v) return def;
-    if (v->type == PF_JSON_NUMBER) return (long long)v->v.number;
+    if (v->type == PF_JSON_NUMBER) {
+        double d = v->v.number;
+        if (!isfinite(d)) {
+            if (d > 0.0) return LLONG_MAX;
+            if (d < 0.0) return LLONG_MIN;
+            return def;
+        }
+        /* Casting an out-of-range double to an integer is undefined. */
+        if (d >= 9223372036854775808.0) return LLONG_MAX;
+        if (d <= -9223372036854775808.0) return LLONG_MIN;
+        return (long long)d;
+    }
     if (v->type == PF_JSON_BOOL) return v->v.boolean;
     if (v->type == PF_JSON_STRING) return pf_parse_ll(v->v.string.ptr, def);
     return def;
+}
+
+long long pf_json_ll(const PfJson *v, long long def)
+{
+    return pf_json_int(v, def);
 }
 
 double pf_json_double(const PfJson *v, double def)
