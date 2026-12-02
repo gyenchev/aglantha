@@ -78,7 +78,10 @@ typedef struct NwPlaybackEvent {
 typedef struct NwSubtitleEvent {
     int  req;
     int  ok;
-    const char *data;   /* worker-owned; parse it before starting another fetch */
+    /* When ok is set, data is an owned NUL-terminated heap copy allocated by
+     * the worker.  The receiver must release it with
+     * pf_mem_free((void *)data), including when it drops the event. */
+    const char *data;
     size_t len;
     char err[API_ERR_MAX];
 } NwSubtitleEvent;

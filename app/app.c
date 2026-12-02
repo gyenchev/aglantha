@@ -427,7 +427,7 @@ void app_load_seasons(App *a, const char *series_id)
     if (!a->worker) return;
     nw_set_config(a->worker, &a->cfg, 0);
     nw_request_list(a->worker, a->season_req, series_id, 0, "Season", NULL, 0,
-                    PF_SEASON_ITEMS, PF_SORT_NAME, PF_FILTER_ALL);
+                    PF_SEASON_ITEMS, API_SORT_INDEX, PF_FILTER_ALL);
     pf_logf("seasons: req %d series %s", a->season_req, series_id);
 }
 
@@ -473,8 +473,6 @@ void app_mark(App *a, const Item *item, int favorite, int value)
     Page *p = app_page(a);
     if (!a->worker || !item || !item->id[0]) return;
     a->mark_req = app_next_req(a);
-    pf_strlcpy(a->mark_id, item->id, sizeof(a->mark_id));
-    a->mark_favorite = favorite;
     nw_set_config(a->worker, &a->cfg, 0);
     nw_request_mark(a->worker, a->mark_req, item->id, favorite, value);
     pf_logf("mark: %s %s=%d", item->id, favorite ? "favorite" : "played", value);
@@ -501,11 +499,13 @@ static void app_update_item(App *a, const char *id, int played, int favorite,
         if (!strcmp(a->home.nextup[i].id, id)) {
             if (played >= 0) a->home.nextup[i].played = (uint8_t)played;
             if (favorite >= 0) a->home.nextup[i].favorite = (uint8_t)favorite;
+            if (position >= 0) a->home.nextup[i].position_ticks = position;
         }
     for (i = 0; i < a->home.latest_count; i++)
         if (!strcmp(a->home.latest[i].id, id)) {
             if (played >= 0) a->home.latest[i].played = (uint8_t)played;
             if (favorite >= 0) a->home.latest[i].favorite = (uint8_t)favorite;
+            if (position >= 0) a->home.latest[i].position_ticks = position;
         }
     /* Jellyfin cascades a show/season played state to its children; mirror
      * that in the rows on screen. */
@@ -596,7 +596,7 @@ void app_handle_error(App *a, const NwError *e)
             pf_subtitle_free(&a->subtitle);
             pf_logf("subtitles: local fetch failed: %s", e->msg);
             app_toast(a, "Subtitles unavailable", 1);
-            app_begin_stream(a);
+            if (a->video_state != 2) app_begin_stream(a);
         }
         break;
     case NW_JOB_STREAM:
@@ -1004,6 +1004,9 @@ static void app_stop_video(App *a)
     a->subtitle_index = -1;
     a->video_state = 0;
     a->video_req = 0;
+    a->playback_state = LOAD_IDLE;
+    a->playback_req = 0;
+    memset(&a->playback, 0, sizeof(a->playback));
     a->video_ms = a->video_target = 0;
     a->video_frames = 0;
     a->video_paused = 0;
@@ -1015,6 +1018,12 @@ static void app_stop_video(App *a)
     a->video_pending_sub_set = 0;
     a->video_pending_audio_set = 0;
     a->subtitle_pending_index = -1;
+    a->video_restart_pending = 0;
+    a->video_restart_paused = 0;
+    a->video_restart_osd = 0;
+    a->video_restart_ticks = 0;
+    a->play_audio_stream = -2;
+    a->server_sub_stream = -2;
     a->video_seeking = 0;
     a->video_seek_pending = 0;
     a->seek_repeat_step = 0;
@@ -1033,8 +1042,15 @@ static void app_stop_video(App *a)
 
 void app_start_playback(App *a)
 {
+    int audio, sub;
     if (!a || !a->worker || !a->player_item.id[0]) return;
+    /* app_stop_video() clears the per-item track choices; the caller has just
+     * selected the ones for this playback (or app_capture_tracks() did). */
+    audio = a->play_audio_stream;
+    sub = a->server_sub_stream;
     app_stop_video(a);
+    a->play_audio_stream = audio;
+    a->server_sub_stream = sub;
     /* Let a just-queued stop report land before the new start report. */
     nw_wait_reports(a->worker, 800);
     a->playback_state = LOADING;
@@ -1374,7 +1390,7 @@ void app_player_toggle_subtitles(App *a)
     if (cur == -1) {
         target = a->video_last_sub;
         if (target < 0) target = app_player_first_sub(a);
-        if (target == -1) return;
+        if (target < 0) return;
         app_player_pick_sub(a, target);
         if (app_player_pending(a)) {
             app_player_apply_pending(a, 1);
@@ -1532,6 +1548,17 @@ int app_poster_slot(App *a, const Item *item, int frame)
             a->imgs[idx].last_used = frame;
             return idx;
         }
+        if (a->imgs[idx].state == 3 &&
+            (int32_t)(port_now_ms() - a->imgs[idx].retry_at) >= 0) {
+            a->imgs[idx].state = 1;
+            a->imgs[idx].last_used = frame;
+            a->imgs[idx].req = ++a->img_req_counter;
+            a->imgs[idx].dirty = 0;
+            a->imgs[idx].retry_at = 0;
+            if (a->worker)
+                nw_request_image(a->worker, a->imgs[idx].req, item->image_id, 0,
+                                 item->image_tag, idx);
+        }
         return -1;
     }
     for (i = 0; i < NW_POSTER_SLOTS; i++) {
@@ -1570,6 +1597,18 @@ int app_backdrop_slot(App *a, const ItemDetail *d, int frame)
         if (a->backdrop_img.state == 2) {
             a->backdrop_img.last_used = frame;
             return 0;
+        }
+        if (a->backdrop_img.state == 3 &&
+            (int32_t)(port_now_ms() - a->backdrop_img.retry_at) >= 0) {
+            a->backdrop_img.state = 1;
+            a->backdrop_img.last_used = frame;
+            a->backdrop_img.req = ++a->img_req_counter;
+            a->backdrop_img.dirty = 0;
+            a->backdrop_img.retry_at = 0;
+            if (a->worker)
+                nw_request_image(a->worker, a->backdrop_img.req,
+                                 d->item.backdrop_id, 1,
+                                 d->item.backdrop_tag, -1);
         }
         return -1;
     }
@@ -1709,7 +1748,11 @@ static void app_poll_worker(App *a)
     NwError er;
     if (!a->worker) return;
     while (nw_take_image(a->worker, &ie)) app_handle_image(a, &ie);
-    while (nw_take_mark(a->worker, &me)) app_handle_mark(a, &me);
+    while (nw_take_mark(a->worker, &me)) {
+        if (me.req != a->mark_req) continue;
+        app_handle_mark(a, &me);
+        a->mark_req = 0;
+    }
     while (nw_take_session(a->worker, &se)) app_handle_session(a, &se);
     while (nw_take_error(a->worker, &er)) app_handle_error(a, &er);
     {
@@ -1784,6 +1827,7 @@ static void app_poll_worker(App *a)
             NwPlaybackEvent pe;
             while (nw_take_playback(a->worker, &pe)) {
                 if (pe.req != a->playback_req) continue;
+                if (!app_page(a) || app_page(a)->id != PAGE_PLAYER) continue;
                 if (pe.ok && pe.src.url[0]) {
                     a->playback = pe.src;
                     /* The server was asked for -1 so it does not burn in the
@@ -1826,7 +1870,10 @@ static void app_poll_worker(App *a)
         {
             NwSubtitleEvent se;
             while (nw_take_subtitle(a->worker, &se)) {
-                if (se.req != a->subtitle_req) continue;
+                if (se.req != a->subtitle_req) {
+                    if (se.data) pf_mem_free((void *)se.data);
+                    continue;
+                }
                 a->subtitle_pending = 0;
                 {
                     int index = a->subtitle_pending_index;
@@ -1845,6 +1892,7 @@ static void app_poll_worker(App *a)
                         pf_logf("subtitles: local track unavailable; no overlay");
                         app_toast(a, "Subtitles unavailable", 1);
                     }
+                    if (se.data) pf_mem_free((void *)se.data);
                     /* A swap while the film is running must not start a second
                      * stream job; only the initial fetch gates playback. */
                     if (!live) app_begin_stream(a);
@@ -2028,8 +2076,7 @@ static void app_osk_apply(App *a, const char *text)
     switch (a->osk_target) {
     case OSK_HOST:
         if (strstr(text, "://")) {
-            PfConnConfig tmp;
-            pf_conn_defaults(&tmp);
+            PfConnConfig tmp = a->cfg.conn;
             if (pf_conn_set_url(&tmp, text) == PF_OK) {
                 a->cfg.conn = tmp;
                 app_toast(a, "Server address updated", 0);

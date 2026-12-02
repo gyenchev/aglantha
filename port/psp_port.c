@@ -2212,6 +2212,11 @@ static void audio_thread(void *arg)
             port_sleep_ms(5);
             continue;
         }
+        if (taken == -3) {
+            snprintf(v->err, sizeof(v->err), "playback interrupted");
+            v->failed = 1;
+            break;
+        }
         if (taken == -1) break;
         if (taken < 0 || !data || len == 0) {
             pf_logf("audio: frame does not fit the decoder buffer");

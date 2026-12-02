@@ -70,6 +70,38 @@ static void test_util(void)
         CHECK_INT(pcm[3], -32768);
     }
 
+    /* Arena alignment follows the absolute address, not the offset inside the
+     * caller's buffer: PfJson stores doubles, so 8-byte alignment is required
+     * even when the backing array starts at an odd address. */
+    {
+        static uint8_t raw[256];
+        PfArena ar;
+        int i, aligned = 1;
+        pf_arena_init(&ar, raw + 1, sizeof(raw) - 1);
+        for (i = 0; i < 12; i++) {
+            void *p = pf_arena_alloc(&ar, (size_t)(i + 1));
+            if (!p || ((uintptr_t)p % 8u) != 0) aligned = 0;
+        }
+        CHECK_INT(aligned, 1);
+        CHECK(pf_arena_alloc(&ar, (size_t)-1) == NULL);
+    }
+
+    /* URL parameters are read at query boundaries with the key's full name. */
+    {
+        const char *u =
+            "http://h:8096/Videos/x/stream?AudioStreamIndex=3"
+            "&SubtitleStreamIndex=-1&X=9";
+        CHECK_INT(pf_url_get_int(u, "AudioStreamIndex", 0), 3);
+        CHECK_INT(pf_url_get_int(u, "SubtitleStreamIndex", 0), -1);
+        CHECK_INT(pf_url_get_int(u, "Missing", 7), 7);
+        CHECK_INT(pf_url_get_int("http://h/?XSubtitleStreamIndex=5",
+                                 "SubtitleStreamIndex", 7), 7);
+        CHECK_INT(pf_url_get_int("http://h/?A=", "A", 7), 7);
+        CHECK_INT(pf_url_get_int("http://h/?A=abc", "A", 7), 7);
+        CHECK_INT(pf_url_get_int("http://h/?A=999999999999", "A", 7), 7);
+        CHECK_INT(pf_url_get_int("http://h/?A=12x", "A", 7), 7);
+    }
+
     /* Wrapped text: the same count as drawn, and a scroll offset that skips
      * the first lines without changing the line breaks. */
     {
@@ -115,6 +147,16 @@ static void test_log(void)
     pf_logf("ring only");
     pf_log_ring(ring, sizeof(ring));
     CHECK(strstr(ring, "ring only") != NULL);
+    /* `cap` is the buffer size: with exactly as much ring data as the buffer
+     * holds, the terminator must stay inside it. */
+    {
+        struct { char buf[8]; char guard; } g;
+        memset(g.buf, 0x11, sizeof(g.buf));
+        g.guard = 0x5A;
+        pf_log_ring(g.buf, sizeof(g.buf));
+        CHECK_INT(g.guard, 0x5A);
+        CHECK_INT(g.buf[sizeof(g.buf) - 1], 0);
+    }
     pf_log_set_enabled(0);
 }
 
@@ -300,6 +342,65 @@ static void test_psmf(void)
     CHECK_INT(memcmp(es + 40, nal1, sizeof(nal1)), 0);
 }
 
+static void be32_at(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+/* moof{traf{tfhd,trun}} + mdat with one 16-byte sample.  The trun carries a
+ * signed data offset and an explicit sample size, which is exactly the pair
+ * that used to wrap in pf_mp4_parse_fragment(). */
+static size_t mp4_frag_fixture(uint8_t *b, int32_t data_offset,
+                               uint32_t sample_size)
+{
+    memset(b, 0, 80);
+    be32_at(b + 0, 56);  memcpy(b + 4, "moof", 4);
+    be32_at(b + 8, 48);  memcpy(b + 12, "traf", 4);
+    be32_at(b + 16, 16); memcpy(b + 20, "tfhd", 4);
+    be32_at(b + 24, 0);                    /* version/flags */
+    be32_at(b + 28, 1);                    /* track id */
+    be32_at(b + 32, 24); memcpy(b + 36, "trun", 4);
+    be32_at(b + 40, 0x000201);             /* data-offset + sample-size */
+    be32_at(b + 44, 1);                    /* sample count */
+    be32_at(b + 48, (uint32_t)data_offset);
+    be32_at(b + 52, sample_size);
+    be32_at(b + 56, 24); memcpy(b + 60, "mdat", 4);
+    return 80;
+}
+
+static void test_mp4_fragment(void)
+{
+    uint8_t b[80];
+    PfMp4Fragment frag;
+    size_t adv = 0, len;
+
+    memset(&frag, 0, sizeof(frag));
+    len = mp4_frag_fixture(b, 64, 16);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_OK);
+    CHECK_INT(frag.sample_count, 1);
+    CHECK_INT(frag.samples[0].size, 16);
+    CHECK(frag.samples[0].data == b + 64);
+    CHECK_INT((long long)adv, 80);
+
+    /* -1 becomes SIZE_MAX; `data_pos + size` used to wrap back into bounds. */
+    len = mp4_frag_fixture(b, -1, 16);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_E_PARSE);
+    /* Offset before the start of the buffer. */
+    len = mp4_frag_fixture(b, -8, 16);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_E_PARSE);
+    /* Offset past the end of the buffer. */
+    len = mp4_frag_fixture(b, 4000, 16);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_E_PARSE);
+    /* Size that does not fit in the sample's int field. */
+    len = mp4_frag_fixture(b, 64, 0xffffffffu);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_E_PARSE);
+    len = mp4_frag_fixture(b, 64, 0x7fffffffu);
+    CHECK_INT(pf_mp4_parse_fragment(b, len, 1, &frag, &adv), PF_E_PARSE);
+}
+
 
 static void test_streams(void)
 {
@@ -378,6 +479,15 @@ static void test_streams(void)
     CHECK_INT(len, 100);
     pf_astream_end(a);
     CHECK_INT(pf_astream_take(a, scratch, sizeof(scratch), &out, &len, &am), -1);
+
+    /* An interrupted audio stream must not look like a normal end. */
+    a = pf_astream_init(buf, sizeof(buf), &t);
+    CHECK(a != NULL);
+    s.data = sample; s.size = 100; s.duration = 1024;
+    CHECK_INT(pf_astream_add(a, &s), PF_OK);
+    pf_astream_fail(a);
+    CHECK_INT(pf_astream_take(a, scratch, sizeof(scratch), &out, &len, &am), -3);
+    CHECK_INT(pf_astream_take(a, scratch, sizeof(scratch), &out, &len, &am), -3);
 }
 
 static void test_playback_cache(void)
@@ -595,6 +705,24 @@ static void test_subtitles(void)
             "\xCF\xF0\xE8\xE2\xE5\xF2\n\n";
         CHECK_INT(pf_subtitle_parse(&st, cp1251, sizeof(cp1251) - 1), PF_OK);
         CHECK_STR(pf_subtitle_active(&st, 2000, 0), "Привет");
+        pf_subtitle_free(&st);
+    }
+    {
+        /* Worst case for the CP1251 -> UTF-8 conversion: 0x82 maps to U+201A
+         * (three bytes), so the output is three times the input.  The old
+         * `len * 2 + 1` allocation overflowed here. */
+        char body[1600];
+        int n = snprintf(body, sizeof(body),
+                         "1\n00:00:01,000 --> 00:00:03,000\n");
+        const char *active;
+        memset(body + n, 0x82, 1000);
+        n += 1000;
+        body[n++] = '\n';
+        body[n++] = '\n';
+        CHECK_INT(pf_subtitle_parse(&st, body, (size_t)n), PF_OK);
+        active = pf_subtitle_active(&st, 2000, 0);
+        CHECK(active != NULL);
+        if (active) CHECK_INT((long long)strlen(active), 3000);
         pf_subtitle_free(&st);
     }
     {

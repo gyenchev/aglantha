@@ -23,11 +23,23 @@
 #define VPN_RXQ_MAX 64
 #define VPN_FRAME_MAX 1600
 
+/* One slot per outstanding lwIP DNS request. The storage is static because
+ * lwIP may invoke dns_cb() long after vpn_resolve() has timed out and returned:
+ * a stack frame would be dead by then. A slot is only handed out while
+ * in_use == 0, and the callback clears in_use, so a slot cannot be recycled
+ * before its request's callback has run. lwIP invokes the callback exactly
+ * once per accepted request (dns.c: dns_call_found() clears req->found before
+ * returning, and the retry timeout path flushes the entry). */
+#define VPN_DNS_SLOTS 4
+
 typedef struct DnsWait {
+    int in_use;                 /* owned by vpn_resolve() until cb or error */
     int done;
     int ok;
     ip_addr_t addr;
 } DnsWait;
+
+static DnsWait g_dns_wait[VPN_DNS_SLOTS];
 
 typedef struct VpnConn {
     int used;
@@ -224,36 +236,59 @@ static void dns_cb(const char *name, const ip_addr_t *ipaddr, void *arg)
         w->ok = 1;
     }
     w->done = 1;
+    w->in_use = 0;     /* lwIP will not call back again for this request */
+}
+
+static DnsWait *dns_wait_alloc(void)
+{
+    int i;
+    for (i = 0; i < VPN_DNS_SLOTS; i++) {
+        if (!g_dns_wait[i].in_use) {
+            DnsWait *w = &g_dns_wait[i];
+            memset(w, 0, sizeof(*w));
+            w->in_use = 1;
+            return w;
+        }
+    }
+    return NULL;
 }
 
 static int vpn_resolve(const char *host, ip_addr_t *out, int timeout_ms)
 {
     ip4_addr_t ip4;
-    DnsWait wait;
+    DnsWait *wait;
     err_t err;
     uint32_t start = port_now_ms();
 
-    memset(&wait, 0, sizeof(wait));
     if (ip4addr_aton(host, &ip4)) {
         ip_addr_copy_from_ip4(*out, ip4);
         return PF_OK;
     }
-    err = dns_gethostbyname(host, &wait.addr, dns_cb, &wait);
+    wait = dns_wait_alloc();
+    if (!wait) {
+        /* All slots still wait for a callback that outlived its caller. */
+        return PF_E_BUSY;
+    }
+    err = dns_gethostbyname(host, &wait->addr, dns_cb, wait);
     if (err == ERR_OK) {
-        *out = wait.addr;
+        *out = wait->addr;
+        wait->in_use = 0;  /* no callback follows a synchronous hit */
         return PF_OK;
     }
-    if (err != ERR_INPROGRESS) return PF_E_NET;
-    while (!wait.done) {
+    if (err != ERR_INPROGRESS) {
+        wait->in_use = 0;  /* request rejected, no callback will arrive */
+        return PF_E_NET;
+    }
+    while (!wait->done) {
         vpn_service();
-        if (wait.done) break;
+        if (wait->done) break;
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
-            return PF_E_TIMEOUT;
+            return PF_E_TIMEOUT;   /* slot stays in_use until dns_cb() runs */
         port_sleep_ms(2);
         port_wait_hook();
     }
-    if (!wait.ok) return PF_E_NET;
-    *out = wait.addr;
+    if (!wait->ok) return PF_E_NET;
+    *out = wait->addr;
     return PF_OK;
 }
 

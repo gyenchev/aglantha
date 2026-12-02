@@ -60,6 +60,11 @@ size_t pf_url_encode(char *dst, size_t cap, const char *src);
 /* appends "k=v" with & or ? as needed; values are escaped */
 int   pf_url_add(char *buf, size_t cap, const char *key, const char *value);
 int   pf_url_add_int(char *buf, size_t cap, const char *key, long long value);
+/* Reads a query parameter's integer value.  The key only matches at a
+ * parameter boundary (start of string or after '?'/'&') and must be followed
+ * by '='.  Returns def when absent, empty, not a plain number, or out of
+ * range.  Never allocates and is not locale-dependent. */
+int   pf_url_get_int(const char *url, const char *key, int def);
 
 /* Little-endian pack helpers (used by the poster pack file). */
 static inline uint32_t pf_get_le32(const uint8_t *p)
