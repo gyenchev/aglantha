@@ -22,10 +22,10 @@ individual variants only when you want part of a feature. Add notes inline.
 
 | PR | Branch | Scope | Status |
 |---|---|---|---|
-| Music | `feature/music` | MUS-1 … MUS-10 | 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) |
-| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
-| Global search | `feature/global-search` | DIS-1 | 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
-| Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
+| Music | `feature/music` | MUS-1 … MUS-10 | ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) |
+| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
+| Global search | `feature/global-search` | DIS-1 | ✅ ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
+| Bandwidth test | `feature/bandwidth-test` | ACC-13 | ✅ ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
 | UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
@@ -38,31 +38,31 @@ video playback inside PPSSPP.
 
 ## 1. Music and audio
 
-- [X] **MUS-1 Music library browsing** — Artist → album → track pages for `music` libraries. `L`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-1 Music library browsing** — Artist → album → track pages for `music` libraries. `L`, High — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] Artist grid and artist detail (albums, top tracks)
   - [X] Album grid, album detail with disc/track numbers
   - [X] Track list with duration, play count, favourite
   - [X] Album/artist primary and backdrop artwork
-- [X] **MUS-2 Audio-only playback** — Play tracks without a video stream. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (MP3 path; other codecs via server MP3 transcode)
+- [X] **MUS-2 Audio-only playback** — Play tracks without a video stream. `M`, High — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) (MP3 path; other codecs via server MP3 transcode)
   - [X] MP3/AAC direct play where the server allows it
   - [X] Server transcode fallback for FLAC/Opus/other codecs
   - [X] Now-playing bar on every page
   - [X] Next/previous track, pause, seek
-- [X] **MUS-3 Audio queue and shuffle** — Queue tracks/albums/playlists. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-3 Audio queue and shuffle** — Queue tracks/albums/playlists. `M`, High — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] Play album / play artist / play all
   - [X] Shuffle all, repeat one, repeat all
   - [X] Reorder queue and remove items
-- [X] **MUS-4 Server playlists** — Real Jellyfin playlists. `M`, High — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-4 Server playlists** — Real Jellyfin playlists. `M`, High — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
   - [X] List playlists and open a playlist
   - [X] Create playlist, rename, delete
   - [X] Add/remove current item to a playlist
   - [X] Playlist artwork
-- [X] **MUS-5 Instant mix / radio** — Jellyfin's `/Items/{id}/InstantMix`. `S`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
-- [X] **MUS-6 Lyrics** — Fetch and display timed or plain lyrics. `M`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
-- [X] **MUS-7 Background audio** — Keep playing while browsing or with the screen off. `L`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (browsing background only; screen-off impossible)
-- [X] **MUS-8 Audiobooks and podcasts** — Audio libraries with resume and chapters. `L`, Med — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (book/podcast libraries + resume; podcast specifics pending)
-- [X] **MUS-9 Theme music** — Play an item's theme song on detail pages. `M`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41))
-- [X] **MUS-10 Gapless / crossfade playback** — Avoid silence between tracks. `L`, Low — 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) (gapless queue start; no crossfade)
+- [X] **MUS-5 Instant mix / radio** — Jellyfin's `/Items/{id}/InstantMix`. `S`, Med — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-6 Lyrics** — Fetch and display timed or plain lyrics. `M`, Low — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-7 Background audio** — Keep playing while browsing or with the screen off. `L`, Med — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) (browsing background only; screen-off impossible)
+- [X] **MUS-8 Audiobooks and podcasts** — Audio libraries with resume and chapters. `L`, Med — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) (book/podcast libraries + resume; podcast specifics pending)
+- [X] **MUS-9 Theme music** — Play an item's theme song on detail pages. `M`, Low — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41))
+- [X] **MUS-10 Gapless / crossfade playback** — Avoid silence between tracks. `L`, Low — ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) (gapless queue start; no crossfade)
 
 ## 2. Other media types
 
@@ -95,20 +95,20 @@ video playback inside PPSSPP.
 
 ## 3. Playback and player
 
-- [X] **PLY-1 Autoplay next episode** — Wire up the existing dead `autoplay_next` setting. `S`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-1 Autoplay next episode** — Wire up the existing dead `autoplay_next` setting. `S`, High — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
   - [X] Auto-start the next episode at the end
   - [X] "Next episode in N" countdown overlay with cancel
-- [X] **PLY-2 Skip intro** — Use Jellyfin `MediaSegments` to offer a Skip Intro button. `M`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-3 Skip credits** — Same for end credits; optionally jump to next episode. `M`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-4 Chapters** — Parse the already-requested `Chapters` field. `S`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-2 Skip intro** — Use Jellyfin `MediaSegments` to offer a Skip Intro button. `M`, High — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-3 Skip credits** — Same for end credits; optionally jump to next episode. `M`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-4 Chapters** — Parse the already-requested `Chapters` field. `S`, High — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
   - [X] Chapter list in the OSD
   - [X] Chapter markers on the seek rail
   - [X] Previous/next chapter buttons
-- [X] **PLY-5 Trickplay thumbnails** — Show preview images while seeking. `L`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) (PSP previews need small trickplay tiles)
+- [X] **PLY-5 Trickplay thumbnails** — Show preview images while seeking. `L`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) (PSP previews need small trickplay tiles)
   - [X] Fetch trickplay tiles from the server
   - [X] Decode/resize one preview per seek step
   - [X] Cache trickplay tiles on the Memory Stick
-- [X] **PLY-6 Playback speed** — 0.5×–2× with pitch correction. `M`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) (stored/shown; Media Engine stays 1.0x)
+- [X] **PLY-6 Playback speed** — 0.5×–2× with pitch correction. `M`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) (stored/shown; Media Engine stays 1.0x)
 - [ ] **PLY-7 A-B repeat** — Set and clear an A-B loop. `S`, Low
 - [ ] **PLY-8 Aspect / zoom / fit modes** — Fit, fill, stretch, 4:3, 16:9, zoom. `S`, Med
 - [ ] **PLY-9 Audio delay** — Positive/negative delay for out-of-sync audio. `S`, Low
@@ -116,20 +116,20 @@ video playback inside PPSSPP.
   - [ ] Search by item/language
   - [ ] Download and attach a subtitle
   - [ ] Upload a local subtitle file (from Memory Stick)
-- [X] **PLY-11 Per-track subtitle settings** — Remember delay/size per language or track. `S`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-12 Richer ASS styling** — Read more than colours from the SRT/ASS conversion. `M`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-13 Resume prompt** — "Continue from MM:SS / Start over" for every item type. `S`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-14 Better error recovery** — Auto-retry a failed segment/request before showing an error. `S`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-11 Per-track subtitle settings** — Remember delay/size per language or track. `S`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-12 Richer ASS styling** — Read more than colours from the SRT/ASS conversion. `M`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-13 Resume prompt** — "Continue from MM:SS / Start over" for every item type. `S`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-14 Better error recovery** — Auto-retry a failed segment/request before showing an error. `S`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [ ] **PLY-15 Sleep timer** — Stop playback after a chosen time. `S`, Low
-- [X] **PLY-16 Playback info sheet** — Full media source, stream, and transcode details. `S`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-16 Playback info sheet** — Full media source, stream, and transcode details. `S`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [ ] **PLY-17 Quality presets** — Named presets (Data saver / Balanced / Best) on top of the bitrate slider. `S`, Low
 - [ ] **PLY-18 Resolution/fps caps** — Offer 368×208 and 480×272, plus fps caps. `S`, Low
-- [X] **PLY-19 Direct-play improvements** — Try direct play for more H.264/AAC MP4 variants. `M`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-20 Adaptive bitrate** — Lower quality automatically when the link stalls. `L`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-19 Direct-play improvements** — Try direct play for more H.264/AAC MP4 variants. `M`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-20 Adaptive bitrate** — Lower quality automatically when the link stalls. `L`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 
 ## 4. Discovery and library navigation
 
-- [X] **DIS-1 Global search** — Search all libraries, not just the open one. `M`, High — 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40))
+- [X] **DIS-1 Global search** — Search all libraries, not just the open one. `M`, High — ✅ ([#40](https://github.com/gyenchev/aglantha/pull/40))
   - [X] Search results grouped by type
   - [X] Recent searches
   - [X] Search from Home and from any page
@@ -192,7 +192,7 @@ video playback inside PPSSPP.
 - [ ] **ACC-10 Logout / switch account** — Clean sign-out without wiping preferences. `S`, Med
 - [ ] **ACC-11 Server status page** — Public info, version, health, active sessions. `S`, Low
 - [ ] **ACC-12 Connection profiles** — LAN/WAN/VPN presets with different bitrates. `M`, Low
-- [X] **ACC-13 Bandwidth test** — Measure the link and suggest a bitrate. `S`, Low — 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38))
+- [X] **ACC-13 Bandwidth test** — Measure the link and suggest a bitrate. `S`, Low — ✅ ([#38](https://github.com/gyenchev/aglantha/pull/38))
 
 ## 6. Downloads and offline
 
@@ -282,6 +282,101 @@ limits or require a subsystem the PSP cannot provide in a user-mode EBOOT.
   engine; server burn-in remains the fallback.
 - **Video playback in PPSSPP** — PPSSPP does not implement the Media Engine
   path; this is an emulator limitation, not a client feature.
+
+---
+
+## Known limitations and follow-ups
+
+Collected from the merged implementation PRs. Tick an item to mark it for a fix;
+add a note if the scope or priority changes. The auto-update / diagnostics PR
+(#39) is intentionally excluded from this list for now.
+
+### ACC-13 Bandwidth test ([#38](https://github.com/gyenchev/aglantha/pull/38))
+
+- [ ] **BW-1 — Conservative high-speed readings.** Three samples over fresh TCP
+  connections include connect/setup time, so very fast links read slightly low.
+  The 65 % suggestion keeps headroom.
+- [ ] **BW-2 — Fallback needs a playable item.** Without
+  `/Playback/BitrateTest`, the bounded `/Items/{id}/Download` fallback needs a
+  movie or episode. A server with neither the endpoint nor a playable item only
+  gets the clear error message.
+- [ ] **BW-3 — No cancel when playback starts.** A queued or running test is not
+  cancelled if playback begins; it finishes quickly, but the player could cancel
+  it.
+- [ ] **BW-4 — VPN label is inferred.** “Direct” vs “via VPN” comes from
+  WireGuard being enabled and the existing fail-closed tunnel path, not from an
+  independent route probe.
+- [ ] **BW-5 — No hardware/PPSSPP run.** The PSP build was verified, but the
+  test has not been run on a real console or PPSSPP.
+
+### DIS-1 Global search ([#40](https://github.com/gyenchev/aglantha/pull/40))
+
+- [ ] **SEARCH-1 — Grouping is client-side across pages.** Groups are built
+  within each 16-item server page; a page boundary can split a group. Server-side
+  grouping needs one request per type or an aggregate endpoint.
+- [ ] **SEARCH-2 — No search filters.** `SearchTerm` is title/substring
+  matching; the screen has no year, genre or library filter yet.
+- [ ] **SEARCH-3 — Recent searches are capped and shared.** Five entries, shared
+  between global and per-library search, and Square clears the whole list; there
+  is no per-entry removal.
+- [ ] **SEARCH-4 — Start is now global search.** App-wide `Start` opens search;
+  Home refresh moved to Square. Documented, but a control change to revisit if it
+  surprises users.
+- [ ] **SEARCH-5 — OSK screenshots use the host seam.** The PSP uses the system
+  keyboard; the host simulator is driven by `AGLANTHA_OSK_TEXT` (`osk <text>`),
+  so the screenshots are not a hardware keyboard test.
+
+### MUS-1 … MUS-10 Music ([#41](https://github.com/gyenchev/aglantha/pull/41))
+
+- [ ] **MUSIC-1 — `sceMp3` needs hardware validation.** The PSP audio path
+  compiles and the host clock exercises the queue, but it has not run on a real
+  PSP.
+- [ ] **MUSIC-2 — 6 MB audio buffer.** Long audiobooks need a windowed or
+  streaming fetch; the current buffer is a fixed 6 MB.
+- [ ] **MUSIC-3 — No crossfade; gapless is queue-level.** “Gapless” means the
+  next track starts automatically, not a sample-accurate decode overlap.
+- [ ] **MUSIC-4 — Podcast-specific gaps.** Feed dates, cross-client played-state
+  quirks, variable speed, and skip intro/outro remain follow-ups.
+- [ ] **MUSIC-5 — No screen-off audio.** A user-mode EBOOT cannot turn the screen
+  off; playback continues only while the app is open and browsing.
+- [ ] **MUSIC-6 — MP3-only audio path.** AAC, FLAC and Opus rely on the server
+  transcoding to MP3.
+- [ ] **MUSIC-7 — No music-specific bitrate setting.** Quality is whatever the
+  server chooses for its MP3 transcode.
+
+### PLY-1 … PLY-20 Playback ([#42](https://github.com/gyenchev/aglantha/pull/42))
+
+- [ ] **PLAY-1 — Speed stays 1.0×.** `sceMpeg` decodes at the stream’s PTS pace
+  and `sceAudio` runs in real time, so the speed setting is stored and shown but
+  cannot be applied. The UI says so.
+- [ ] **PLAY-2 — Trickplay needs small tiles.** PSP `port_jpeg_decode` accepts
+  at most 512×384. Jellyfin’s default 10×10 tile grid at 320 px is larger, so
+  previews work on the host simulator and on servers configured with small tiles
+  but quietly fail on a default server.
+- [ ] **PLAY-3 — Direct play is limited.** Only mp4/m4v/mov with H.264 + AAC
+  attempts direct play; everything else uses the transcode profile.
+- [ ] **PLAY-4 — Adaptive bitrate is one step.** One quality step down after a
+  six-second stall, at most three steps per playback. This is not full ABR.
+- [ ] **PLAY-5 — Autoplay ordering is basic.** Autoplay crosses seasons through
+  the series episode list; it does not skip a whole missing season or honour
+  per-user “next up” ordering.
+- [ ] **PLAY-6 — No skip chip without MediaSegments.** Servers without
+  `/MediaSegments` (older than 10.10) show no Skip Intro/Credits chip; a 404 is
+  treated as “none”.
+- [ ] **PLAY-7 — No multi-hour soak.** The new countdown and trickplay paths have
+  not had a long hardware run.
+- [ ] **PLAY-8 — Player screenshots use the host mock.** The simulator has no
+  Media Engine, so the previews use `--mock-player`; the overlays are the
+  production drawing code, but the frame behind them is black.
+
+### Cross-cutting
+
+- [ ] **X-1 — No HTTPS/TLS.** Any remote endpoint, including a future update
+  feed, must be HTTP or a proxy. An HTTP installer would need a signed payload.
+- [ ] **X-2 — Media Engine playback needs hardware.** PPSSPP cannot validate the
+  video or audio paths.
+- [ ] **X-3 — No long-run soak.** The new music, search and bandwidth paths have
+  not had a multi-hour test on a real console.
 
 ---
 
