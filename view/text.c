@@ -7,12 +7,28 @@
 static int g_scale_num = 1;
 static int g_scale_den = 1;
 
+/* The subtitle renderer switches to its own scale for one draw and restores
+ * the UI scale afterwards.  Trimming the glyph cache on those transitions
+ * would throw away every UI glyph twice per frame, so only a move between the
+ * three persistent UI scales clears the cache. */
+static int ui_scale(int num, int den)
+{
+    return num == den || num * 5 == den * 4 || num * 3 == den * 2;
+}
+
 void text_set_scale(int num, int den)
 {
+    int old_num;
+    int old_den;
     if (num <= 0 || den <= 0) return;
+    if (num == g_scale_num && den == g_scale_den) return;
+    old_num = g_scale_num;
+    old_den = g_scale_den;
     g_scale_num = num;
     g_scale_den = den;
     port_set_font_smoothing(num != den);
+    if (ui_scale(old_num, old_den) && ui_scale(num, den))
+        font_cache_trim();
 }
 
 void text_get_scale(int *num, int *den)
@@ -263,21 +279,43 @@ void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale
     int px = font_px(scale);
     int ell_w = font_advance(0x2026, px);
     int budget;
+    long long width_q8 = 0;
     const char *s = src;
     size_t out = 0;
     if (!dst || cap == 0) return;
     dst[0] = 0;
     if (!src) return;
-    if (text_width(src, scale) <= max_w) { pf_strlcpy(dst, src, cap); return; }
+    if (text_width(src, scale) <= max_w) {
+        /* Copy whole codepoints so a short byte cap cannot cut a UTF-8
+         * sequence in half. */
+        while (*s) {
+            const char *before = s;
+            size_t n;
+            (void)utf8_next(&s);
+            n = (size_t)(s - before);
+            if (out + n >= cap) break;
+            memcpy(dst + out, before, n);
+            out += n;
+        }
+        dst[out] = 0;
+        return;
+    }
     budget = max_w - ell_w;
     if (budget < 0) budget = 0;
     while (*s && out + 5 < cap) {
         const char *before = s;
         uint32_t cp = utf8_next(&s);
-        int adv = (ui_icon_index(cp) >= 0
-                  ? (icon_advance_q8(cp, scale) + 128) >> 8
-                  : (glyph_advance_q8(cp, px) + 128) >> 8);
-        if (text_width_n(dst, out, scale) + adv > budget) { s = before; break; }
+        int adv_q8 = (ui_icon_index(cp) >= 0
+                      ? icon_advance_q8(cp, scale)
+                      : glyph_advance_q8(cp, px));
+        int adv = (adv_q8 + 128) >> 8;
+        /* The old code measured the copied prefix with text_width_n() for
+         * every codepoint; the running q8 sum gives the same rounded width
+         * in one pass. */
+        if ((int)((width_q8 + 128) >> 8) + adv > budget) {
+            s = before;
+            break;
+        }
         {
             size_t n = (size_t)(s - before);
             if (out + n >= cap) break;
@@ -285,6 +323,7 @@ void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale
             out += n;
             dst[out] = 0;
         }
+        width_q8 += adv_q8;
     }
     if (out + 4 < cap) {
         memcpy(dst + out, "\xE2\x80\xA6", 3);

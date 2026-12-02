@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
 #include "view/widget.h"
+#include "view/list.h"
 #include "view/buttons.h"
 #include "view/font.h"
 #include "port/port.h"
@@ -32,15 +33,19 @@ static int episode_rows_visible(void)
     return rows > 0 ? rows : 1;
 }
 
-static void episode_list_ensure(Page *p, int count)
+/* The episode list and the season row are both one-column views of the shared
+ * model: the page keeps its own fields, so map them in and copy them back. */
+static void detail_list_ensure(int *focus, int *scroll, int total, int visible)
 {
-    int rows = episode_rows_visible();
-    if (p->episode_focus >= count) p->episode_focus = count - 1;
-    if (p->episode_focus < 0) p->episode_focus = 0;
-    if (p->episode_scroll > p->episode_focus) p->episode_scroll = p->episode_focus;
-    if (p->episode_focus >= p->episode_scroll + rows)
-        p->episode_scroll = p->episode_focus - rows + 1;
-    if (p->episode_scroll < 0) p->episode_scroll = 0;
+    UiList l;
+    l.focus = *focus;
+    l.scroll = *scroll;
+    l.total = total;
+    l.visible = visible;
+    l.cols = 1;
+    ui_list_ensure(&l);
+    *focus = l.focus;
+    *scroll = l.scroll;
 }
 
 static void action_grid(int act, int *col, int *row)
@@ -259,42 +264,6 @@ static int season_cols(void)
     return n > 0 ? n : 1;
 }
 
-static void season_row_ensure(Page *p, int count)
-{
-    int cols = season_cols();
-    if (p->season_focus >= count) p->season_focus = count - 1;
-    if (p->season_focus < 0) p->season_focus = 0;
-    if (p->season_scroll > p->season_focus) p->season_scroll = p->season_focus;
-    if (p->season_focus >= p->season_scroll + cols)
-        p->season_scroll = p->season_focus - cols + 1;
-    if (p->season_scroll < 0) p->season_scroll = 0;
-}
-
-static void draw_action(const Theme *t, int x, int y, int w, int h,
-                        const char *label, int focused, int on, uint16_t accent)
-{
-    uint16_t top = focused ? ui_mix(accent, 0xFFFF, 1, 5)
-                           : (on ? ui_mix(t->panel_hi, 0xFFFF, 1, 10)
-                                 : ui_mix(t->panel, 0xFFFF, 1, 10));
-    uint16_t bottom = focused ? accent : (on ? t->panel_hi : t->panel);
-    uint16_t fg = focused ? t->on_accent : t->text;
-    char buf[80];
-    int pulse = ui_focus_pulse(40, 36);
-    if (focused) {
-        port_rect_alpha(x - 2, y - 2, w + 4, h + 4, accent, pulse);
-        port_rect_alpha(x - 1, y - 1, w + 2, h + 2, 0xFFFF, pulse / 3);
-    }
-    ui_round_rect(x, y, w, h, 3, focused ? t->selection : t->panel);
-    ui_gradient_round(x + 1, y + 1, w - 2, h - 2, 2, top, bottom);
-    port_rect(x + 3, y + 1, w - 6, 1, focused ? 0xFFFF : t->panel_hi);
-    text_ellipsize(buf, sizeof(buf), label, w - 10, 1);
-    {
-        int tw = text_width(buf, 1);
-        text_draw(x + (w - tw) / 2, y + (h - text_line_height(1)) / 2,
-                  buf, 1, fg);
-    }
-}
-
 static void draw_desc_marker(const Theme *t, int x, int y, int w, int lines)
 {
     int lh = text_wrap_line_height(1);
@@ -376,19 +345,19 @@ static void detail_draw_series(App *a, const Theme *t, Page *p, ItemDetail *d)
         int act = acts[i];
         int f = zone == 0 && i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            draw_action(t, 96, 118, can_start ? 78 : 150, 26, "Play Next", f,
-                        0, a->play_next_ok ? t->accent : t->panel_hi);
+            ui_action(t, 96, 118, can_start ? 78 : 150, 26, "Play Next", f,
+                      1, 0, a->play_next_ok ? t->accent : t->panel_hi);
         } else if (act == DA_START) {
-            draw_action(t, 180, 118, 84, 26, "Start over", f, 0, t->accent);
+            ui_action(t, 180, 118, 84, 26, "Start over", f, 1, 0, t->accent);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched",
                      d->item.played ? "\xE2\x9C\x93" : "");
-            draw_action(t, can_start ? 270 : 254, 118, can_start ? 92 : 100, 26,
-                        label, f, d->item.played, t->good);
+            ui_action(t, can_start ? 270 : 254, 118, can_start ? 92 : 100, 26,
+                      label, f, 1, d->item.played, t->good);
         } else if (act == DA_FAV) {
-            draw_action(t, can_start ? 368 : 362, 118, can_start ? 100 : 106, 26,
-                        "\xE2\x98\x85 Favourite", f, d->item.favorite, t->warn);
+            ui_action(t, can_start ? 368 : 362, 118, can_start ? 100 : 106, 26,
+                      "\xE2\x98\x85 Favourite", f, 1, d->item.favorite, t->warn);
         }
     }
 
@@ -401,7 +370,8 @@ static void detail_draw_series(App *a, const Theme *t, Page *p, ItemDetail *d)
                   1, t->text_faint);
     } else {
         int cols = season_cols();
-        season_row_ensure(p, a->season_count);
+        detail_list_ensure(&p->season_focus, &p->season_scroll,
+                           a->season_count, cols);
         for (i = 0; i < cols; i++) {
             int idx = p->season_scroll + i;
             int x;
@@ -440,7 +410,8 @@ static void detail_draw_episode_list(App *a, const Theme *t, Page *p)
 {
     int rows = episode_rows_visible();
     int i;
-    episode_list_ensure(p, a->episode_count);
+    detail_list_ensure(&p->episode_focus, &p->episode_scroll,
+                       a->episode_count, rows);
     for (i = 0; i < rows; i++) {
         int idx = p->episode_scroll + i;
         int y = EPISODE_TOP + i * EPISODE_ROW_H;
@@ -509,19 +480,19 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
         int act = acts[i];
         int f = zone == 0 && i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            draw_action(t, 80, 98, can_start ? 84 : 150, 22, "Play Next", f, 0,
-                        a->play_next_ok ? t->accent : t->panel_hi);
+            ui_action(t, 80, 98, can_start ? 84 : 150, 22, "Play Next", f, 1,
+                      0, a->play_next_ok ? t->accent : t->panel_hi);
         } else if (act == DA_START) {
-            draw_action(t, 170, 98, 88, 22, "Start over", f, 0, t->accent);
+            ui_action(t, 170, 98, 88, 22, "Start over", f, 1, 0, t->accent);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched",
                      d->item.played ? "\xE2\x9C\x93" : "");
-            draw_action(t, can_start ? 264 : 238, 98, can_start ? 96 : 100, 22,
-                        label, f, d->item.played, t->good);
+            ui_action(t, can_start ? 264 : 238, 98, can_start ? 96 : 100, 22,
+                      label, f, 1, d->item.played, t->good);
         } else if (act == DA_FAV) {
-            draw_action(t, can_start ? 366 : 346, 98, can_start ? 102 : 106, 22,
-                        "\xE2\x98\x85 Favourite", f, d->item.favorite, t->warn);
+            ui_action(t, can_start ? 366 : 346, 98, can_start ? 102 : 106, 22,
+                      "\xE2\x98\x85 Favourite", f, 1, d->item.favorite, t->warn);
         }
     }
 
@@ -587,8 +558,11 @@ void page_detail_draw(App *a)
         q.h = 140;
         q.u0 = 0;
         q.v0 = 0;
-        q.u1 = (uint16_t)(480 * 65536 / 512 - 1);
-        q.v1 = 65535;
+        /* The artwork fills 480x256 of a 512x256 texture.  Stop half a texel
+         * short of the last artwork column/row so linear filtering never
+         * blends the zero padding into the edge. */
+        q.u1 = (uint16_t)(480 * 65536 / 512 - 65536 / (512 * 2));
+        q.v1 = (uint16_t)(65536 - 65536 / (256 * 2));
         q.color = 0xFFFF;
         q.alpha = 255;
         port_draw_quads(PORT_TEX_BACKDROP, &q, 1);
@@ -654,30 +628,32 @@ void page_detail_draw(App *a)
         int act = acts[i];
         int f = i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            draw_action(t, 116, 176, can_start ? 72 : 150, row1_h,
-                        d->item.position_ticks > 0 ? "Resume" : "Play", f, 0,
-                        t->accent);
+            ui_action(t, 116, 176, can_start ? 72 : 150, row1_h,
+                      d->item.position_ticks > 0 ? "Resume" : "Play", f, 1, 0,
+                      t->accent);
         } else if (act == DA_START) {
-            draw_action(t, 192, 176, 80, row1_h, "Start over", f, 0, t->accent);
+            ui_action(t, 192, 176, 80, row1_h, "Start over", f, 1, 0, t->accent);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched", d->item.played ? "\xE2\x9C\x93" : "");
-            draw_action(t, can_start ? 276 : 274, 176, 92, row1_h, label, f,
-                        d->item.played, t->good);
+            ui_action(t, can_start ? 276 : 274, 176, 92, row1_h, label, f, 1,
+                      d->item.played, t->good);
         } else if (act == DA_FAV) {
             char label[40];
             snprintf(label, sizeof(label), "\xE2\x98\x85 Favourite");
-            draw_action(t, 372, 176, 96, row1_h, label, f, d->item.favorite, t->warn);
+            ui_action(t, 372, 176, 96, row1_h, label, f, 1, d->item.favorite,
+                      t->warn);
         } else if (act == DA_AUDIO) {
             char label[96], val[48];
             detail_track_label(d, 0, p->audio_index, val, sizeof(val));
             snprintf(label, sizeof(label), "Audio  %s", val);
-            draw_action(t, 116, row2_y, 150, row2_h, label, f, 0, t->panel_hi);
+            ui_action(t, 116, row2_y, 150, row2_h, label, f, 1, 0, t->panel_hi);
         } else if (act == DA_SUB) {
             char label[96], val[48];
             detail_track_label(d, 1, p->sub_index, val, sizeof(val));
             snprintf(label, sizeof(label), "Subtitles  %s", val);
-            draw_action(t, 274, row2_y, 194, row2_h, label, f, p->sub_index >= 0, t->panel_hi);
+            ui_action(t, 274, row2_y, 194, row2_h, label, f, 1,
+                      p->sub_index >= 0, t->panel_hi);
         }
     }
     if (p->sub_index >= 0) {

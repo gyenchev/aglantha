@@ -75,6 +75,9 @@ typedef struct { const char *name; void (*fn)(void); } TestCase;
 static TestCase g_tests[] = {
     { "util", test_util },
     { "shared", test_shared },
+    { "uilist", test_uilist },
+    { "uimetrics", test_uimetrics },
+    { "ellipsize", test_ellipsize },
     { "json", test_json },
     { "prefs", test_prefs },
     { "config", test_config },

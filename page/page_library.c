@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
+#include "view/metrics.h"
+#include "view/list.h"
 #include "view/widget.h"
 #include "view/buttons.h"
 #include "view/font.h"
@@ -8,9 +10,6 @@
 #define LIB_ANIM_MS 120
 
 static int lib_is_list(const App *a) { return a->cfg.library_view != 0; }
-
-/* One text line plus breathing room; also the list row height. */
-static int lib_row_h(const App *a) { return text_line_height(1) + 6; }
 
 static int lib_top(const App *a)
 {
@@ -30,8 +29,9 @@ static int lib_cols(const App *a)
 static int lib_rows(const App *a)
 {
     if (lib_is_list(a)) {
-        int avail = UI_BODY_Y + UI_BODY_H - lib_top(a);
-        int rows = avail / lib_row_h(a);
+        const UiMetrics *m = ui_metrics();
+        int avail = m->body_y + m->body_h - lib_top(a);
+        int rows = avail / m->list_row_h;
         return rows > 0 ? rows : 1;
     }
     return a->cfg.ui_size >= 2 ? 3 : 2;
@@ -40,19 +40,21 @@ static int lib_rows(const App *a)
 static int lib_card_w(const App *a)
 {
     if (lib_is_list(a)) return PORT_SCREEN_W - 24;
-    if (a->cfg.ui_size >= 2) return a->cfg.library_titles ? 50 : 46;
-    return a->cfg.ui_size == 1 ? 52 : 68;
+    if (a->cfg.library_titles) {
+        if (a->cfg.ui_size >= 2) return 50;
+        return a->cfg.ui_size == 1 ? 52 : 68;
+    }
+    return ui_metrics()->poster_w;
 }
 
 static int lib_card_h(const App *a)
 {
-    if (lib_is_list(a)) return lib_row_h(a);
+    if (lib_is_list(a)) return ui_metrics()->list_row_h;
     if (a->cfg.library_titles) {
         if (a->cfg.ui_size >= 2) return 56;
         return a->cfg.ui_size == 1 ? 78 : 84;
     }
-    if (a->cfg.ui_size >= 2) return 68;
-    return a->cfg.ui_size == 1 ? 78 : 102;
+    return ui_metrics()->poster_h;
 }
 
 static int lib_gap_x(const App *a)
@@ -130,15 +132,15 @@ static void library_reset(App *a, Page *p)
  * row so a one-row move produces a one-row slide. */
 static void library_ensure_visible(const App *a, Page *p)
 {
-    int cols = lib_cols(a);
-    int rows = lib_rows(a);
-    int visible = cols * rows;
-
-    if (p->focus < p->scroll)
-        p->scroll = p->focus - (p->focus % cols);
-    else if (p->focus >= p->scroll + visible)
-        p->scroll = p->focus - (p->focus % cols) - (rows - 1) * cols;
-    if (p->scroll < 0) p->scroll = 0;
+    UiList l;
+    l.focus = p->focus;
+    l.scroll = p->scroll;
+    l.total = library_total(a, p);
+    l.visible = page_library_page_size(a);
+    l.cols = lib_cols(a);
+    ui_list_ensure(&l);
+    p->focus = l.focus;
+    p->scroll = l.scroll;
 }
 
 static void library_anim_step(Page *p)
@@ -170,7 +172,8 @@ static int lib_can_animate(const App *a)
 
 static void library_anim_start(const App *a, Page *p, int dir)
 {
-    int step = lib_is_list(a) ? lib_row_h(a) : lib_card_h(a) + lib_gap_y(a);
+    int step = lib_is_list(a) ? ui_metrics()->list_row_h
+                              : lib_card_h(a) + lib_gap_y(a);
     int base;
     if (step <= 0 || !lib_can_animate(a)) return;
     /* Accumulate with the slide already in progress so a held d-pad keeps
@@ -312,7 +315,7 @@ static void draw_menu(App *a, const Theme *t, Page *p)
     int count = p->menu == 1 ? PF_SORT_COUNT : PF_FILTER_COUNT;
     int w = 196, h = 26 + count * 24 + 20;
     int x = PORT_SCREEN_W - w - 12;
-    int y = UI_BODY_Y;
+    int y = ui_metrics()->body_y;
     int pct = ui_ease(ui_anim_pct(p->menu_at, 140));
     int i;
     y -= (100 - pct) * 8 / 100;
@@ -347,7 +350,7 @@ static void library_draw_list_row(App *a, const Theme *t, Page *p, int idx,
                                   int y)
 {
     const Item *it = &a->list.items[idx - p->start];
-    int row_h = lib_row_h(a);
+    int row_h = ui_metrics()->list_row_h;
     int x = lib_left(a);
     int line_h = text_line_height(1);
     int th = row_h - 4;
@@ -418,9 +421,9 @@ static void library_draw_list_row(App *a, const Theme *t, Page *p, int idx,
             int off = 0;
             if (elapsed > 700 && span > 0)
                 off = (int)(((elapsed - 700) * 36 / 1000) % (uint32_t)span);
-            port_clip(name_x, y, name_max, row_h);
+            ui_clip_push(name_x, y, name_max, row_h);
             text_draw(name_x - off, text_y, it->name, 1, t->accent);
-            port_clip(0, UI_BODY_Y, PORT_SCREEN_W, UI_BODY_H);
+            ui_clip_pop();
         } else {
             text_draw_max(name_x, text_y, it->name, 1,
                           focused ? t->accent : t->text, name_max);
@@ -434,7 +437,7 @@ static void library_draw_list_row(App *a, const Theme *t, Page *p, int idx,
 static void library_draw_list(App *a, const Theme *t, Page *p)
 {
     int rows = lib_rows(a);
-    int row_h = lib_row_h(a);
+    int row_h = ui_metrics()->list_row_h;
     int top = lib_top(a);
     int x = lib_left(a);
     int row_w = PORT_SCREEN_W - x * 2;
@@ -452,9 +455,7 @@ static void library_draw_list(App *a, const Theme *t, Page *p)
     y0 = top + (from - p->scroll) * row_h + p->anim_offset;
     y1 = top + (p->focus - p->scroll) * row_h + p->anim_offset;
     y = y0 + (y1 - y0) * pct / 100;
-    ui_gradient_round(x, y + 1, row_w, row_h - 2, 3,
-                      ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-    ui_round_rect(x + 1, y + 2, 3, row_h - 4, 2, t->accent);
+    ui_row_focus(t, x, y, row_w, row_h, 1);
 
     if (animate) {
         if (p->anim_from > 0) first--;
@@ -516,6 +517,7 @@ void page_library_draw(App *a)
 {
     const Theme *t = app_theme(a);
     Page *p = app_page(a);
+    const UiMetrics *m = ui_metrics();
     char right[96];
     if (!p) return;
     if (p->load != LOADING && p->view != a->cfg.library_view)
@@ -523,7 +525,7 @@ void page_library_draw(App *a)
 
     if (p->load == ERROR) {
         ui_header(t, p->title, "");
-        ui_error(t, UI_MARGIN, UI_BODY_Y, PORT_SCREEN_W - 20, UI_BODY_H,
+        ui_error(t, UI_MARGIN, m->body_y, PORT_SCREEN_W - 20, m->body_h,
                  "Could not load this library", p->err,
                  UI_BTN_CROSS " Retry   " UI_BTN_CIRCLE " Back");
         ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_CIRCLE " Back");
@@ -539,13 +541,13 @@ void page_library_draw(App *a)
     }
 
     if (p->load == LOADING && a->list.count == 0) {
-        ui_loading(t, UI_MARGIN, UI_BODY_Y, PORT_SCREEN_W - 20, UI_BODY_H,
+        ui_loading(t, UI_MARGIN, m->body_y, PORT_SCREEN_W - 20, m->body_h,
                    "Loading library...", (int)a->frame_no);
         ui_footer2(t, UI_BTN_SELECT " Settings", UI_BTN_CIRCLE " Back");
         return;
     }
     if (a->list.count == 0) {
-        ui_empty(t, UI_MARGIN, UI_BODY_Y, PORT_SCREEN_W - 20, UI_BODY_H,
+        ui_empty(t, UI_MARGIN, m->body_y, PORT_SCREEN_W - 20, m->body_h,
                  p->query[0] ? "No matches" : "No items here",
                  p->query[0] ? "Press " UI_BTN_START " to change the search."
                              : (a->cfg.filter_mode != PF_FILTER_ALL
@@ -556,8 +558,6 @@ void page_library_draw(App *a)
         return;
     }
 
-    if (p->focus >= library_total(a, p)) p->focus = PF_MAXV(0, library_total(a, p) - 1);
-    if (p->focus < 0) p->focus = 0;
     library_ensure_visible(a, p);
     if (!lib_can_animate(a)) {
         p->anim_from = 0;
@@ -565,15 +565,15 @@ void page_library_draw(App *a)
     }
     library_anim_step(p);
 
-    port_clip(0, UI_BODY_Y, PORT_SCREEN_W, UI_BODY_H);
+    ui_clip_push(0, m->body_y, PORT_SCREEN_W, m->body_h);
     if (lib_is_list(a))
         library_draw_list(a, t, p);
     else
         library_draw_grid(a, t, p);
-    port_clip_reset();
+    ui_clip_pop();
 
     if (p->load == LOADING)
-        text_draw(PORT_SCREEN_W - 76, UI_BODY_Y + 2, "Loading...", 1, t->text_faint);
+        text_draw(PORT_SCREEN_W - 76, m->body_y + 2, "Loading...", 1, t->text_faint);
 
     if (p->focus >= p->start && p->focus < p->start + a->list.count) {
         char line[200];

@@ -14,6 +14,8 @@
 #include "model/poster_cache.h"
 #include "view/text.h"
 #include "view/font.h"
+#include "view/list.h"
+#include "view/metrics.h"
 
 static void test_util(void)
 {
@@ -1614,4 +1616,184 @@ static void test_shared(void)
         CHECK_INT(pf_atomic_xchg_u32(&au, 9), 1);
         CHECK_INT(pf_atomic_add_u32(&au, 2), 11);
     }
+}
+
+static void test_uilist(void)
+{
+    UiList l;
+
+    /* Empty list: everything collapses to the origin. */
+    l.focus = 5;
+    l.scroll = 3;
+    l.total = 0;
+    l.visible = 6;
+    l.cols = 3;
+    CHECK_INT(ui_list_clamp(&l), 1);
+    CHECK_INT(l.focus, 0);
+    CHECK_INT(l.scroll, 0);
+    CHECK_INT(ui_list_clamp(&l), 0);
+    CHECK_INT(ui_list_ensure(&l), 0);
+    CHECK_INT(ui_list_first(&l), 0);
+    CHECK_INT(ui_list_move(&l, 1), 0);
+
+    /* One page fits completely: no scrolling, movement clamps at the ends. */
+    l.focus = 4;
+    l.scroll = 0;
+    l.total = 5;
+    l.visible = 12;
+    l.cols = 6;
+    CHECK_INT(ui_list_ensure(&l), 0);
+    CHECK_INT(l.scroll, 0);
+    CHECK_INT(ui_list_move(&l, 1), 0);
+    CHECK_INT(l.focus, 4);
+    CHECK_INT(ui_list_move(&l, -1), 1);
+    CHECK_INT(l.focus, 0);
+
+    /* Several pages: crossing the bottom row scrolls one whole row. */
+    l.focus = 12;
+    l.scroll = 0;
+    l.total = 30;
+    l.visible = 12;
+    l.cols = 6;
+    CHECK_INT(ui_list_ensure(&l), 1);
+    CHECK_INT(l.scroll, 6);
+    CHECK_INT(ui_list_ensure(&l), 0);
+    CHECK_INT(ui_list_first(&l), 6);
+    l.focus = 0;
+    l.scroll = 6;
+    CHECK_INT(ui_list_ensure(&l), 1);
+    CHECK_INT(l.scroll, 0);
+
+    /* Moving up a row keeps the viewport when the focus is already visible. */
+    l.focus = 12;
+    l.scroll = 6;
+    CHECK_INT(ui_list_move(&l, -1), 1);
+    CHECK_INT(l.focus, 6);
+    CHECK_INT(l.scroll, 6);
+
+    /* Clamp both ends, including a stale scroll past the end. */
+    l.focus = 99;
+    l.scroll = 99;
+    l.total = 10;
+    l.visible = 6;
+    l.cols = 3;
+    CHECK_INT(ui_list_clamp(&l), 1);
+    CHECK_INT(l.focus, 9);
+    CHECK_INT(l.scroll, 4);
+    CHECK_INT(ui_list_clamp(&l), 0);
+    CHECK_INT(ui_list_move(&l, 1), 0);
+    l.focus = -5;
+    l.scroll = -5;
+    CHECK_INT(ui_list_clamp(&l), 1);
+    CHECK_INT(l.focus, 0);
+    CHECK_INT(l.scroll, 0);
+
+    /* Three columns, two rows visible: the viewport moves in row units. */
+    l.focus = 5;
+    l.scroll = 0;
+    l.total = 10;
+    l.visible = 6;
+    l.cols = 3;
+    CHECK_INT(ui_list_ensure(&l), 0);
+    l.focus = 6;
+    CHECK_INT(ui_list_ensure(&l), 1);
+    CHECK_INT(l.scroll, 3);
+    l.focus = 9;
+    CHECK_INT(ui_list_ensure(&l), 1);
+    CHECK_INT(l.scroll, 4);          /* clamped to total - visible */
+    CHECK(l.focus >= l.scroll && l.focus < l.scroll + l.visible);
+}
+
+static void test_uimetrics(void)
+{
+    const UiMetrics *m;
+
+    text_set_scale(1, 1);
+    CHECK_INT(ui_metrics_index(), 0);
+    m = ui_metrics();
+    CHECK_INT(m->header_h, 24);
+    CHECK_INT(m->footer_h, 24);
+    CHECK_INT(m->margin, 10);
+    CHECK_INT(m->body_y, 26);
+    CHECK_INT(m->body_h, 220);
+    CHECK_INT(m->row_h, 24);
+    CHECK_INT(m->tab_h, 20);
+    CHECK_INT(m->toggle_h, 16);
+    CHECK_INT(m->list_row_h, 24);
+    CHECK_INT(m->card_w, 76);
+    CHECK_INT(m->card_h, 104);
+    CHECK_INT(m->card_gap_x, 8);
+    CHECK_INT(m->poster_w, 68);
+    CHECK_INT(m->poster_h, 102);
+    CHECK_INT(m->title_h, 18);
+
+    text_set_scale(4, 5);
+    CHECK_INT(ui_metrics_index(), 1);
+    m = ui_metrics();
+    CHECK_INT(m->row_h, 19);
+    CHECK_INT(m->tab_h, 17);
+    CHECK_INT(m->list_row_h, 20);
+    CHECK_INT(m->card_w, 64);
+    CHECK_INT(m->card_h, 96);
+    CHECK_INT(m->poster_w, 52);
+    CHECK_INT(m->poster_h, 78);
+    CHECK_INT(m->title_h, 14);
+
+    text_set_scale(2, 3);
+    CHECK_INT(ui_metrics_index(), 2);
+    m = ui_metrics();
+    CHECK_INT(m->row_h, 17);
+    CHECK_INT(m->tab_h, 15);
+    CHECK_INT(m->list_row_h, 18);
+    CHECK_INT(m->card_w, 52);
+    CHECK_INT(m->card_h, 78);
+    CHECK_INT(m->poster_w, 46);
+    CHECK_INT(m->poster_h, 68);
+    CHECK_INT(m->title_h, 12);
+
+    text_set_scale(1, 1);
+    CHECK_INT(ui_metrics_index(), 0);
+}
+
+static void test_ellipsize(void)
+{
+    char out[128];
+    const char *ascii = "The quick brown fox jumps over the lazy dog";
+    const char *cyr = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 "
+                      "\xD0\xBC\xD0\xB8\xD1\x80, \xD1\x8D\xD1\x82\xD0\xBE "
+                      "\xD1\x82\xD0\xB5\xD1\x81\xD1\x82";
+    const char *exact = "Exact fit boundary";
+
+    text_set_scale(1, 1);
+
+    /* Fits: copied unchanged. */
+    text_ellipsize(out, sizeof(out), ascii, text_width(ascii, 1), 1);
+    CHECK_STR(out, ascii);
+
+    /* Too wide: the tail is replaced with a single ellipsis. */
+    text_ellipsize(out, sizeof(out), ascii, 120, 1);
+    CHECK_STR(out, "The quick bro\xE2\x80\xA6");
+
+    /* A byte cap still only cuts between codepoints. */
+    text_ellipsize(out, 13, ascii, text_width(ascii, 1), 1);
+    CHECK_STR(out, "The quick br");
+
+    /* Cyrillic: a 12-byte cap holds five two-byte letters, not half of the
+     * sixth.  The old strlcpy path left a dangling D1 byte here. */
+    text_ellipsize(out, 12, cyr, text_width(cyr, 1), 1);
+    CHECK_STR(out, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5");
+    CHECK_INT((long long)strlen(out), 10);
+    CHECK_INT((unsigned char)out[strlen(out) - 1] & 0xC0, 0x80);
+
+    text_ellipsize(out, sizeof(out), cyr, 80, 1);
+    CHECK_STR(out, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 "
+                   "\xE2\x80\xA6");
+    text_ellipsize(out, sizeof(out), cyr, 40, 1);
+    CHECK_STR(out, "\xD0\x9F\xD1\x80\xE2\x80\xA6");
+
+    /* Exact-fit boundary: the full string survives; one pixel less does not. */
+    text_ellipsize(out, sizeof(out), exact, text_width(exact, 1), 1);
+    CHECK_STR(out, exact);
+    text_ellipsize(out, sizeof(out), exact, text_width(exact, 1) - 1, 1);
+    CHECK_STR(out, "Exact fit bound\xE2\x80\xA6");
 }

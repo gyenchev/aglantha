@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
 #include "base/log.h"
+#include "view/metrics.h"
 #include "view/widget.h"
 #include "view/buttons.h"
 #include "view/font.h"
@@ -55,7 +56,6 @@ enum {
 #define SLIDER_W 140
 #define TOGGLE_X 434
 #define TOGGLE_W 34
-#define TOGGLE_H 16
 
 enum { TAB_ACCOUNT = 0, TAB_NETWORK, TAB_LIBRARY, TAB_PLAYBACK, TAB_SYSTEM, TAB_COUNT };
 
@@ -109,27 +109,17 @@ static const int sub_delay_values[] = { -2000, -1500, -1000, -500, 0, 500,
                                         1000, 1500, 2000 };
 static const int cpu_speeds[] = { 222, 266, 333 };
 
-static int settings_row_h(const App *a)
+static int settings_rows_y(void)
 {
-    if (a->cfg.ui_size >= 2) return 17;
-    return a->cfg.ui_size == 1 ? 19 : 24;
+    const UiMetrics *m = ui_metrics();
+    return m->header_h + m->tab_h + 4;
 }
 
-static int settings_tab_h(const App *a)
+static int settings_visible_rows(void)
 {
-    if (a->cfg.ui_size >= 2) return 15;
-    return a->cfg.ui_size == 1 ? 17 : 20;
-}
-
-static int settings_rows_y(const App *a)
-{
-    return UI_HEADER_H + settings_tab_h(a) + 4;
-}
-
-static int settings_visible_rows(const App *a)
-{
-    int avail = PORT_SCREEN_H - UI_FOOTER_H - settings_rows_y(a);
-    int rows = avail / settings_row_h(a);
+    const UiMetrics *m = ui_metrics();
+    int avail = PORT_SCREEN_H - m->footer_h - settings_rows_y();
+    int rows = avail / m->row_h;
     return rows > 0 ? rows : 1;
 }
 
@@ -830,13 +820,14 @@ static void settings_draw_toggle(const Theme *t, int x, int y, int on,
 {
     uint16_t fill = on ? t->accent : t->bar_bg;
     uint16_t knob = on ? t->on_accent : (focused ? t->accent : t->text_faint);
+    int h = ui_metrics()->toggle_h;
     int cx = on ? x + TOGGLE_W - 8 : x + 8;
-    int cy = y + TOGGLE_H / 2;
+    int cy = y + h / 2;
     int dy, radius = 6;
     if (!on && focused)
-        settings_draw_pill(x - 1, y - 1, TOGGLE_W + 2, TOGGLE_H + 2,
+        settings_draw_pill(x - 1, y - 1, TOGGLE_W + 2, h + 2,
                            t->accent_dim);
-    settings_draw_pill(x, y, TOGGLE_W, TOGGLE_H, fill);
+    settings_draw_pill(x, y, TOGGLE_W, h, fill);
     for (dy = -radius; dy < radius; dy++) {
         int dx = circle_dx(radius, dy);
         port_rect(cx - dx, cy + dy, dx * 2, 1, knob);
@@ -912,7 +903,7 @@ static void settings_draw_tabs(App *a, int tab)
     const Theme *t = app_theme(a);
     int xs[TAB_COUNT], ws[TAB_COUNT];
     int i, x = UI_MARGIN;
-    int tab_h = settings_tab_h(a);
+    int tab_h = ui_metrics()->tab_h;
     int from = a->settings_tab_from;
     int pct = ui_ease(ui_anim_pct(a->settings_tab_at, 140));
     int px, pw;
@@ -954,9 +945,9 @@ void page_settings_draw(App *a)
     tab = active_tab(a);
     rows = active_rows(a);
     settings_draw_tabs(a, tab);
-    row_h = settings_row_h(a);
-    visible = settings_visible_rows(a);
-    rows_y = settings_rows_y(a);
+    row_h = ui_metrics()->row_h;
+    visible = settings_visible_rows();
+    rows_y = settings_rows_y();
 
     if (p->detail_focus >= rows) p->detail_focus = rows - 1;
     if (p->detail_focus < 0) p->detail_focus = 0;
@@ -996,8 +987,8 @@ void page_settings_draw(App *a)
                 int w = text_width(v, 1);
                 text_draw(TOGGLE_X - 8 - w, y + 4, v, 1, vcol);
                 settings_draw_toggle(t, TOGGLE_X,
-                                     y + (row_h - TOGGLE_H) / 2, index,
-                                     focused);
+                                     y + (row_h - ui_metrics()->toggle_h) / 2,
+                                     index, focused);
             } else {
                 int w = text_width(v, 1);
                 text_draw(468 - w, y + 4, v, 1, vcol);

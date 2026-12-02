@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
+#include "view/metrics.h"
 #include "view/widget.h"
 #include "view/buttons.h"
 #include "view/font.h"
@@ -37,7 +38,7 @@ void page_diag_draw(App *a)
     if (a->cfg.ui_size >= 2) { lh = 12; log_lh = 10; }
     else if (a->cfg.ui_size == 1) { lh = 14; log_lh = 12; }
     else { lh = 16; log_lh = 14; }
-    y = UI_BODY_Y + 2;
+    y = ui_metrics()->body_y + 2;
     {
         char size1[32], size2[32];
         pf_format_size(size1, sizeof(size1), st.cache_bytes);
@@ -90,7 +91,7 @@ void page_diag_draw(App *a)
         }
     }
     if (nlines > 0) {
-        int visible = (PORT_SCREEN_H - UI_FOOTER_H - y) / log_lh;
+        int visible = (PORT_SCREEN_H - ui_metrics()->footer_h - y) / log_lh;
         int max_scroll = PF_MAXV(0, nlines - visible);
         if (a->diag_scroll > max_scroll) a->diag_scroll = max_scroll;
         if (a->diag_scroll < 0) a->diag_scroll = 0;

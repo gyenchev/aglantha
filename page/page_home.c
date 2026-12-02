@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "page/page.h"
+#include "view/metrics.h"
 #include "view/widget.h"
 #include "view/buttons.h"
 #include "view/font.h"
 #include "port/port.h"
 
-static int home_card_h(const App *a);
 static int home_chip_h(const App *a);
 
 static int home_pad_top(const App *a)
@@ -35,23 +35,8 @@ static int home_lib_sec_h(const App *a)
 static int home_rail_sec_h(const App *a)
 {
     return home_pad_top(a) + text_line_height(1) + home_label_gap(a) +
-           home_card_h(a) + 2 + 2 * text_wrap_line_height(1) +
+           ui_metrics()->card_h + 2 + 2 * text_wrap_line_height(1) +
            home_pad_bottom(a);
-}
-static int home_card_w(const App *a)
-{
-    if (a->cfg.ui_size >= 2) return 52;
-    return a->cfg.ui_size == 1 ? 64 : 76;
-}
-static int home_card_h(const App *a)
-{
-    if (a->cfg.ui_size >= 2) return 78;
-    return a->cfg.ui_size == 1 ? 96 : 104;
-}
-static int home_card_stride(const App *a)
-{
-    if (a->cfg.ui_size >= 2) return 60;
-    return a->cfg.ui_size == 1 ? 72 : 84;
 }
 static int home_chip_w(const App *a)
 {
@@ -165,7 +150,8 @@ void page_home_draw(App *a)
     Page *p = app_page(a);
     HomeSec secs[4];
     int n, i, y, start_y;
-    int body_y = UI_BODY_Y;
+    int body_y = ui_metrics()->body_y;
+    int body_h = ui_metrics()->body_h;
     int scroll;
 
     home_header(a, t);
@@ -174,7 +160,7 @@ void page_home_draw(App *a)
     if (a->auth_state == LOADING || (a->home_state == LOADING && !a->home.library_count &&
                                       !a->home.resume_count && !a->home.nextup_count &&
                                       !a->home.latest_count)) {
-        ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+        ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                    a->auth_state == LOADING ? "Signing in to Jellyfin..." :
                                               "Loading your library...", (int)a->frame_no);
         a->loading_shown = 1;
@@ -184,7 +170,7 @@ void page_home_draw(App *a)
     if (a->home_state == ERROR || (a->auth_state == ERROR && !a->cfg.token[0])) {
         char msg[API_ERR_MAX];
         pf_strlcpy(msg, p->err[0] ? p->err : a->auth_err, sizeof(msg));
-        ui_error(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+        ui_error(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                  "Cannot reach Jellyfin", msg,
                  UI_BTN_CROSS " Retry   " UI_BTN_CIRCLE " Back");
         ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_CIRCLE " Back");
@@ -194,11 +180,11 @@ void page_home_draw(App *a)
     n = home_sections(a, secs);
     if (n == 0) {
         if (a->home_state == LOADING) {
-            ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+            ui_loading(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                        "Loading...", (int)a->frame_no);
             a->loading_shown = 1;
         } else {
-            ui_empty(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, UI_BODY_H,
+            ui_empty(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                      "Nothing to show yet",
                      "Add media in Jellyfin, or press Start to refresh.");
         }
@@ -215,16 +201,16 @@ void page_home_draw(App *a)
     for (i = 0; i < n; i++) {
         if (i == p->section) {
             if (y < p->scroll) p->scroll = y;
-            if (y + secs[i].height > p->scroll + UI_BODY_H)
-                p->scroll = y + secs[i].height - UI_BODY_H;
+            if (y + secs[i].height > p->scroll + body_h)
+                p->scroll = y + secs[i].height - body_h;
         }
         y += secs[i].height;
     }
     if (p->scroll < 0) p->scroll = 0;
-    if (p->scroll > y - UI_BODY_H) p->scroll = PF_MAXV(0, y - UI_BODY_H);
+    if (p->scroll > y - body_h) p->scroll = PF_MAXV(0, y - body_h);
     scroll = p->scroll;
 
-    port_clip(0, body_y, PORT_SCREEN_W, UI_BODY_H);
+    port_clip(0, body_y, PORT_SCREEN_W, body_h);
     start_y = body_y - scroll;
     y = start_y;
     for (i = 0; i < n; i++) {
@@ -274,9 +260,9 @@ void page_home_draw(App *a)
             }
         } else {
             int j;
-            int cw = home_card_w(a);
-            int ch = home_card_h(a);
-            int stride = home_card_stride(a);
+            int cw = ui_metrics()->card_w;
+            int ch = ui_metrics()->card_h;
+            int stride = cw + ui_metrics()->card_gap_x;
             int vis = (PORT_SCREEN_W - UI_MARGIN * 2) / stride;
             int sx;
             if (vis < 1) vis = 1;
@@ -305,8 +291,8 @@ void page_home_draw(App *a)
         y += s->height;
     }
     port_clip_reset();
-    ui_scrollbar(t, PORT_SCREEN_W - 4, body_y, UI_BODY_H, scroll, y - start_y,
-                 UI_BODY_H);
+    ui_scrollbar(t, PORT_SCREEN_W - 4, body_y, body_h, scroll, y - start_y,
+                 body_h);
 
     ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_SELECT " Settings  " UI_BTN_START " Refresh");
 }

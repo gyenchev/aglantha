@@ -105,11 +105,97 @@ int ui_ease(int pct)
     return 100 - (q * q * q) / 10000;
 }
 
+void ui_focus_glow(const Theme *t, int x, int y, int w, int h, int spread)
+{
+    int pulse = ui_focus_pulse(40, 36);
+    if (spread < 1) spread = 1;
+    port_rect_alpha(x - spread, y - spread, w + spread * 2, h + spread * 2,
+                    t->accent, (uint8_t)pulse);
+    port_rect_alpha(x - spread + 1, y - spread + 1,
+                    w + (spread - 1) * 2, h + (spread - 1) * 2,
+                    0xFFFF, (uint8_t)(pulse / 3));
+}
+
+/* Canonical geometry: the library/settings variant (gradient inset one pixel,
+ * accent bar of height h-4).  VPN's 1/12 tint is intentionally not carried
+ * over; four of the five row copies already use 1/10. */
+void ui_row_focus(const Theme *t, int x, int y, int w, int h, int focused)
+{
+    if (!focused || w <= 0 || h <= 0) return;
+    ui_gradient_round(x, y + 1, w, h - 2, 3,
+                      ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
+    ui_round_rect(x + 1, y + 2, 3, h - 4, 2, t->accent);
+}
+
 static uint32_t g_page_enter_ms;
+
+#define UI_CLIP_MAX 16
+
+typedef struct UiClip {
+    int x, y, w, h;
+} UiClip;
+
+static UiClip g_clips[UI_CLIP_MAX];
+static int g_clip_depth;
+static int g_clip_overflow;
+static const UiClip g_clip_full = { 0, 0, PORT_SCREEN_W, PORT_SCREEN_H };
+
+static UiClip clip_intersect(const UiClip *a, const UiClip *b)
+{
+    UiClip r;
+    int x0 = PF_MAXV(a->x, b->x);
+    int y0 = PF_MAXV(a->y, b->y);
+    int x1 = PF_MINV(a->x + a->w, b->x + b->w);
+    int y1 = PF_MINV(a->y + a->h, b->y + b->h);
+    r.x = x0;
+    r.y = y0;
+    r.w = x1 > x0 ? x1 - x0 : 0;
+    r.h = y1 > y0 ? y1 - y0 : 0;
+    return r;
+}
+
+static void clip_apply(const UiClip *c)
+{
+    port_clip(c->x, c->y, c->w, c->h);
+}
+
+void ui_clip_push(int x, int y, int w, int h)
+{
+    UiClip r;
+    UiClip nr;
+    if (g_clip_depth >= UI_CLIP_MAX) {
+        /* Keep the stack balanced even if a caller nests too deeply; the
+         * matching pop is a no-op. */
+        g_clip_overflow++;
+        return;
+    }
+    r = g_clip_depth > 0 ? g_clips[g_clip_depth - 1] : g_clip_full;
+    nr.x = x;
+    nr.y = y;
+    nr.w = w;
+    nr.h = h;
+    g_clips[g_clip_depth++] = clip_intersect(&r, &nr);
+    clip_apply(&g_clips[g_clip_depth - 1]);
+}
+
+void ui_clip_pop(void)
+{
+    if (g_clip_overflow > 0) {
+        g_clip_overflow--;
+        return;
+    }
+    if (g_clip_depth <= 0) return;
+    g_clip_depth--;
+    if (g_clip_depth > 0) clip_apply(&g_clips[g_clip_depth - 1]);
+    else port_clip_reset();
+}
 
 void ui_page_enter(void)
 {
     g_page_enter_ms = port_now_ms();
+    g_clip_depth = 0;
+    g_clip_overflow = 0;
+    port_clip_reset();
 }
 
 void ui_background(const Theme *t, int frame)
@@ -263,6 +349,40 @@ void ui_button(const Theme *t, int x, int y, int w, int h, const char *label,
     (void)enabled;
 }
 
+void ui_action(const Theme *t, int x, int y, int w, int h, const char *label,
+               int focused, int enabled, int on, uint16_t tone)
+{
+    uint16_t top = focused ? ui_mix(tone, 0xFFFF, 1, 5)
+                           : (on ? ui_mix(t->panel_hi, 0xFFFF, 1, 10)
+                                 : ui_mix(t->panel, 0xFFFF, 1, 10));
+    uint16_t bottom = focused ? tone : (on ? t->panel_hi : t->panel);
+    uint16_t fg = focused ? t->on_accent : (enabled ? t->text : t->text_faint);
+    char buf[80];
+    int tw;
+    if (focused) {
+        int pulse = ui_focus_pulse(40, 36);
+        port_rect_alpha(x - 2, y - 2, w + 4, h + 4, tone, (uint8_t)pulse);
+        port_rect_alpha(x - 1, y - 1, w + 2, h + 2, 0xFFFF,
+                        (uint8_t)(pulse / 3));
+    }
+    ui_round_rect(x, y, w, h, 3, focused ? t->selection : t->panel);
+    ui_gradient_round(x + 1, y + 1, w - 2, h - 2, 2, top, bottom);
+    port_rect(x + 3, y + 1, w - 6, 1, focused ? 0xFFFF : t->panel_hi);
+    text_ellipsize(buf, sizeof(buf), label ? label : "", w - 10, 1);
+    tw = text_width(buf, 1);
+    text_draw(x + (w - tw) / 2, y + (h - text_line_height(1)) / 2,
+              buf, 1, fg);
+}
+
+void ui_modal_frame(const Theme *t, int x, int y, int w, int h,
+                    const char *title)
+{
+    ui_dim(t);
+    ui_panel(t, x, y, w, h, t->bg_alt, t->accent);
+    if (title && title[0])
+        text_draw_center(x, y + 10, w, title, 1, t->accent);
+}
+
 void ui_badge(const Theme *t, int x, int y, const char *text, uint16_t fill,
               uint16_t fg)
 {
@@ -285,8 +405,11 @@ void ui_poster(const Theme *t, int slot, int x, int y, int w, int h,
         q.h = (int16_t)h;
         q.u0 = 0;
         q.v0 = 0;
-        q.u1 = 65535;
-        q.v1 = (uint16_t)(192 * 65536 / 256 - 1);
+        /* The artwork fills 128x192 of a 128x256 texture.  Stop half a texel
+         * short of the last artwork row/column so linear filtering never
+         * blends the zero padding into the edge. */
+        q.u1 = (uint16_t)(65536 - 65536 / (128 * 2));
+        q.v1 = (uint16_t)(192 * 65536 / 256 - 65536 / (256 * 2));
         q.color = 0xFFFF;
         q.alpha = 255;
         port_draw_quads(PORT_TEX_POSTER0 + slot, &q, 1);
@@ -410,13 +533,17 @@ void ui_error(const Theme *t, int x, int y, int w, int h, const char *title,
 void ui_scrollbar(const Theme *t, int x, int y, int h, int offset, int total,
                   int visible)
 {
-    int bar_h;
+    int bar_h, max_off, pos;
     if (total <= visible || h <= 4) return;
     bar_h = PF_MAXV(16, h * visible / total);
     if (bar_h > h) bar_h = h;
+    max_off = total - visible;
+    if (offset < 0) offset = 0;
+    else if (offset > max_off) offset = max_off;
+    pos = y + (h - bar_h) * offset / max_off;
+    if (pos + bar_h > y + h) pos = y + h - bar_h;
     ui_round_rect(x, y, 3, h, 1, t->bar_bg);
-    ui_round_rect(x, y + (h - bar_h) * offset / (total - visible), 3, bar_h, 1,
-                  t->bar_fg);
+    ui_round_rect(x, pos, 3, bar_h, 1, t->bar_fg);
 }
 
 void ui_toast(const Theme *t, const char *msg, int bad)

@@ -50,5 +50,7 @@ int  font_advance(uint32_t codepoint, int px);      /* rounded pixels */
 int  font_advance_q8(uint32_t codepoint, int px);   /* 8.8 fixed point */
 int  font_ascent(int px);                           /* baseline from line top */
 int  font_cache_full(void);
+/* Drops every cached glyph and the lookup hash; loaded faces stay. */
+void font_cache_trim(void);
 
 #endif
