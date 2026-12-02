@@ -24,7 +24,7 @@ individual variants only when you want part of a feature. Add notes inline.
 |---|---|---|---|
 | Music | `feature/music` | MUS-1 … MUS-10 | 🚧 |
 | Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
-| Global search | `feature/global-search` | DIS-1 | 🚧 |
+| Global search | `feature/global-search` | DIS-1 | 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
 | UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
 
@@ -129,7 +129,7 @@ video playback inside PPSSPP.
 
 ## 4. Discovery and library navigation
 
-- [X] **DIS-1 Global search** — Search all libraries, not just the open one. `M`, High — ☐
+- [X] **DIS-1 Global search** — Search all libraries, not just the open one. `M`, High — 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40))
   - [X] Search results grouped by type
   - [X] Recent searches
   - [X] Search from Home and from any page
