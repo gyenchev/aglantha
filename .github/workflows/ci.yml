@@ -41,7 +41,7 @@ jobs:
   psp:
     name: PSP build
     runs-on: ubuntu-latest
-    container: pspdev/pspdev:latest
+    container: pspdev/pspdev@sha256:1fdc89bbe6344f8e8f5ce1d624d9df6401bab719a65af8e746a67f146d269668
     steps:
       - uses: actions/checkout@v4
       - name: Install packages
