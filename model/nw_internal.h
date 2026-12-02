@@ -1,0 +1,241 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Private surface of the network worker.  Only the worker translation units
+ * (model/worker.c and model/nw_*.c) include this; UI code uses worker.h. */
+#ifndef MODEL_NW_INTERNAL_H
+#define MODEL_NW_INTERNAL_H
+
+#include "model/worker.h"
+#include "io/net.h"
+#include "jelly/api.h"
+#include "jelly/hls.h"
+#include "jelly/playback_cache.h"
+#include "jelly/videostream.h"
+#include "model/poster_cache.h"
+#include "model/settings.h"
+#include "port/port.h"
+#include "vpn/vpn.h"
+
+#define NW_JOB_MAX 32
+#define NW_REPORT_EVENTS 16
+#define NW_IMAGE_EVENTS 32
+#define NW_MARK_EVENTS 8
+#define NW_ERROR_EVENTS 8
+#define NW_IMG_BUF_CAP (512 * 1024)
+#define NW_TEXT_CAP (192 * 1024)
+#define NW_PLIST_CAP (512 * 1024)
+#define NW_AUDIO_CAP (512 * 1024)
+#define NW_SEG_CAP (1024 * 1024)
+#define NW_VIDEO_CAP_MAX (4 * 1024 * 1024)
+#define NW_VIDEO_CAP_MID (3 * 1024 * 1024)
+#define NW_VIDEO_CAP_MIN (2560 * 1024)
+#define NW_STREAM_TARGET_MS 30000
+#define NW_STREAM_START_MS  3000
+#define NW_SEGMENT_RETRY_MS 250
+#define NW_SUBTEXT_CAP (256 * 1024)
+
+#define NJ_AUTH NW_JOB_AUTH
+#define NJ_HOME NW_JOB_HOME
+#define NJ_LIST NW_JOB_LIST
+#define NJ_DETAIL NW_JOB_DETAIL
+#define NJ_IMAGE NW_JOB_IMAGE
+#define NJ_MARK_PLAYED NW_JOB_MARK_PLAYED
+#define NJ_MARK_FAV NW_JOB_MARK_FAV
+#define NJ_CLEAR_CACHE NW_JOB_CLEAR_CACHE
+#define NJ_VPN NW_JOB_VPN
+#define NJ_VPN_TEST NW_JOB_VPN_TEST
+#define NJ_PLAY_NEXT NW_JOB_PLAY_NEXT
+#define NJ_PLAYBACK NW_JOB_PLAYBACK
+#define NJ_SUBTITLE NW_JOB_SUBTITLE
+#define NJ_STREAM NW_JOB_STREAM
+#define NJ_REPORT NW_JOB_REPORT
+#define NJ_PING NW_JOB_PING
+#define NJ_BROWSE NW_JOB_BROWSE
+
+typedef struct NetJob {
+    int  kind;
+    int  req;
+    int  start, limit, sort, filter, flags;
+    int  slot, value, recursive;
+    int  backdrop;
+    int  item_type;
+    int  bitrate;
+    int  audio_index, sub_index;
+    long long ticks;
+    char id[PF_ID_MAX];
+    char parent[PF_ID_MAX];
+    char tag[24];
+    char include[64];
+    char search[64];
+    char url[1200];
+    PfPlaybackReport report;
+} NetJob;
+
+struct NetWorker {
+    PortMutex *lock;
+    PortSema  *wake;
+    PortThread *thread;
+    int        running;
+    volatile int stop;          /* pf_atomic_*: UI asks the worker to exit */
+    Settings   pending_config;
+    int        config_pending;
+    int        pending_clear_auth;
+
+    NetJob jobs[NW_JOB_MAX];
+    int    job_head, job_count;
+    PfPlaybackReport reports[NW_REPORT_EVENTS];
+    int    report_head, report_tail, report_count;
+    uint32_t report_last_seq;
+    uint32_t ping_log_ms;
+
+    int buffer_mode;
+    int cache_mb;
+    PfPlaybackCache cache_store;
+    int cache_active;
+    long long cache_base_ticks;
+    long long cache_start_ticks;
+    long long cache_end_ticks;
+    uint32_t cache_used_bytes;
+    /* pf_atomic_*: release-stored after cache_seek_req_id/ticks are published,
+     * acquire-loaded by the worker, which then reads the id/ticks under lock. */
+    volatile int cache_seek_req;
+    int cache_seek_req_id;
+    long long cache_seek_ticks;
+
+    ApiCtx api;
+    PfConnConfig conn;
+    PosterCache *cache;
+    char cache_path[320];
+
+    uint16_t *poster_bank;
+    uint16_t *backdrop_bank;
+    uint16_t *img565;
+    uint8_t  *imgbuf;
+    volatile int browse_paused;     /* pf_atomic_*: player owns the scratch banks */
+
+    int home_ready, home_req;
+    HomeData home;
+    int list_ready, list_req;
+    ListData list;
+    int play_next_ready;
+    NwItemEvent play_next;
+    int playback_ready;
+    NwPlaybackEvent playback;
+    int subtitle_ready;
+    NwSubtitleEvent subtitle;
+    char *subtext;
+    size_t subtext_cap;
+    int video_ready;
+    NwVideoEvent video;
+    uint8_t *psmf;
+    uint32_t psmf_cap, psmf_len;
+    long long stream_start_ticks;
+    uint8_t *seg;
+    uint8_t *fseg;          /* feeder scratch, separate from the network one */
+    uint8_t *text;
+    uint8_t *plist;
+    size_t   plist_cap;
+    uint8_t *abuf;
+    size_t   abuf_cap;
+    int stream_stage;       /* 0 playlist/init, 1 segments, 2 done, -1 error */
+    int stream_ms;
+    int stream_target;
+    char stream_err[API_ERR_MAX];
+    volatile int stream_abort;      /* pf_atomic_*: player closed the stream */
+    int detail_ready, detail_req;
+    ItemDetail detail;
+
+    NwImageEvent images[NW_IMAGE_EVENTS];
+    int image_head, image_tail, image_count;
+    NwMarkEvent marks[NW_MARK_EVENTS];
+    int mark_head, mark_tail, mark_count;
+    NwError errs[NW_ERROR_EVENTS];
+    int err_head, err_tail, err_count;
+    NwSessionEvent session;
+    int session_ready;
+    NwVpnTestEvent vpn_test;
+    int vpn_test_ready;
+
+    int jobs_done;
+    uint32_t last_put_ms;
+    uint32_t last_flush_ms;
+
+    int vpn_enabled;
+    int vpn_active;
+    int vpn_retry;
+    char vpn_config_path[200];
+    char vpn_last_path[200];
+    char vpn_state[24];
+    char vpn_error[160];
+    WgStats vpn_stats;
+    uint32_t vpn_sample_ms;
+    uint64_t vpn_sample_rx, vpn_sample_tx;
+    uint32_t vpn_rx_rate[NW_VPN_RATE_SAMPLES];
+    uint32_t vpn_tx_rate[NW_VPN_RATE_SAMPLES];
+    int vpn_rate_head;
+    int vpn_rate_count;
+};
+
+/* Cross-translation-unit internals.  None of this leaves model/: the public
+ * API stays in worker.h. */
+
+/* worker.c */
+int  nw_path_join_checked(char *dst, size_t cap, const char *dir,
+                          const char *name);
+void nw_auth_cb(void *ud, ApiCtx *ctx);
+
+/* nw_stream.c / nw_stream_fetch.c */
+int  nw_job_cancelled(NetWorker *w);
+void nw_stream_stage(NetWorker *w, int stage, int ms, const char *err);
+void nw_stream_fail(NetWorker *w, int req, const char *err);
+PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
+                                PfHlsWindow *win, char *arena, size_t cap,
+                                int skip_index, int skip_ms,
+                                uint32_t deadline_ms,
+                                char *err, size_t errcap);
+PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
+                                 const char *url, size_t *len,
+                                 uint32_t deadline_ms,
+                                 char *err, size_t errcap);
+void nw_job_stream(NetWorker *w, NetJob *j);
+
+/* nw_queue.c */
+void nw_enqueue(NetWorker *w, const NetJob *job);
+int  nw_take_pending_subtitle(NetWorker *w, NetJob *out);
+
+/* nw_jobs.c */
+void nw_job_auth(NetWorker *w, NetJob *j);
+void nw_job_home(NetWorker *w, NetJob *j);
+void nw_job_list(NetWorker *w, NetJob *j);
+void nw_job_detail(NetWorker *w, NetJob *j);
+void nw_job_play_next(NetWorker *w, NetJob *j);
+void nw_job_playback(NetWorker *w, NetJob *j);
+void nw_job_subtitle(NetWorker *w, NetJob *j);
+void nw_job_mark(NetWorker *w, NetJob *j);
+void nw_job_ping(NetWorker *w);
+
+/* nw_image.c */
+void nw_job_image(NetWorker *w, NetJob *j);
+void nw_job_browse(NetWorker *w);
+
+/* nw_results.c */
+void nw_post_error(NetWorker *w, int req, int kind, const char *msg);
+void nw_post_image(NetWorker *w, int req, int slot, int ok, const char *id,
+                   int backdrop);
+void nw_post_mark(NetWorker *w, int req, const char *id, int favorite,
+                  int value, int ok, const char *err);
+void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
+                      size_t len, const char *err);
+
+/* nw_report.c */
+void nw_drain_reports(NetWorker *w);
+
+/* nw_vpn.c */
+void nw_job_vpn_test(NetWorker *w, NetJob *j);
+int  nw_vpn_sync(NetWorker *w, char *err, size_t errcap);
+void nw_vpn_maintain(void);
+void nw_vpn_refresh_stats(NetWorker *w);
+
+static inline void nw_lock(NetWorker *w) { port_mutex_lock(w->lock); }
+static inline void nw_unlock(NetWorker *w) { port_mutex_unlock(w->lock); }
+
+#endif

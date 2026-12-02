@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "model/nw_internal.h"
+#include "io/net.h"
+#include "io/http.h"
+#include "vpn/vpn.h"
+#include "jelly/image.h"
+#include "jelly/hls.h"
+#include "jelly/mp4.h"
+#include "jelly/videostream.h"
+#include "jelly/audiostream.h"
+#include "jelly/playback_cache.h"
+#include "base/mem.h"
+#include "base/log.h"
+#include "port/port.h"
+
+static int stream_error_is_transient(PfResult r)
+{
+    return r == PF_E_NET || r == PF_E_TIMEOUT || r == PF_E_BUSY;
+}
+
+/* Fetches one segment while riding out Wi-Fi and VPN outages.  The ring keeps
+ * playing what is already buffered; if it drains the decoder simply waits
+ * here.  Returns PF_E_CANCEL when the user left, PF_E_NOTFOUND so the caller
+ * can refresh the playlist, or a real error when recovery is impossible. */
+/* Fetches a bounded window, riding out Wi-Fi/VPN outages.  A playlist refill
+ * can take a few seconds for a long film, so it needs the same protection as
+ * a segment fetch. */
+PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
+                                PfHlsWindow *win, char *arena, size_t cap,
+                                int skip_index, int skip_ms,
+                                uint32_t deadline_ms,
+                                char *err, size_t errcap)
+{
+    int announced = 0;
+    uint32_t began = port_now_ms();
+    for (;;) {
+        PfResult r;
+        PortNetState ns;
+
+        if (nw_job_cancelled(w)) return PF_E_CANCEL;
+        if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
+            return PF_E_TIMEOUT;
+        ns = port_net_state();
+        if (vpn_started() && ns == PORT_NET_CONNECTED)
+            vpn_maintenance();
+        if (ns != PORT_NET_CONNECTED) {
+            if (!announced) {
+                pf_logf("stream: playlist paused, Wi-Fi %s",
+                        ns == PORT_NET_CONNECTING ? "reconnecting" : "is down");
+                announced = 1;
+            }
+            nw_stream_stage(w, 0, 0, "Waiting for Wi-Fi");
+        } else {
+            /* A retry must not append to a partially read window. */
+            pf_hls_window_init(win, arena, cap, skip_index, skip_ms);
+            r = api_fetch_playlist_window(&w->api, url, win, err, errcap);
+            if (r == PF_OK || r == PF_E_NOTFOUND) {
+                if (r == PF_OK && announced)
+                    pf_logf("stream: playlist fetch resumed");
+                return r;
+            }
+            if (!stream_error_is_transient(r)) return r;
+            if (!announced) {
+                pf_logf("stream: playlist paused: %s",
+                        err[0] ? err : pf_result_str(r));
+                announced = 1;
+            }
+            nw_stream_stage(w, 0, 0,
+                            w->vpn_enabled && !vpn_up() ? "Reconnecting VPN"
+                                                        : "Waiting for network");
+        }
+        port_wait_hook();
+        port_sleep_ms(NW_SEGMENT_RETRY_MS);
+    }
+}
+
+PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
+                                 const char *url, size_t *len,
+                                 uint32_t deadline_ms,
+                                 char *err, size_t errcap)
+{
+    int announced = 0;
+    uint32_t began = port_now_ms();
+    for (;;) {
+        PfResult r;
+        PortNetState ns;
+        int buffered = stream ? (int)pf_vstream_buffered_ms(stream) : 0;
+
+        if (nw_job_cancelled(w)) return PF_E_CANCEL;
+        if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
+            return PF_E_TIMEOUT;
+        ns = port_net_state();
+        /* Keep WireGuard's own retries alive while we wait; this job owns the
+         * worker thread, so the main worker loop cannot tick it. */
+        if (vpn_started() && ns == PORT_NET_CONNECTED)
+            vpn_maintenance();
+        if (ns != PORT_NET_CONNECTED) {
+            if (!announced) {
+                pf_logf("stream: paused, Wi-Fi %s",
+                        ns == PORT_NET_CONNECTING ? "reconnecting" : "is down");
+                announced = 1;
+            }
+            nw_stream_stage(w, 0, buffered, "Waiting for Wi-Fi");
+        } else {
+            r = api_fetch_path(&w->api, url, w->seg, NW_SEG_CAP, len, err,
+                               errcap);
+            if (r == PF_OK) {
+                if (announced) {
+                    pf_logf("stream: segment fetch resumed");
+                    pf_log_flush();
+                }
+                return r;
+            }
+            if (!stream_error_is_transient(r)) return r;
+            if (!announced) {
+                pf_logf("stream: paused: %s", err[0] ? err : pf_result_str(r));
+                announced = 1;
+            }
+            /* A VPN drop keeps Wi-Fi connected; retrying the fetch performs a
+             * fresh WireGuard handshake inside vpn_tcp_connect(). */
+            nw_stream_stage(w, 0, buffered,
+                            w->vpn_enabled && !vpn_up() ? "Reconnecting VPN"
+                                                        : "Waiting for network");
+        }
+        port_wait_hook();
+        port_sleep_ms(NW_SEGMENT_RETRY_MS);
+    }
+}
