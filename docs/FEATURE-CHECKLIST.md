@@ -23,7 +23,7 @@ individual variants only when you want part of a feature. Add notes inline.
 | PR | Branch | Scope | Status |
 |---|---|---|---|
 | Music | `feature/music` | MUS-1 … MUS-10 | 🚧 ([#41](https://github.com/gyenchev/aglantha/pull/41)) |
-| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
+| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
 | Global search | `feature/global-search` | DIS-1 | 🚧 ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
 | UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
@@ -95,20 +95,20 @@ video playback inside PPSSPP.
 
 ## 3. Playback and player
 
-- [X] **PLY-1 Autoplay next episode** — Wire up the existing dead `autoplay_next` setting. `S`, High — ☐
+- [X] **PLY-1 Autoplay next episode** — Wire up the existing dead `autoplay_next` setting. `S`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
   - [X] Auto-start the next episode at the end
   - [X] "Next episode in N" countdown overlay with cancel
-- [X] **PLY-2 Skip intro** — Use Jellyfin `MediaSegments` to offer a Skip Intro button. `M`, High — ☐
-- [X] **PLY-3 Skip credits** — Same for end credits; optionally jump to next episode. `M`, Med — ☐
-- [X] **PLY-4 Chapters** — Parse the already-requested `Chapters` field. `S`, High — ☐
+- [X] **PLY-2 Skip intro** — Use Jellyfin `MediaSegments` to offer a Skip Intro button. `M`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-3 Skip credits** — Same for end credits; optionally jump to next episode. `M`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-4 Chapters** — Parse the already-requested `Chapters` field. `S`, High — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
   - [X] Chapter list in the OSD
   - [X] Chapter markers on the seek rail
   - [X] Previous/next chapter buttons
-- [X] **PLY-5 Trickplay thumbnails** — Show preview images while seeking. `L`, Med — ☐
+- [X] **PLY-5 Trickplay thumbnails** — Show preview images while seeking. `L`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) (PSP previews need small trickplay tiles)
   - [X] Fetch trickplay tiles from the server
   - [X] Decode/resize one preview per seek step
   - [X] Cache trickplay tiles on the Memory Stick
-- [X] **PLY-6 Playback speed** — 0.5×–2× with pitch correction. `M`, Low — ☐
+- [X] **PLY-6 Playback speed** — 0.5×–2× with pitch correction. `M`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42)) (stored/shown; Media Engine stays 1.0x)
 - [ ] **PLY-7 A-B repeat** — Set and clear an A-B loop. `S`, Low
 - [ ] **PLY-8 Aspect / zoom / fit modes** — Fit, fill, stretch, 4:3, 16:9, zoom. `S`, Med
 - [ ] **PLY-9 Audio delay** — Positive/negative delay for out-of-sync audio. `S`, Low
@@ -116,16 +116,16 @@ video playback inside PPSSPP.
   - [ ] Search by item/language
   - [ ] Download and attach a subtitle
   - [ ] Upload a local subtitle file (from Memory Stick)
-- [X] **PLY-11 Per-track subtitle settings** — Remember delay/size per language or track. `S`, Low — ☐
-- [X] **PLY-12 Richer ASS styling** — Read more than colours from the SRT/ASS conversion. `M`, Low — ☐
-- [X] **PLY-13 Resume prompt** — "Continue from MM:SS / Start over" for every item type. `S`, Med — ☐
-- [X] **PLY-14 Better error recovery** — Auto-retry a failed segment/request before showing an error. `S`, Med — ☐
+- [X] **PLY-11 Per-track subtitle settings** — Remember delay/size per language or track. `S`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-12 Richer ASS styling** — Read more than colours from the SRT/ASS conversion. `M`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-13 Resume prompt** — "Continue from MM:SS / Start over" for every item type. `S`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-14 Better error recovery** — Auto-retry a failed segment/request before showing an error. `S`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [ ] **PLY-15 Sleep timer** — Stop playback after a chosen time. `S`, Low
-- [X] **PLY-16 Playback info sheet** — Full media source, stream, and transcode details. `S`, Low — ☐
+- [X] **PLY-16 Playback info sheet** — Full media source, stream, and transcode details. `S`, Low — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [ ] **PLY-17 Quality presets** — Named presets (Data saver / Balanced / Best) on top of the bitrate slider. `S`, Low
 - [ ] **PLY-18 Resolution/fps caps** — Offer 368×208 and 480×272, plus fps caps. `S`, Low
-- [X] **PLY-19 Direct-play improvements** — Try direct play for more H.264/AAC MP4 variants. `M`, Med — ☐
-- [X] **PLY-20 Adaptive bitrate** — Lower quality automatically when the link stalls. `L`, Med — ☐
+- [X] **PLY-19 Direct-play improvements** — Try direct play for more H.264/AAC MP4 variants. `M`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-20 Adaptive bitrate** — Lower quality automatically when the link stalls. `L`, Med — 🚧 ([#42](https://github.com/gyenchev/aglantha/pull/42))
 
 ## 4. Discovery and library navigation
 
