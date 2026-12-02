@@ -22,10 +22,10 @@ static void test_secret(void)
     size_t len = 0;
     int fd;
 
-    pf_strlcpy(path, "build/test-data/secret/settings.txt", sizeof(path));
-    port_fs_mkdir("build/test-data/secret");
+    pf_strlcpy(path, test_path("secret/settings.txt"), sizeof(path));
+    port_fs_mkdir(test_path("secret"));
     pf_secret_path(path, secpath, sizeof(secpath));
-    CHECK_STR(secpath, "build/test-data/secret/settings.txt.secrets");
+    CHECK_STR(secpath, test_path("secret/settings.txt.secrets"));
     setenv("AGLANTHA_HW_ID", "unit-console-1", 1);
     port_fs_remove(secpath);
 

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Style for aglantha's first-party C sources: 4 spaces, 80 columns.
+BasedOnStyle: LLVM
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 80
+
+BreakBeforeBraces: Attach
+IndentCaseLabels: false
+
+PointerAlignment: Right
+DerivePointerAlignment: false
+
+# Existing includes are grouped by hand; do not reorder them.
+SortIncludes: false
+IncludeBlocks: Preserve
+
+# The tree uses compact single-statement blocks in a few places.
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: true
+AllowShortLoopsOnASingleLine: true

@@ -1,5 +1,19 @@
 # Development notes
 
+## Host checks
+
+```sh
+make test          # host unit and fake-server tests
+make test-asan     # the same tests with AddressSanitizer and UBSan
+make strict        # first-party C99 warning sweep; STRICT_WERROR=1 to fail
+make analyze       # GCC -fanalyzer (skipped with clang)
+make format-check  # clang-format --dry-run; skipped if not installed
+make check         # strict test test-asan format-check
+```
+
+Objects are kept per configuration under `build/host/obj`, `build/asan/obj`
+and `build/psp/obj`.
+
 ## Host simulator
 
 ```sh
@@ -175,9 +189,10 @@ WG_LOCAL_CONFIG=/tmp/wg-local.conf ./build/aglantha-tests wg
 
 The test proves the handshake, transport encryption, keepalive, lwIP TCP, and
 HTTP path without a server. For the real server, set `WIREGUARD_CONFIG` to a
-real `.conf` and run the same group; it fetches `/System/Info/Public` from the
-Jellyfin instance in `.jellyfin`. This test is skipped when the variable is
-unset. The endpoint in an exported config must be current.
+real `.conf` and `AGLANTHA_RUN_INTEGRATION=1`, then run the same group; it
+fetches `/System/Info/Public` from the Jellyfin instance in `.jellyfin`. Both
+tests are skipped when their variables are unset. The endpoint in an exported
+config must be current.
 
 ## Capturing the PSP frame
 
@@ -233,16 +248,18 @@ maps them to U+E000..U+E00B.
 - never log tokens, passwords or full URLs with them
 - the worker publishes bounded sample rings; only the PSP port touches
   `sceMpeg`/`sceAudio`, and only from the player's decode threads
-- run `make test` after changes; integration skips cleanly without credentials
+- run `make test` after changes; integration skips cleanly unless
+  `AGLANTHA_RUN_INTEGRATION=1`
 - never commit `.jellyfin`, `run/`, logs, caches, `EBOOT.PBP` or build output
 
 ## Integration test device
 
-The optional integration test (`test_integration`) signs in to whatever
+The optional integration test (`test_integration`) is skipped unless
+`AGLANTHA_RUN_INTEGRATION=1` is set.  When enabled it signs in to whatever
 `JELLYFIN_HOST` / `run/jellyfin.txt` points at.  It uses the fixed device id
 `aglantha-integration` so repeated runs update one Jellyfin device entry instead
-of adding a new one for every `make test`.  It is read-only apart from that
-session; revoke or delete the device in Jellyfin's dashboard when done.
+of adding a new one for every run.  It is read-only apart from that session;
+revoke or delete the device in Jellyfin's dashboard when done.
 
 ## Daily releases (GitHub Actions)
 

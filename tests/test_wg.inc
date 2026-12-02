@@ -243,8 +243,13 @@ static void test_wg(void)
     }
     {
         const char *path = getenv("WIREGUARD_CONFIG");
+        const char *enabled = getenv("AGLANTHA_RUN_INTEGRATION");
         PfConnConfig jf;
         int found = 0;
+        if (!enabled || strcmp(enabled, "1") != 0) {
+            printf("wireguard: skipped real tunnel (set AGLANTHA_RUN_INTEGRATION=1)\n");
+            return;
+        }
         if (!path || !*path) {
             printf("wireguard: skipped real tunnel (WIREGUARD_CONFIG not set)\n");
             return;
@@ -258,7 +263,7 @@ static void test_wg(void)
             char ring[2048];
             PfHttpResult hr;
             static uint8_t body[8192];
-            pf_log_init("build/test-data/wg.log", 1);
+            pf_log_init(test_path("wg.log"), 1);
             if (vpn_start(path, err, sizeof(err)) != PF_OK) {
                 fprintf(stderr, "vpn_start: %s\n", err);
                 CHECK(0);

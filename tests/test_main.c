@@ -11,11 +11,25 @@
 #include "view/font.h"
 
 #include <stdlib.h>
+#include <unistd.h>
+
+static char g_test_data_dir[128];
 
 static int g_failures;
 static int g_checks;
 static const char *g_current;
 static int g_filter;
+
+/* Every run gets its own data directory so concurrent test binaries do not
+ * share cache packs, settings or the fake server's logs. */
+static const char *test_path(const char *name)
+{
+    static char paths[16][320];
+    static unsigned next;
+    char *out = paths[next++ % PF_ARRAY_LEN(paths)];
+    snprintf(out, sizeof(paths[0]), "%s/%s", g_test_data_dir, name);
+    return out;
+}
 
 #define TEST(name) static void name(void)
 #define CHECK(cond) check_impl((cond), #cond, __FILE__, __LINE__)
@@ -93,7 +107,9 @@ int main(int argc, char **argv)
     size_t i;
     unsigned passed = 0;
     if (argc > 1) g_filter = 1;
-    setenv("AGLANTHA_DATA", "build/test-data", 1);
+    snprintf(g_test_data_dir, sizeof(g_test_data_dir), "build/test-data-%ld",
+             (long)getpid());
+    setenv("AGLANTHA_DATA", g_test_data_dir, 1);
     if (port_init() != PF_OK) {
         fprintf(stderr, "port_init failed\n");
         return 2;

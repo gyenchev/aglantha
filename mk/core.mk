@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Single source list shared by the host and PSP builds.
+#
+# Paths are relative to the repository root.  The PSP Makefile prefixes them
+# with ../ when compiling.
+
+# Portable first-party code used by both the host and the PSP.
+PORTABLE_SRC := \
+	base/util.c base/mem.c base/arena.c base/json.c base/log.c base/prefs.c \
+	base/config.c base/secret.c \
+	io/http.c io/net.c \
+	vpn/blake2s.c vpn/wg_crypto.c vpn/wg_config.c vpn/wg.c vpn/vpn_net.c \
+	jelly/api.c jelly/parse.c jelly/image.c jelly/playback.c \
+	jelly/playback_cache.c jelly/mp4.c jelly/hls.c jelly/videostream.c \
+	jelly/audiostream.c jelly/subtitle.c \
+	model/item.c model/settings.c model/poster_cache.c model/worker.c \
+	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
+	view/icon_data.c \
+	page/page_home.c page/page_library.c page/page_detail.c \
+	page/page_player.c page/page_settings.c page/page_connect.c \
+	page/page_diag.c page/page_vpn.c \
+	app/app.c
+
+THIRD_PARTY_SRC := \
+	third_party/lwip/src/core/init.c third_party/lwip/src/core/def.c \
+	third_party/lwip/src/core/dns.c third_party/lwip/src/core/inet_chksum.c \
+	third_party/lwip/src/core/ip.c third_party/lwip/src/core/mem.c \
+	third_party/lwip/src/core/memp.c third_party/lwip/src/core/netif.c \
+	third_party/lwip/src/core/pbuf.c third_party/lwip/src/core/stats.c \
+	third_party/lwip/src/core/sys.c third_party/lwip/src/core/tcp.c \
+	third_party/lwip/src/core/tcp_in.c third_party/lwip/src/core/tcp_out.c \
+	third_party/lwip/src/core/timeouts.c third_party/lwip/src/core/udp.c \
+	third_party/lwip/src/core/ipv4/ip4.c \
+	third_party/lwip/src/core/ipv4/ip4_addr.c \
+	third_party/lwip/src/core/ipv4/ip4_frag.c \
+	third_party/lwip/src/core/ipv4/icmp.c \
+	third_party/monocypher/monocypher.c
+
+# The PSMF muxer is only exercised by the host tests; the PSP uses sceMpeg.
+TEST_ONLY_SRC := jelly/psmf.c
+
+PLATFORM_SRC_HOST := port/host_port.c
+PLATFORM_SRC_PSP  := port/psp_port.c

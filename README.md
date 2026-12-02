@@ -63,9 +63,16 @@ faces and pick one in Settings → System → Font.
 
 ```sh
 make test        # host unit + fake-server tests (real-server part is optional)
+make test-asan   # same tests under AddressSanitizer and UBSan
+make strict      # first-party sources with the full warning set
+make check       # strict + test + test-asan (+ format-check with clang-format)
 make sim         # host simulator: build/aglantha-sim
 make psp         # PSP build: psp/EBOOT.PBP + build/aglantha-psp.zip
 ```
+
+`make strict` prints the warning count but only fails on real errors (or when
+`STRICT_WERROR=1`). The optional integration test talks to a real server only
+when `AGLANTHA_RUN_INTEGRATION=1` is set.
 
 ## Releases
 

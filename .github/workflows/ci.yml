@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host tests and checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 pkg-config \
+            libfreetype-dev libjpeg-dev zlib1g-dev
+      - name: make check
+        env:
+          # Existing sources are not clang-formatted yet (Phase 2).
+          CHECK_FORMAT: 0
+        run: make check
+
+  sanitizers:
+    name: AddressSanitizer and UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 pkg-config \
+            libfreetype-dev libjpeg-dev zlib1g-dev
+      - name: make test-asan
+        run: make test-asan
+
+  psp:
+    name: PSP build
+    runs-on: ubuntu-latest
+    container: pspdev/pspdev:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packages
+        run: apk add --no-cache make zip
+      - name: Build EBOOT and zip
+        run: |
+          export PATH="/usr/local/pspdev/bin:$PATH"
+          make psp
+          test -s psp/EBOOT.PBP
+          test -s build/aglantha-psp.zip
+      - name: Upload PSP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aglantha-psp
+          path: |
+            psp/EBOOT.PBP
+            build/aglantha-psp.zip
+          if-no-files-found: error

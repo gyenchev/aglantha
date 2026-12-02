@@ -123,7 +123,7 @@ static void test_util(void)
 
 static void test_log(void)
 {
-    const char *path = "build/test-data/log-test.log";
+    const char *path = test_path("log-test.log");
     char ring[2048];
     char body[4096];
     size_t len = 0;
@@ -493,11 +493,12 @@ static void test_streams(void)
 static void test_playback_cache(void)
 {
     PfPlaybackCache c;
-    char path[300] = "build/test-data/playback-cache-test.pak";
+    char path[300];
     char out[64];
     size_t len = 0;
     const char a[] = "AAAA";
     const char b[] = "BBBBBB";
+    pf_strlcpy(path, test_path("playback-cache-test.pak"), sizeof(path));
     port_fs_remove(path);
     CHECK_INT(pf_cache_open(&c, path, 1024 * 1024, "init", 4), 1);
     CHECK_INT(c.fd, -1);
@@ -565,7 +566,7 @@ static void test_playback_cache(void)
 static void test_settings(void)
 {
     Settings s, t;
-    const char *path = "build/test-data/settings-test.txt";
+    const char *path = test_path("settings-test.txt");
     settings_defaults(&s);
     settings_ensure_device_id(&s);
     CHECK(strlen(s.device_id) > 0);
@@ -819,7 +820,7 @@ static void test_json(void)
 static void test_prefs(void)
 {
     PfPrefs p, q;
-    const char *path = "build/test-data/prefs-test.txt";
+    const char *path = test_path("prefs-test.txt");
     pf_prefs_clear(&p);
     pf_prefs_set(&p, "alpha", "one");
     pf_prefs_set(&p, "beta", "two = with equals");
@@ -831,7 +832,7 @@ static void test_prefs(void)
     CHECK_STR(pf_prefs_get(&q, "beta", ""), "two = with equals");
     CHECK_INT(pf_prefs_get_int(&q, "gamma", 0), 42);
     CHECK_STR(pf_prefs_get(&q, "missing", "default"), "default");
-    CHECK_INT(pf_prefs_save(&q, "build/test-data/no/such/dir/x.txt"), PF_E_IO);
+    CHECK_INT(pf_prefs_save(&q, test_path("no/such/dir/x.txt")), PF_E_IO);
 
     {
         PfPrefs z;
@@ -889,7 +890,7 @@ static void test_config(void)
 static void test_connfile(void)
 {
     PfConnConfig c;
-    const char *path = "build/test-data/jellyfin-test.txt";
+    const char *path = test_path("jellyfin-test.txt");
     const char *text =
         "# test\n"
         "host=192.168.7.7\n"
@@ -906,7 +907,7 @@ static void test_connfile(void)
     CHECK_STR(c.user, "alice");
     CHECK_STR(c.password, "s3cret");
     CHECK_STR(c.device_name, "Test PSP");
-    CHECK_INT(pf_conn_load_file(&c, "build/test-data/missing.txt", &found), PF_E_NOTFOUND);
+    CHECK_INT(pf_conn_load_file(&c, test_path("missing.txt"), &found), PF_E_NOTFOUND);
     CHECK_INT(found, 0);
 
     {
@@ -1020,7 +1021,7 @@ static void test_profile(void)
 
 static void test_cache(void)
 {
-    const char *path = "build/test-data/cache-test.pak";
+    const char *path = test_path("cache-test.pak");
     PosterCache *c;
     static uint16_t pix[128 * 192];
     static uint16_t out[128 * 192];
@@ -1119,7 +1120,7 @@ static void test_cache(void)
     }
     /* A compaction setup failure must leave the original offsets usable. */
     {
-        const char *fail_path = "build/test-data/cache-compact-fail.pak";
+        const char *fail_path = test_path("cache-compact-fail.pak");
         char backup[96];
         char k[PF_CACHE_KEY_MAX];
         int n;
@@ -1165,7 +1166,7 @@ static void test_cache(void)
     }
     /* A full cache stops accepting new entries rather than evicting old ones. */
     {
-        const char *cap_path = "build/test-data/cache-cap-test.pak";
+        const char *cap_path = test_path("cache-cap-test.pak");
         char k[PF_CACHE_KEY_MAX];
         int n;
         int inserted = 0;
@@ -1218,7 +1219,7 @@ static void test_cache(void)
     poster_cache_close(c);
     /* A malformed pack is preserved for diagnosis until the user clears it. */
     {
-        const char *bad_path = "build/test-data/cache-corrupt-header.pak";
+        const char *bad_path = test_path("cache-corrupt-header.pak");
         uint32_t before = 0, after = 0;
         int fd;
         port_fs_remove(bad_path);
