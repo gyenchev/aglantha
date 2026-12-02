@@ -274,6 +274,48 @@ static void test_api(void)
     CHECK_INT(list.count, 1);
     CHECK_STR(list.items[0].name, "Season 1");
 
+    /* Global search spans both libraries and returns full items. */
+    {
+        SearchData sr;
+        int i, groups_ok = 1, prev_group = -1;
+        err[0] = 0;
+        CHECK_INT(api_search(&ctx, "night", NULL, 0, PF_SEARCH_ITEMS, &sr, err,
+                             sizeof(err)), PF_OK);
+        CHECK_INT(sr.total, 20);
+        CHECK_INT(sr.count, PF_SEARCH_ITEMS);
+        CHECK_INT(sr.start, 0);
+        for (i = 0; i < sr.count; i++) {
+            int g = item_search_group(sr.items[i].type);
+            CHECK(g >= 0);
+            if (g < prev_group) groups_ok = 0;
+            prev_group = g;
+        }
+        CHECK_INT(groups_ok, 1);
+        CHECK_STR(sr.items[0].name, "Night Bus");   /* Movies first */
+        CHECK_INT(sr.items[0].type, PF_ITEM_MOVIE);
+
+        err[0] = 0;
+        CHECK_INT(api_search(&ctx, "night", NULL, PF_SEARCH_ITEMS,
+                             PF_SEARCH_ITEMS, &sr, err, sizeof(err)), PF_OK);
+        CHECK_INT(sr.count, 4);
+        CHECK_INT(sr.start, PF_SEARCH_ITEMS);
+
+        /* Scoping keeps the old per-library search semantics. */
+        err[0] = 0;
+        CHECK_INT(api_search(&ctx, "night", "lib-movies", 0, PF_SEARCH_ITEMS,
+                             &sr, err, sizeof(err)), PF_OK);
+        CHECK(sr.total >= 9);
+        CHECK(sr.count > 0);
+        for (i = 0; i < sr.count; i++)
+            CHECK_INT(sr.items[i].type, PF_ITEM_MOVIE);
+
+        err[0] = 0;
+        CHECK_INT(api_search(&ctx, "no-such-title", NULL, 0, PF_SEARCH_ITEMS,
+                             &sr, err, sizeof(err)), PF_OK);
+        CHECK_INT(sr.count, 0);
+        CHECK_INT(sr.total, 0);
+    }
+
     /* Play next: the series next-up episode, or the season's first unwatched. */
     err[0] = 0;
     {
@@ -488,6 +530,25 @@ static void test_worker(void)
     }
     CHECK_INT(got, 1);
     CHECK_INT(home.library_count, 2);
+
+    /* The worker searches across libraries and reports stale request ids. */
+    {
+        SearchData sr;
+        int search_req = ++req;
+        int got_req = 0;
+        int search_got = 0;
+        memset(&sr, 0, sizeof(sr));
+        nw_request_search(w, search_req, "night", "", 0, PF_SEARCH_ITEMS);
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_search(w, &got_req, &sr)) { search_got = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(search_got, 1);
+        CHECK_INT(got_req, search_req);
+        CHECK_INT(sr.total, 20);
+        CHECK_INT(sr.count, PF_SEARCH_ITEMS);
+        CHECK_STR(sr.items[0].name, "Night Bus");
+    }
 
     /* Local subtitle fetch: a text track comes back as SRT. */
     {

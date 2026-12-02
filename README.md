@@ -6,7 +6,8 @@ Aglantha browses a Jellyfin library and plays H.264/AAC streams on the PSP's
 Media Engine, and it can reach a remote server through its own built-in
 WireGuard VPN client:
 
-- home rails, a library grid/list with search, filters and sorting
+- home rails, a library grid/list with search, filters and sorting, and global
+  search across every library with grouped results
 - series, season and episode pages, watched/favourite marks
 - a player with a transport deck, seeking, live subtitles and a volume boost
 - **WireGuard VPN support** — a userspace client with lwIP, carrying the app's
@@ -31,7 +32,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **26 groups, 2550 checks, 0 failures**.
+`make test` reports **34 groups, 3161 checks, 0 failures**.
 
 ## Install
 

@@ -60,6 +60,23 @@ static int pred_player(App *a)
     Page *p = app_page(a);
     return p && p->id == PAGE_PLAYER;
 }
+static int pred_search_loaded(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_SEARCH && p->load == LOADED;
+}
+static int pred_search_page0(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_SEARCH && p->load == LOADED && p->start == 0 &&
+           a->search.start == 0;
+}
+static int pred_search_page1(App *a)
+{
+    Page *p = app_page(a);
+    return p && p->id == PAGE_SEARCH && p->load == LOADED &&
+           p->start == PF_SEARCH_ITEMS && a->search.start == PF_SEARCH_ITEMS;
+}
 
 static void fake_delay(int ms)
 {
@@ -251,6 +268,34 @@ static void test_library_nav(void)
         page_library_input(&a, PFK_UP);
     CHECK_INT(p->focus, 0);
     CHECK_INT(p->scroll, 0);
+
+    /* Search groups: unsupported types are dropped, not left in an empty
+     * group, and the supported hits keep their order inside a group. */
+    {
+        Item hits[4];
+        int n;
+        memset(hits, 0, sizeof(hits));
+        hits[0].type = PF_ITEM_EPISODE;
+        pf_strlcpy(hits[0].name, "Episode", sizeof(hits[0].name));
+        hits[1].type = PF_ITEM_OTHER;
+        pf_strlcpy(hits[1].name, "Audio", sizeof(hits[1].name));
+        hits[2].type = PF_ITEM_MOVIE;
+        pf_strlcpy(hits[2].name, "Movie", sizeof(hits[2].name));
+        hits[3].type = PF_ITEM_SERIES;
+        pf_strlcpy(hits[3].name, "Show", sizeof(hits[3].name));
+        CHECK_INT(item_search_group(PF_ITEM_MOVIE), 0);
+        CHECK_INT(item_search_group(PF_ITEM_SERIES), 1);
+        CHECK_INT(item_search_group(PF_ITEM_SEASON), 1);
+        CHECK_INT(item_search_group(PF_ITEM_EPISODE), 2);
+        CHECK_INT(item_search_group(PF_ITEM_BOXSET), 3);
+        CHECK_INT(item_search_group(PF_ITEM_OTHER), -1);
+        CHECK_STR(item_search_group_name(2), "Episodes");
+        n = item_search_group_items(hits, 4);
+        CHECK_INT(n, 3);
+        CHECK_INT(hits[0].type, PF_ITEM_MOVIE);
+        CHECK_INT(hits[1].type, PF_ITEM_SERIES);
+        CHECK_INT(hits[2].type, PF_ITEM_EPISODE);
+    }
 }
 
 /* Series and season pages: Down reaches the seasons row / episode list, Up
@@ -524,15 +569,66 @@ static void test_app(void)
     resume0 = fake_resume("m1");
     CHECK(resume0 > 0);
 
+    /* Global search from Home: Start opens the screen, the OSK seam types a
+     * query, and the hits span both libraries, grouped by type. */
+    app_tap(&app, PFK_START);
+    CHECK_INT(app_page(&app)->id, PAGE_SEARCH);
+    CHECK_INT(app_page(&app)->query[0], 0);
+    setenv("AGLANTHA_OSK_TEXT", "night", 1);
+    app_tap(&app, PFK_START);
+    CHECK(app_wait(&app, pred_search_loaded, 12000));
+    CHECK_INT(app.search.count, PF_SEARCH_ITEMS);
+    CHECK_INT(app.search.total, 20);
+    CHECK_INT(app_page(&app)->start, 0);
+    CHECK_STR(app.cfg.recent_searches[0], "night");
+    CHECK_INT(item_search_group(app.search.items[0].type), 0);   /* Movies first */
+    CHECK_INT(app_page(&app)->total, 20);
+    for (i = 0; i < 9; i++) app_tap(&app, PFK_DOWN);
+    CHECK(app_page(&app)->focus > 0);
+    CHECK(app_page(&app)->scroll > 0);
+    app_tap(&app, PFK_R);
+    CHECK(app_wait(&app, pred_search_page1, 12000));
+    CHECK_INT(app.search.count, 4);
+    CHECK_INT(app.search.start, PF_SEARCH_ITEMS);
+    app_tap(&app, PFK_L);
+    CHECK(app_wait(&app, pred_search_page0, 12000));
+    CHECK_INT(app.search.count, PF_SEARCH_ITEMS);
+
+    /* Cross opens the focused hit; Circle returns to the results. */
+    app_page(&app)->focus = 0;
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_detail_loaded, 12000));
+    CHECK_INT(app.detail.item.type, PF_ITEM_MOVIE);
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_SEARCH);
+
+    /* Square edits; an empty query returns to the recent-search list and a
+     * recent entry loads it again. */
+    setenv("AGLANTHA_OSK_TEXT", "", 1);
+    app_tap(&app, PFK_SQUARE);
+    app_pump(&app, 3);
+    CHECK_INT(app_page(&app)->query[0], 0);
+    app_tap(&app, PFK_CROSS);
+    CHECK(app_wait(&app, pred_search_loaded, 12000));
+    CHECK_STR(app_page(&app)->query, "night");
+    unsetenv("AGLANTHA_OSK_TEXT");
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_HOME);
+
     /* Open the Movies library. */
     app_tap(&app, PFK_CROSS);
     CHECK(app_wait(&app, pred_list_loaded, 12000));
     CHECK_INT(app_page(&app)->id, PAGE_LIBRARY);
     CHECK_INT(app.list.count, 3);
 
-    /* Text search narrows the library and clearing it restores the list. */
+    /* Per-library search stays available from Triangle > Search this
+     * library; clearing it restores the list. */
     setenv("AGLANTHA_OSK_TEXT", "Quiet", 1);
-    app_tap(&app, PFK_START);
+    app_tap(&app, PFK_TRIANGLE);
+    CHECK_INT(app_page(&app)->menu, 2);
+    for (i = 0; i < PF_FILTER_COUNT; i++) app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->menu_focus, PF_FILTER_COUNT);
+    app_tap(&app, PFK_CROSS);
     for (i = 0; i < 300; i++) {
         app_pump(&app, 1);
         if (app.list_state == LOADED && app.list.count == 1 &&
@@ -541,7 +637,9 @@ static void test_app(void)
     CHECK_INT(app.list.count, 1);
     CHECK_STR(app.list.items[0].name, "The Quiet Harbour");
     setenv("AGLANTHA_OSK_TEXT", "", 1);
-    app_tap(&app, PFK_START);
+    app_tap(&app, PFK_TRIANGLE);
+    for (i = 0; i < PF_FILTER_COUNT; i++) app_tap(&app, PFK_DOWN);
+    app_tap(&app, PFK_CROSS);
     for (i = 0; i < 300; i++) {
         app_pump(&app, 1);
         if (app.list_state == LOADED && app.list.count == 3 &&
@@ -549,6 +647,24 @@ static void test_app(void)
     }
     CHECK_INT(app.list.count, 3);
     unsetenv("AGLANTHA_OSK_TEXT");
+
+    /* Start from a library opens the same screen scoped to that library, and
+     * Triangle switches to all libraries. */
+    app_tap(&app, PFK_START);
+    CHECK_INT(app_page(&app)->id, PAGE_SEARCH);
+    CHECK_STR(app_page(&app)->scope_name, "Movies");
+    CHECK_INT(app_page(&app)->search_scope, 0);
+    app_tap(&app, PFK_TRIANGLE);
+    CHECK_INT(app_page(&app)->search_scope, 1);
+    setenv("AGLANTHA_OSK_TEXT", "night", 1);
+    app_tap(&app, PFK_START);
+    CHECK(app_wait(&app, pred_search_loaded, 12000));
+    CHECK(app.search.total >= 9);
+    for (i = 0; i < app.search.count; i++)
+        CHECK_INT(app.search.items[i].type, PF_ITEM_MOVIE);
+    unsetenv("AGLANTHA_OSK_TEXT");
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_LIBRARY);
 
     /* Move to The Quiet Harbour (index 2, has a resume point). */
     app_tap(&app, PFK_RIGHT);
@@ -684,6 +800,8 @@ static void test_app(void)
     CHECK_INT(app_init(&app, "build/test-app"), PF_OK);
     CHECK_INT(app.cfg.theme, PF_THEME_MIDNIGHT);
     CHECK(strlen(app.cfg.token) > 0);
+    CHECK_STR(app.cfg.recent_searches[0], "night");
+    CHECK_STR(app.cfg.recent_searches[1], "Quiet");
     CHECK(app_wait(&app, pred_home_loaded, 12000));
     CHECK_INT(fake_stat("auths", 0), auths0);
 
@@ -727,7 +845,7 @@ static void test_app(void)
     /* The UI stays responsive while a slow network request is in flight. */
     fake_delay(400);
     app.frame_ms_max = 0;
-    app_tap(&app, PFK_START);
+    app_tap(&app, PFK_SQUARE);
     CHECK_INT(app.home_state, LOADING);
     for (i = 0; i < 30; i++) app_pump(&app, 1);
     CHECK(app.frame_ms_max < 60);
@@ -743,7 +861,7 @@ static void test_app(void)
 
     /* Wi-Fi/server loss: a clear error, then a retry that re-authenticates. */
     fake_stop();
-    app_tap(&app, PFK_START);
+    app_tap(&app, PFK_SQUARE);
     CHECK(app_wait(&app, pred_home_error, 15000));
     CHECK_INT(app_page(&app)->id, PAGE_HOME);
     if (fake_start(port, "normal") != 0) { CHECK(0); app_shutdown(&app); return; }

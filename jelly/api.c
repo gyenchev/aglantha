@@ -521,9 +521,49 @@ PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
     return PF_OK;
 }
 
-PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
+/* The search query deliberately asks the full item endpoint instead of
+ * /Search/Hints: hints only carry ids and names, so the screen could not draw
+ * posters, metadata or watched marks without one request per hit.  This is
+ * the same query the Jellyfin web client uses for its search page. */
+PfResult api_search(ApiCtx *ctx, const char *query, const char *parent_id,
+                    int start, int limit, SearchData *out,
                     char *err, size_t errcap)
 {
+    char path[1600];
+    char api_path[600];
+    PfStr q;
+    PfJson *root;
+    if (!ctx || !out || !query || !query[0]) return PF_E_ARG;
+    memset(out, 0, sizeof(*out));
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    if (parent_id && parent_id[0]) query_add(&q, "ParentId", parent_id);
+    query_add(&q, "Recursive", "true");
+    query_add(&q, "IncludeItemTypes", "Movie,Series,Season,Episode,BoxSet,Video");
+    query_add(&q, "Fields", "Overview,DateCreated,PrimaryImageAspectRatio");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "EnableUserData", "true");
+    query_add(&q, "EnableTotalRecordCount", "true");
+    query_add_int(&q, "StartIndex", start);
+    query_add_int(&q, "Limit", limit > 0 ? limit : PF_SEARCH_ITEMS);
+    query_add(&q, "SortBy", "SortName");
+    query_add(&q, "SortOrder", "Ascending");
+    query_add(&q, "SearchTerm", query);
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    jelly_parse_items(root, out->items, PF_SEARCH_ITEMS, &out->count, &out->total);
+    /* The server sorts across types; group the page for the headings. */
+    out->count = item_search_group_items(out->items, out->count);
+    out->start = start;
+    return PF_OK;
+}
+
+PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
+                    char *err, size_t errcap){
     char path[800];
     char api_path[400];
     PfStr q;

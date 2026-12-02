@@ -224,6 +224,21 @@ int nw_take_list(NetWorker *w, int *req, ListData *out)
     return got;
 }
 
+int nw_take_search(NetWorker *w, int *req, SearchData *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->search_ready) {
+        *out = w->search;
+        if (req) *req = w->search_req;
+        w->search_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
 int nw_take_detail(NetWorker *w, int *req, ItemDetail *out)
 {
     int got = 0;

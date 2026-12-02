@@ -20,6 +20,12 @@ void page_library_input(App *a, PfKey key);
 int  page_library_page_size(const App *a);
 void page_library_search(App *a);
 
+void page_search_enter(App *a);
+void page_search_draw(App *a);
+void page_search_input(App *a, PfKey key);
+/* Applies an OSK result: trims it, records it as recent and loads page 0. */
+void page_search_set_query(App *a, const char *text);
+
 void page_detail_enter(App *a);
 void page_detail_draw(App *a);
 void page_detail_input(App *a, PfKey key);

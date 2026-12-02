@@ -42,7 +42,8 @@ enum {
     NW_JOB_PING,
     NW_JOB_VPN_TEST,
     NW_JOB_BROWSE,
-    NW_JOB_BANDWIDTH
+    NW_JOB_BANDWIDTH,
+    NW_JOB_SEARCH
 };
 
 typedef struct NwBandwidthEvent {
@@ -176,6 +177,9 @@ void nw_request_home(NetWorker *w, int req, unsigned flags);
 void nw_request_list(NetWorker *w, int req, const char *parent_id, int recursive,
                      const char *include_types, const char *search,
                      int start, int limit, int sort_mode, int filter_mode);
+/* Global search; parent_id empty searches every supported library. */
+void nw_request_search(NetWorker *w, int req, const char *query,
+                       const char *parent_id, int start, int limit);
 void nw_request_detail(NetWorker *w, int req, const char *item_id);
 void nw_request_play_next(NetWorker *w, int req, const char *item_id, int item_type);
 void nw_request_playback(NetWorker *w, int req, const char *item_id,
@@ -218,6 +222,7 @@ int  nw_take_vpn_test(NetWorker *w, NwVpnTestEvent *out);
 
 int  nw_take_home(NetWorker *w, int *req, HomeData *out);
 int  nw_take_list(NetWorker *w, int *req, ListData *out);
+int  nw_take_search(NetWorker *w, int *req, SearchData *out);
 int  nw_take_detail(NetWorker *w, int *req, ItemDetail *out);
 int  nw_take_image(NetWorker *w, NwImageEvent *out);
 int  nw_take_mark(NetWorker *w, NwMarkEvent *out);

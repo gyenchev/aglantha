@@ -18,6 +18,7 @@ enum {
 /* app_requests.c — worker result handlers, called once per frame. */
 void app_take_home(App *a);
 void app_take_list(App *a);
+void app_take_search(App *a);
 void app_take_detail(App *a);
 void app_take_play_next(App *a);
 void app_take_bandwidth(App *a);

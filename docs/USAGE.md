@@ -52,16 +52,30 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 
 | Screen | Controls |
 |---|---|
-| Global | Select: settings (also closes Settings/Diagnostics/VPN). Start: refresh. Home/exit: save and quit |
-| Home | D-pad up/down: section. left/right: item. Cross: open. Start: refresh |
-| Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter. Start: text search. L/R: jump a screen |
-| Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season |
+| Global | Select: settings (also closes Settings/Diagnostics/VPN). Start: search every library (from Home, Library and Detail). Home/exit: save and quit |
+| Home | D-pad up/down: section. left/right: item. Cross: open. Square: refresh. Start: search |
+| Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter menu, including **Search this library**. Start: search every library. L/R: jump a screen |
+| Search | Type with Start/Cross. D-pad: results or recent searches. Cross: open a hit or recent query. Square: edit the query (or clear history on the recent list). Triangle: switch between all libraries and the library the screen was opened from. L/R: previous/next result page. Circle: back |
+| Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season. Start: search |
 | Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, volume boost, buffer/cache, seek repeat, playback info and Apply & restart. Square: subtitles on/off. Circle: close the panel, then the deck, then leave the player |
 | Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open (on Bandwidth test: run, then apply the suggestion). Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
 The analog nub works with a dead zone and repeat; the D-pad always works.
 Controller prompts are drawn as baked PSP button images in the footer.
+
+## Search
+
+Start opens global search from Home, Library and Detail. The query goes to every
+library, and results are grouped into Movies, Shows, Episodes, Collections and
+Videos; only groups with hits are drawn. The header shows the current scope and
+the visible range, and L/R turn the result page. The last five queries are kept
+in `settings.txt` and offered on the empty search screen; Square clears them.
+
+Opening search from a library remembers that library. Triangle switches the
+scope between **All libraries** and that library, so the old per-library search
+is still one press away. The same per-library search is also in the library's
+Triangle filter menu.
 
 ## Player
 

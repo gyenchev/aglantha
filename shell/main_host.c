@@ -20,6 +20,7 @@ typedef struct Cmd {
     char op[16];
     char key[16];
     char path[256];
+    char text[128];
     int  n;
     int  mx, my;
 } Cmd;
@@ -65,6 +66,9 @@ static int load_script(const char *path)
             if (sscanf(line, "%*s %15s %d", c->key, &c->n) != 2) c->n = 1;
         } else if (!strcmp(c->op, "shot")) {
             if (sscanf(line, "%*s %255s", c->path) != 1) continue;
+        } else if (!strcmp(c->op, "osk")) {
+            /* The host OSK is the AGLANTHA_OSK_TEXT seam; this feeds it. */
+            if (sscanf(line, " %*s %127[^\n]", c->text) != 1) c->text[0] = 0;
         } else if (!strcmp(c->op, "analog")) {
             if (sscanf(line, "%*s %d %d %d", &c->mx, &c->my, &c->n) != 3) continue;
         } else if (!strcmp(c->op, "quit")) {
@@ -128,6 +132,8 @@ static int run_script(const char *fallback_shot, int fallback_frames)
             host_input_analog(c->mx, c->my);
             pump_frames(c->n);
             host_input_analog(0, 0);
+        } else if (!strcmp(c->op, "osk")) {
+            setenv("AGLANTHA_OSK_TEXT", c->text, 1);
         } else if (!strcmp(c->op, "shot")) {
             if (host_gfx_capture_ppm(c->path) != PF_OK)
                 fprintf(stderr, "could not write %s\n", c->path);

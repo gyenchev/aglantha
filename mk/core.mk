@@ -24,7 +24,7 @@ PORTABLE_SRC := \
 	view/icon_data.c view/metrics.c view/list.c \
 	page/page_home.c page/page_library.c page/page_detail.c \
 	page/page_player.c page/page_settings.c page/page_connect.c \
-	page/page_diag.c page/page_vpn.c \
+	page/page_diag.c page/page_vpn.c page/page_search.c \
 	app/app.c app/app_nav.c app/app_requests.c app/app_session.c \
 	app/app_settings.c app/app_playback.c app/app_player.c \
 	app/app_images.c app/app_dialogs.c app/app_input.c app/app_net.c

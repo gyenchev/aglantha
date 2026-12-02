@@ -5,6 +5,9 @@
 
 #include "base/config.h"
 
+#define PF_RECENT_SEARCHES 5
+#define PF_RECENT_SEARCH_MAX 64
+
 typedef enum {
     PF_SORT_NAME = 0,
     PF_SORT_DATE,
@@ -146,6 +149,9 @@ typedef struct Settings {
     char audio_lang[12];
     char sub_lang[12];
 
+    /* Newest first; the search screen uses this as its "recent" list. */
+    char recent_searches[PF_RECENT_SEARCHES][PF_RECENT_SEARCH_MAX];
+
     int  setup_done;
     int  dirty;
     /* Set when settings_load could not open the sealed credentials (tampered,
@@ -173,6 +179,11 @@ const char *settings_sub_pos_name(int pos);
 /* Conditional rows: the local style only applies while the device draws the
  * subtitles. Track and Render are always available. */
 int settings_sub_style_shown(const Settings *s);
+
+/* Recent searches: trimmed, case-insensitively de-duplicated, newest first.
+ * An empty query is ignored; returns 1 when the list changed. */
+int  settings_recent_search_add(Settings *s, const char *query);
+void settings_recent_search_clear(Settings *s);
 
 /* Volume boost choices, shared by the settings page and the player deck. */
 #define PF_AUDIO_BOOST_COUNT 7

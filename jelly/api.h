@@ -77,6 +77,13 @@ PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
                   const char *include_types, const char *search,
                   int start, int limit, int sort_mode, int filter_mode,
                   ListData *out, char *err, size_t errcap);
+/* Global search across every supported library.  An empty parent_id searches
+ * all libraries; a library id scopes it (the old per-library search).  Uses
+ * /Users/{id}/Items rather than /Search/Hints so the results carry real Item
+ * fields, artwork tags and UserData. */
+PfResult api_search(ApiCtx *ctx, const char *query, const char *parent_id,
+                    int start, int limit, SearchData *out,
+                    char *err, size_t errcap);
 PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
                     char *err, size_t errcap);
 /* The episode a "Play next" press should start, matching Jellyfin: the series

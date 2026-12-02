@@ -75,6 +75,32 @@ void app_load_list_window(App *a, int start)
     app_load_list(a);
 }
 
+/* Global search: the page owns query/scope/offset, the worker does the
+ * request.  A new query clears the old hits; a page turn keeps them visible
+ * until the replacement window arrives. */
+void app_load_search(App *a)
+{
+    Page *p = app_page(a);
+    if (!p || p->id != PAGE_SEARCH) return;
+    if (!p->query[0]) {
+        p->load = LOAD_IDLE;
+        return;
+    }
+    if (p->load == LOADING) return;
+    if (p->start == 0) memset(&a->search, 0, sizeof(a->search));
+    p->load = LOADING;
+    p->req = app_next_req(a);
+    a->search_state = LOADING;
+    a->search_req = p->req;
+    if (!a->worker) return;
+    nw_set_config(a->worker, &a->cfg, 0);
+    nw_request_search(a->worker, p->req, p->query,
+                      p->search_scope ? p->scope_id : "",
+                      p->start, PF_SEARCH_ITEMS);
+    pf_logf("search: req %d '%s' scope %s start %d", p->req, p->query,
+            p->search_scope ? p->scope_name : "all", p->start);
+}
+
 void app_load_detail(App *a)
 {
     Page *p = app_page(a);
@@ -191,6 +217,7 @@ static void app_update_item(App *a, const char *id, int played, int favorite,
     app_mark_list(a->seasons, a->season_count, id, played, favorite, -1);
     app_mark_list(a->episodes, a->episode_count, id, played, favorite, position);
     app_mark_list(a->list.items, a->list.count, id, played, favorite, position);
+    app_mark_list(a->search.items, a->search.count, id, played, favorite, position);
 }
 
 static int bandwidth_item_usable(const Item *it)
@@ -343,6 +370,15 @@ void app_handle_error(App *a, const NwError *e)
             pf_strlcpy(p->err, e->msg, sizeof(p->err));
         }
         break;
+    case NW_JOB_SEARCH:
+        if (e->req == a->search_req) {
+            a->search_state = ERROR;
+            if (p && p->id == PAGE_SEARCH && e->req == p->req) {
+                p->load = ERROR;
+                pf_strlcpy(p->err, e->msg, sizeof(p->err));
+            }
+        }
+        break;
     case NW_JOB_PLAY_NEXT:
         if (e->req == a->play_next_req) {
             a->play_next_state = ERROR;
@@ -493,6 +529,27 @@ void app_take_list(App *a)
                         l.start, l.total);
             }
         }
+    }
+}
+
+void app_take_search(App *a)
+{
+    SearchData sd;
+    int req;
+    while (nw_take_search(a->worker, &req, &sd)) {
+        Page *p = app_page(a);
+        if (!p || p->id != PAGE_SEARCH || req != p->req) continue;
+        a->search = sd;
+        a->search_state = LOADED;
+        p->load = LOADED;
+        p->start = sd.start;
+        p->total = sd.total;
+        if (p->focus >= sd.count) p->focus = sd.count > 0 ? sd.count - 1 : 0;
+        if (p->focus < 0) p->focus = 0;
+        if (p->scroll > sd.count - 1) p->scroll = sd.count > 0 ? sd.count - 1 : 0;
+        if (p->scroll < 0) p->scroll = 0;
+        a->had_network = 1;
+        pf_logf("search: loaded %d at %d (total %d)", sd.count, sd.start, sd.total);
     }
 }
 

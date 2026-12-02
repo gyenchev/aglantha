@@ -101,6 +101,7 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_AUTH: nw_job_auth(w, j); break;
     case NJ_HOME: nw_job_home(w, j); break;
     case NJ_LIST: nw_job_list(w, j); break;
+    case NJ_SEARCH: nw_job_search(w, j); break;
     case NJ_DETAIL: nw_job_detail(w, j); break;
     case NJ_PLAY_NEXT: nw_job_play_next(w, j); break;
     case NJ_PLAYBACK: nw_job_playback(w, j); break;

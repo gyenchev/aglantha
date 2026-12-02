@@ -177,8 +177,14 @@ static void app_osk_start(App *a, int target)
         break;
     case OSK_SEARCH: {
         Page *p = app_page(a);
-        pf_strlcpy(initial, p ? p->query : "", sizeof(initial));
-        title = "Search this library";
+        if (p && p->id == PAGE_SEARCH) {
+            pf_strlcpy(initial, p->query, sizeof(initial));
+            title = p->search_scope && p->scope_name[0]
+                        ? "Search this library" : "Search all libraries";
+        } else {
+            pf_strlcpy(initial, p ? p->query : "", sizeof(initial));
+            title = "Search this library";
+        }
         break;
     }
     default:
@@ -189,7 +195,7 @@ static void app_osk_start(App *a, int target)
     desc.initial = initial;
     desc.numeric = numeric;
     desc.password = target == OSK_PASSWORD;
-    desc.max_chars = 120;
+    desc.max_chars = target == OSK_SEARCH ? PF_SEARCH_TEXT_MAX - 1 : 120;
     if (port_osk_open(&desc) == PF_OK) {
         a->osk_active = 1;
         a->osk_target = target;
@@ -250,7 +256,9 @@ static void app_osk_apply(App *a, const char *text)
         break;
     case OSK_SEARCH: {
         Page *p = app_page(a);
-        if (p && p->id == PAGE_LIBRARY) {
+        if (p && p->id == PAGE_SEARCH) {
+            page_search_set_query(a, text);
+        } else if (p && p->id == PAGE_LIBRARY) {
             pf_strlcpy(p->query, text, sizeof(p->query));
             p->start = 0;
             p->scroll = 0;
@@ -258,6 +266,8 @@ static void app_osk_apply(App *a, const char *text)
             p->fetch_keep = 0;
             p->view = a->cfg.library_view;
             p->load = LOAD_IDLE;
+            if (text[0] && settings_recent_search_add(&a->cfg, text))
+                a->cfg.dirty = 1;
             app_load_list(a);
         }
         break;

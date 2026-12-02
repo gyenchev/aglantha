@@ -12,6 +12,11 @@
 #define PF_LIST_ITEMS 96
 #define PF_SEASON_ITEMS 24
 #define PF_EPISODE_ITEMS 64
+/* One server page of global search results.  Paging uses L/R, so the buffer
+ * stays as small as a screenful-and-a-bit instead of holding every hit. */
+#define PF_SEARCH_ITEMS 16
+#define PF_SEARCH_GROUPS 5
+#define PF_SEARCH_TEXT_MAX 64
 
 typedef enum {
     PF_ITEM_UNKNOWN = 0,
@@ -106,6 +111,16 @@ typedef struct ListData {
     int limit;
 } ListData;
 
+/* Search hits for the current query page.  Items are reordered into the
+ * display groups (movies, shows, episodes, collections, videos) so the page
+ * can draw one heading per non-empty group. */
+typedef struct SearchData {
+    Item items[PF_SEARCH_ITEMS];
+    int count;
+    int total;
+    int start;
+} SearchData;
+
 void item_clear(Item *it);
 void item_copy(Item *dst, const Item *src);
 /* Jellyfin wire strings and the single per-type table in model/item.c. */
@@ -125,6 +140,16 @@ void item_progress_label(const Item *it, char *buf, size_t cap);
 int  item_progress_pct(const Item *it);
 int  item_find(const Item *items, int count, const char *id);
 int  item_is_empty(const Item *it);
+/* Search grouping: -1 for a type the client cannot open, otherwise one of
+ * the fixed group indexes (movies, shows, episodes, collections, videos).
+ * Group headings are only drawn for groups that have hits. */
+int  item_search_group(int type);
+const char *item_search_group_name(int group);
+int  item_search_group_count(void);
+/* Stable reorder of a search page into group order, so hits of one kind sit
+ * together without disturbing the server's order inside a group.  Returns the
+ * number of supported hits; unsupported types are dropped. */
+int  item_search_group_items(Item *items, int count);
 /* Applies a partial mark update; a negative value leaves that field alone. */
 void item_apply_mark(Item *it, int played, int favorite, long long position);
 

@@ -754,6 +754,33 @@ static void test_settings(void)
     CHECK_INT(settings_sub_style_shown(&t), 1);
     t.sub_render = PF_SUB_RENDER_SERVER;
     CHECK_INT(settings_sub_style_shown(&t), 0);
+
+    /* Recent searches: trimmed, de-duplicated case-insensitively, newest
+     * first, and saved with the rest of the preferences. */
+    settings_defaults(&t);
+    CHECK_INT(settings_recent_search_add(&t, "  night  "), 1);
+    CHECK_STR(t.recent_searches[0], "night");
+    CHECK_INT(settings_recent_search_add(&t, "light"), 1);
+    CHECK_STR(t.recent_searches[0], "light");
+    CHECK_STR(t.recent_searches[1], "night");
+    CHECK_INT(settings_recent_search_add(&t, "NIGHT"), 1);
+    CHECK_STR(t.recent_searches[0], "NIGHT");
+    CHECK_STR(t.recent_searches[1], "light");
+    CHECK_INT(settings_recent_search_add(&t, "   "), 0);
+    CHECK_INT(settings_recent_search_add(&t, "NIGHT"), 0);
+    CHECK_INT(settings_recent_search_add(&t, "one"), 1);
+    CHECK_INT(settings_recent_search_add(&t, "two"), 1);
+    CHECK_INT(settings_recent_search_add(&t, "three"), 1);
+    CHECK_INT(settings_recent_search_add(&t, "four"), 1);
+    CHECK_STR(t.recent_searches[0], "four");
+    CHECK_STR(t.recent_searches[PF_RECENT_SEARCHES - 1], "NIGHT");
+    CHECK_INT(settings_save(&t, path), PF_OK);
+    settings_defaults(&s);
+    CHECK_INT(settings_load(&s, path), PF_OK);
+    CHECK_STR(s.recent_searches[0], "four");
+    CHECK_STR(s.recent_searches[PF_RECENT_SEARCHES - 1], "NIGHT");
+    settings_recent_search_clear(&s);
+    CHECK_STR(s.recent_searches[0], "");
 }
 
 static void test_subtitles(void)
