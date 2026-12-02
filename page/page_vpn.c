@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* WireGuard connection, peer and traffic display. */
 #include "page/page.h"
+#include "view/metrics.h"
 #include "view/widget.h"
 #include "view/buttons.h"
 #include "view/font.h"
@@ -35,12 +36,6 @@ static int vpn_line_h(const App *a)
     return a->cfg.ui_size == 1 ? 14 : 18;
 }
 
-static int vpn_tab_h(const App *a)
-{
-    if (a->cfg.ui_size >= 2) return 15;
-    return a->cfg.ui_size == 1 ? 17 : 20;
-}
-
 static int vpn_card_h(const App *a)
 {
     if (a->cfg.ui_size >= 2) return 54;
@@ -59,14 +54,14 @@ static int vpn_peer_row_h(const App *a)
     return a->cfg.ui_size == 1 ? 37 : 46;
 }
 
-static int vpn_content_y(const App *a)
+static int vpn_content_y(void)
 {
-    return UI_HEADER_H + 2 + vpn_tab_h(a) + 4;
+    return UI_HEADER_H + 2 + ui_metrics()->tab_h + 4;
 }
 
 static int vpn_bottom(void)
 {
-    return PORT_SCREEN_H - UI_FOOTER_H - 2;
+    return PORT_SCREEN_H - ui_metrics()->footer_h - 2;
 }
 
 static void load_stats(App *a, NwStats *st)
@@ -118,7 +113,7 @@ static void draw_status(App *a, const NwStats *st)
     const Theme *t = app_theme(a);
     int x = UI_MARGIN;
     int w = PORT_SCREEN_W - UI_MARGIN * 2;
-    int y = vpn_content_y(a);
+    int y = vpn_content_y();
     int lh = vpn_line_h(a);
     int card = vpn_card_h(a);
     int tile = vpn_tile_h(a);
@@ -235,7 +230,7 @@ static void draw_peers(App *a, const NwStats *st)
     Page *p = app_page(a);
     int x = UI_MARGIN;
     int w = PORT_SCREEN_W - UI_MARGIN * 2;
-    int y = vpn_content_y(a);
+    int y = vpn_content_y();
     int rh = vpn_peer_row_h(a);
     int lh = vpn_line_h(a);
     int visible = (vpn_bottom() - y) / rh;
@@ -290,7 +285,7 @@ static void draw_peers(App *a, const NwStats *st)
         ui_empty(t, x, y, w, 80, "No peers", "Add a [Peer] to the WireGuard config");
     }
     ui_scrollbar(t, PORT_SCREEN_W - 4, y, visible * rh,
-                 p->vpn_peer_focus, st->vpn_peer_count, visible);
+                 first, st->vpn_peer_count, visible);
 }
 
 static void draw_traffic(App *a, const NwStats *st)
@@ -298,7 +293,7 @@ static void draw_traffic(App *a, const NwStats *st)
     const Theme *t = app_theme(a);
     int x = UI_MARGIN;
     int w = PORT_SCREEN_W - UI_MARGIN * 2;
-    int y = vpn_content_y(a);
+    int y = vpn_content_y();
     int lh = vpn_line_h(a);
     int gh = lh * 3 / 2;
     char a1[32], a2[32], line[240];
@@ -355,7 +350,7 @@ static void draw_config(App *a, const NwStats *st)
     Page *p = app_page(a);
     int x = UI_MARGIN;
     int w = PORT_SCREEN_W - UI_MARGIN * 2;
-    int y = vpn_content_y(a);
+    int y = vpn_content_y();
     int lh = vpn_line_h(a);
     int label_w = a->cfg.ui_size >= 2 ? 76 : 92;
     int i;
@@ -520,7 +515,7 @@ void page_vpn_draw(App *a)
     load_stats(a, &st);
     snprintf(right, sizeof(right), "%s", st.vpn_profile[0] ? st.vpn_profile : "WireGuard");
     ui_header(t, "VPN", right);
-    tab_h = vpn_tab_h(a);
+    tab_h = ui_metrics()->tab_h;
     ui_tabs(t, UI_MARGIN, UI_HEADER_H + 2, PORT_SCREEN_W - UI_MARGIN * 2,
             tab_h, vpn_tab_names, VPN_TAB_COUNT, p->vpn_tab);
 

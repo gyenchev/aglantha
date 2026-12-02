@@ -2665,10 +2665,14 @@ void app_frame(App *a, const PortInput *in)
             page_player_tick(a);
         app_upload_textures(a);
         port_gfx_begin();
-        port_clear(t->bg);
-        ui_background(t, frame);
-        ui_status_vpn(a->vpn_enabled ? (a->vpn_up ? 2 : (a->vpn_error ? 3 : 1)) : 0);
         p = app_page(a);
+        /* A running film paints every pixel itself, so the shared backdrop
+         * and status chip would only be overdrawn. */
+        if (!(p && p->id == PAGE_PLAYER && a->video_state == 2)) {
+            port_clear(t->bg);
+            ui_background(t, frame);
+            ui_status_vpn(a->vpn_enabled ? (a->vpn_up ? 2 : (a->vpn_error ? 3 : 1)) : 0);
+        }
         a->loading_shown = 0;
         if (p) {
             switch (p->id) {

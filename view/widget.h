@@ -16,7 +16,17 @@ int  ui_anim_pct(uint32_t start_ms, int duration_ms);
 int  ui_ease(int pct);
 /* Smooth focus glow level: base..base+span..base, no snap back to the start. */
 int  ui_focus_pulse(int base, int span);
+/* The selected-row gradient and accent bar shared by list pages. */
+void ui_row_focus(const Theme *t, int x, int y, int w, int h, int focused);
+/* The pulsing focus outline from ui_button: spread 2 is the 40/36 glow. */
+void ui_focus_glow(const Theme *t, int x, int y, int w, int h, int spread);
 void ui_page_enter(void);
+/* Shared modal chrome: dim, panel and accent title. */
+void ui_modal_frame(const Theme *t, int x, int y, int w, int h,
+                    const char *title);
+/* Nested clip rectangle; ui_page_enter empties the stack. */
+void ui_clip_push(int x, int y, int w, int h);
+void ui_clip_pop(void);
 void ui_background(const Theme *t, int frame);
 void ui_panel(const Theme *t, int x, int y, int w, int h, uint16_t fill,
               uint16_t border);
@@ -29,6 +39,10 @@ void ui_progress(const Theme *t, int x, int y, int w, int h, int pct);
 void ui_spinner(const Theme *t, int cx, int cy, int frame);
 void ui_button(const Theme *t, int x, int y, int w, int h, const char *label,
                int focused, int enabled);
+/* page_detail's action tile: gradient, border, highlight, focus pulse and
+ * an on/off state. */
+void ui_action(const Theme *t, int x, int y, int w, int h, const char *label,
+               int focused, int enabled, int on, uint16_t tone);
 void ui_badge(const Theme *t, int x, int y, const char *text, uint16_t fill,
               uint16_t fg);
 /* Small tab bar used by the VPN page. */

@@ -17,7 +17,7 @@ PORTABLE_SRC := \
 	jelly/audiostream.c jelly/subtitle.c \
 	model/item.c model/settings.c model/poster_cache.c model/worker.c \
 	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
-	view/icon_data.c \
+	view/icon_data.c view/metrics.c view/list.c \
 	page/page_home.c page/page_library.c page/page_detail.c \
 	page/page_player.c page/page_settings.c page/page_connect.c \
 	page/page_diag.c page/page_vpn.c \

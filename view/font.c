@@ -481,3 +481,9 @@ int font_cache_full(void)
     return g_next_small >= FONT_CELLS_SMALL &&
            g_next_large >= FONT_CELLS_LARGE;
 }
+
+void font_cache_trim(void)
+{
+    if (!g_ready) return;
+    cache_clear();
+}
