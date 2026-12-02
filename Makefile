@@ -25,10 +25,28 @@ CFLAGS   += -std=c99 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-init
 LDFLAGS  ?=
 
 # libjpeg is only needed by the host simulator to look at real posters.
+# pkg-config finds it on the Linux distros; Homebrew needs its prefix; some
+# systems only have the header and the library in the default search paths.
+JPEG_CFLAGS := $(shell pkg-config --cflags libjpeg 2>/dev/null || \
+                       pkg-config --cflags libjpeg-turbo 2>/dev/null)
+JPEG_LIBS   := $(shell pkg-config --libs libjpeg 2>/dev/null || \
+                       pkg-config --libs libjpeg-turbo 2>/dev/null)
+ifeq ($(strip $(JPEG_LIBS)),)
 JPEG_PREFIX ?= $(shell brew --prefix 2>/dev/null)
 ifneq ($(JPEG_PREFIX),)
-CFLAGS  += -DPF_HAVE_JPEG=1 -I$(JPEG_PREFIX)/include
-LDFLAGS += -L$(JPEG_PREFIX)/lib -ljpeg
+JPEG_CFLAGS := -I$(JPEG_PREFIX)/include
+JPEG_LIBS   := -L$(JPEG_PREFIX)/lib -ljpeg
+endif
+endif
+ifeq ($(strip $(JPEG_LIBS)),)
+ifneq ($(wildcard /usr/include/jpeglib.h),)
+JPEG_CFLAGS :=
+JPEG_LIBS   := -ljpeg
+endif
+endif
+ifneq ($(strip $(JPEG_LIBS)),)
+CFLAGS  += -DPF_HAVE_JPEG=1 $(JPEG_CFLAGS)
+LDFLAGS += $(JPEG_LIBS)
 endif
 
 # FreeType rasterizes the UI and subtitle fonts on both host and PSP.
