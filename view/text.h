@@ -13,6 +13,9 @@ void text_get_scale(int *num, int *den);
 int  text_width(const char *s, int scale);
 int  text_line_height(int scale);
 int  text_wrap_line_height(int scale);
+/* Blank rows above the tallest glyphs at this scale; subtract it from a y to
+ * centre text inside a background box. */
+int  text_top_leading(int scale);
 int  text_width_n(const char *s, size_t n, int scale);
 int  text_draw(int x, int y, const char *s, int scale, uint16_t color);
 /* Draws inside max_w, adding an ellipsis when the text does not fit. */
