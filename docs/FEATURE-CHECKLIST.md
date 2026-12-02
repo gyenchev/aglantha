@@ -25,7 +25,7 @@ individual variants only when you want part of a feature. Add notes inline.
 | Music | `feature/music` | MUS-1 … MUS-10 | 🚧 |
 | Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
 | Global search | `feature/global-search` | DIS-1 | 🚧 |
-| Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 |
+| Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
 | UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
@@ -192,7 +192,7 @@ video playback inside PPSSPP.
 - [ ] **ACC-10 Logout / switch account** — Clean sign-out without wiping preferences. `S`, Med
 - [ ] **ACC-11 Server status page** — Public info, version, health, active sessions. `S`, Low
 - [ ] **ACC-12 Connection profiles** — LAN/WAN/VPN presets with different bitrates. `M`, Low
-- [X] **ACC-13 Bandwidth test** — Measure the link and suggest a bitrate. `S`, Low — ☐
+- [X] **ACC-13 Bandwidth test** — Measure the link and suggest a bitrate. `S`, Low — 🚧 ([#38](https://github.com/gyenchev/aglantha/pull/38))
 
 ## 6. Downloads and offline
 
