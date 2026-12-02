@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app/app_internal.h"
+#include "base/config.h"
+#include "base/log.h"
+#include "port/port.h"
+
+#define NET_POLL_MS 2000
+#define KEEPALIVE_MS 10000
+
+/* The dialog was opened only after dropping the old link, so put the user
+ * back on the profile that was active before unless the dialog connected
+ * something new (or is still connecting).  Returns 1 when a reconnect was
+ * started, so the caller can leave the retry to app_net_poll. */
+int app_netconf_restore(App *a)
+{
+    int prev = a->netconf_prev_profile;
+    a->netconf_prev_profile = 0;
+    if (prev <= 0) return 0;
+    if (port_net_state() != PORT_NET_DOWN) return 0;
+    if (port_net_connect_profile(prev) != PF_OK) return 0;
+    pf_logf("net: restoring profile %d after the Wi-Fi dialog", prev);
+    app_toast(a, "Restoring the previous Wi-Fi connection", 0);
+    return 1;
+}
+
+/* Playback owns the picture, so connection notices are skipped while it runs;
+ * the player already shows a link-lost mark when the network drops. */
+static int app_playback_active(const App *a)
+{
+    return a->video_state == 1 || a->video_state == 2;
+}
+
+void app_signal_network_ok(App *a)
+{
+    a->had_network = 1;
+    if (a->net_down) {
+        a->net_down = 0;
+        pf_logf("net: connection restored");
+        if (!app_playback_active(a))
+            app_toast(a, "Network reconnected", 0);
+    }
+}
+
+void app_suspend_check(App *a)
+{
+    if (port_suspend_resumed()) app_suspend_resume(a);
+}
+
+void app_net_poll(App *a)
+{
+    uint32_t now = port_now_ms();
+    int was_vpn_up = a->vpn_up;
+    if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
+    if (a->netconf_save_profile && !a->netconf_active &&
+        port_net_state() == PORT_NET_CONNECTED) {
+        a->netconf_save_profile = 0;
+        app_save_connected_profile(a);
+    }
+    if (!pf_deadline_reached(a->last_net_poll, now, NET_POLL_MS)) return;
+    a->last_net_poll = now;
+    if (a->worker) {
+        NwStats st;
+        nw_get_stats(a->worker, &st);
+        a->vpn_enabled = st.vpn_enabled;
+        a->vpn_up = st.vpn_up;
+        a->vpn_error = st.vpn_error[0] && !st.vpn_up;
+    }
+    if (!a->vpn_enabled || !a->vpn_up) {
+        a->vpn_home_retry_pending = 0;
+    } else if (a->vpn_up && !was_vpn_up) {
+        Page *p = app_page(a);
+        if (p && p->id == PAGE_HOME && a->home_state != LOADED) {
+            if (a->home_state == LOADING) {
+                a->vpn_home_retry_pending = 1;
+            } else {
+                a->vpn_home_retry_pending = 0;
+                a->home_state = LOAD_IDLE;
+                p->load = LOAD_IDLE;
+                pf_logf("home: retry after VPN connected");
+                app_load_home(a);
+            }
+        }
+    }
+    if (a->had_network && port_net_state() != PORT_NET_CONNECTED) {
+        if (!a->net_down) {
+            a->net_down = 1;
+            pf_logf("net: disconnected");
+        }
+        /* Sleep and Wi-Fi drops leave APCTL idle; kick the connection again.
+         * The worker is often the only other thread and cannot do it while
+         * it is serving playback. */
+        if (pf_deadline_reached(a->last_net_retry, now, 2000)) {
+            a->last_net_retry = now;
+            port_net_ensure(0);
+        }
+    } else if (a->net_down && port_net_state() == PORT_NET_CONNECTED) {
+        a->net_down = 0;
+        if (!app_playback_active(a))
+            app_toast(a, "Network reconnected", 0);
+        app_retry_current(a);
+    }
+    /* Idle PSP links drop after tens of seconds without traffic.  Streaming
+     * and playback progress already carry traffic; this covers browsing. */
+    if (a->worker && a->cfg.conn.host[0] && !a->net_down &&
+        a->video_state != 1 && a->video_state != 2 &&
+        pf_deadline_reached(a->last_ping_ms, now, KEEPALIVE_MS)) {
+        a->last_ping_ms = now;
+        nw_request_ping(a->worker);
+    }
+}
