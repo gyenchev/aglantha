@@ -23,7 +23,8 @@ CFLAGS = -O2 -G0 \
          -I$(PSPDEV)/psp/include/freetype2 -MMD -MP
 LDFLAGS =
 LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpspmp3 -lpsprtc \
-       -lpspnet_inet -lpspnet_resolver -lpspwlan -lfreetype -lpng16 -lz -lbz2 -lm
+       -lpspnet_inet -lpspnet_resolver -lpspwlan -lfreetype -lpng16 -lz -lbz2 \
+       -lmbedtls -lmbedx509 -lmbedcrypto -lm
 
 include $(ROOT)/mk/core.mk
 

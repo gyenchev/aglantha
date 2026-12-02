@@ -1145,8 +1145,32 @@ static void test_config(void)
     CHECK_STR(c.host, "host.local");
 
     pf_conn_defaults(&c);
-    CHECK_INT(pf_conn_set_url(&c, "https://secure.example"), PF_E_UNSUPPORTED);
+    CHECK_INT(pf_conn_set_url(&c, "https://secure.example"), PF_OK);
     CHECK_INT(c.tls, 1);
+    CHECK_INT(c.port, 443);
+    {
+        char base[128];
+        pf_conn_base_url(&c, base, sizeof(base));
+        CHECK_STR(base, "https://secure.example:443");
+    }
+
+    pf_conn_defaults(&c);
+    CHECK_INT(pf_conn_set_url(&c, "https://secure.example:8443/api"), PF_OK);
+    CHECK_INT(c.tls, 1);
+    CHECK_INT(c.port, 8443);
+    CHECK_STR(c.base_path, "/api");
+
+    {
+        PfPrefs p;
+        PfConnConfig back;
+        pf_prefs_clear(&p);
+        pf_conn_to_prefs(&c, &p, 1);
+        pf_conn_from_prefs(&back, &p);
+        CHECK_INT(back.tls, 1);
+        CHECK_INT(back.port, 8443);
+        CHECK_STR(back.host, "secure.example");
+        CHECK_STR(back.base_path, "/api");
+    }
 
     pf_conn_defaults(&c);
     CHECK_INT(pf_conn_set_url(&c, "http://[::1]:9001"), PF_OK);

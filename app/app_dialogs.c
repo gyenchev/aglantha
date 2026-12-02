@@ -238,9 +238,6 @@ static void app_osk_apply(App *a, const char *text)
             if (pf_conn_set_url(&tmp, text) == PF_OK) {
                 a->cfg.conn = tmp;
                 app_toast(a, "Server address updated", 0);
-            } else if (tmp.tls) {
-                app_toast(a, "HTTPS is not supported; use an http:// address", 1);
-                break;
             } else {
                 app_toast(a, "That address is not valid", 1);
                 break;

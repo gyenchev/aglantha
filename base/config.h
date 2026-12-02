@@ -9,8 +9,8 @@
 typedef struct PfConnConfig {
     char host[128];
     int  port;
-    char base_path[96];      /* "" or "/prefix", never a trailing slash */
-    int  tls;                /* parsed but unsupported on PSP */
+    char base_path[6144];    /* "" or "/prefix"; also carries a one-shot URL path */
+    int  tls;                /* https; verified with the bundled roots */
     char user[96];
     char password[160];
     char server_name[96];

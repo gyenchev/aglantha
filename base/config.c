@@ -26,15 +26,17 @@ static void set_base_path(PfConnConfig *c, const char *path)
 
 PfResult pf_conn_set_url(PfConnConfig *c, const char *url)
 {
-    char tmp[320];
+    char tmp[6400];
     char *p, *slash, *colon;
     if (!c || !url) return PF_E_ARG;
     pf_strlcpy(tmp, url, sizeof(tmp));
     p = pf_trim(tmp);
     if (!*p) return PF_E_ARG;
     c->tls = 0;
+    c->port = 8096;
     if (pf_has_prefix(p, "https://")) {
         c->tls = 1;
+        c->port = 443;
         p += 8;
     } else if (pf_has_prefix(p, "http://")) {
         p += 7;
@@ -69,8 +71,7 @@ PfResult pf_conn_set_url(PfConnConfig *c, const char *url)
         pf_strlcpy(c->host, p, sizeof(c->host));
     }
     if (!c->host[0]) return PF_E_PARSE;
-    if (c->port <= 0 || c->port > 65535) c->port = 8096;
-    if (c->tls) return PF_E_UNSUPPORTED;
+    if (c->port <= 0 || c->port > 65535) c->port = c->tls ? 443 : 8096;
     return PF_OK;
 }
 
@@ -82,8 +83,9 @@ void pf_conn_base_url(const PfConnConfig *c, char *buf, size_t cap)
     /* IPv6 literals are stored without brackets; a URL needs them back. */
     ipv6 = strchr(c->host, ':') != NULL;
     pf_str_init(&s, buf, cap);
-    pf_str_printf(&s, "http://%s%s%s:%d%s", ipv6 ? "[" : "", c->host,
-                  ipv6 ? "]" : "", c->port, c->base_path);
+    pf_str_printf(&s, "%s://%s%s%s:%d%s", c->tls ? "https" : "http",
+                  ipv6 ? "[" : "", c->host, ipv6 ? "]" : "", c->port,
+                  c->base_path);
 }
 
 void pf_conn_path(const PfConnConfig *c, const char *api_path, char *buf, size_t cap)
@@ -99,6 +101,7 @@ void pf_conn_to_prefs(const PfConnConfig *c, PfPrefs *p, int include_password)
 {
     pf_prefs_set(p, "server_host", c->host);
     pf_prefs_set_int(p, "server_port", c->port);
+    pf_prefs_set_int(p, "server_tls", c->tls);
     pf_prefs_set(p, "server_base", c->base_path);
     pf_prefs_set(p, "server_name", c->server_name);
     pf_prefs_set(p, "user", c->user);
@@ -111,6 +114,7 @@ void pf_conn_from_prefs(PfConnConfig *c, const PfPrefs *p)
     pf_conn_defaults(c);
     pf_strlcpy(c->host, pf_prefs_get(p, "server_host", ""), sizeof(c->host));
     c->port = pf_prefs_get_int(p, "server_port", 8096);
+    c->tls = pf_prefs_get_int(p, "server_tls", c->port == 443 ? 1 : 0);
     set_base_path(c, pf_prefs_get(p, "server_base", ""));
     pf_strlcpy(c->user, pf_prefs_get(p, "user", ""), sizeof(c->user));
     pf_strlcpy(c->password, pf_prefs_get(p, "password", ""), sizeof(c->password));
@@ -139,7 +143,7 @@ PfResult pf_conn_load_file(PfConnConfig *c, const char *path, int *found)
         } else {
             pf_strlcpy(c->host, v, sizeof(c->host));
         }
-        if (port && c->port == 8096) {
+        if (port && (c->port == 8096 || c->port == 443)) {
             int pv = pf_parse_int(port, 0);
             if (pv > 0 && pv <= 65535) c->port = pv;
         }
@@ -149,7 +153,7 @@ PfResult pf_conn_load_file(PfConnConfig *c, const char *path, int *found)
     pf_strlcpy(c->server_name, pf_prefs_get(&p, "server_name", ""), sizeof(c->server_name));
     pf_strlcpy(c->device_name, pf_prefs_get(&p, "device_name", "PSP"), sizeof(c->device_name));
     if (!c->host[0]) return PF_E_PARSE;
-    return c->tls ? PF_E_UNSUPPORTED : PF_OK;
+    return PF_OK;
 }
 
 PfResult pf_conn_load_auto(PfConnConfig *c, const char *const *files, int nfiles,

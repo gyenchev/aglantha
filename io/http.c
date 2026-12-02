@@ -2,6 +2,7 @@
 #include <strings.h>
 #include "io/http.h"
 #include "io/net.h"
+#include "io/tls.h"
 #include "port/port.h"
 #include <stdlib.h>
 
@@ -30,6 +31,37 @@ static uint32_t connect_timeout_ms(void)
 static uint32_t total_timeout_ms(void)
 {
     return g_fetch_timeout_ms ? g_fetch_timeout_ms * 2u : TOTAL_TIMEOUT_MS;
+}
+
+/* One request's transport.  Plain sockets and TLS share the read/write/close
+ * calls below, so the HTTP parser does not branch on the scheme. */
+typedef struct HttpIo {
+    int    fd;
+    PfTls *tls;
+} HttpIo;
+
+static int io_send(HttpIo *io, const void *buf, size_t len, int timeout_ms)
+{
+    if (io->tls) return pf_tls_send(io->tls, buf, len);
+    return pf_net_send(io->fd, buf, len, timeout_ms);
+}
+
+static int io_recv(HttpIo *io, void *buf, size_t len, int timeout_ms)
+{
+    if (io->tls) return pf_tls_recv(io->tls, buf, len);
+    return pf_net_recv(io->fd, buf, len, timeout_ms);
+}
+
+static void io_close(HttpIo *io)
+{
+    if (io->tls) {
+        pf_tls_close(io->tls);
+        io->tls = NULL;
+    }
+    if (io->fd >= 0) {
+        pf_net_close(io->fd);
+        io->fd = -1;
+    }
 }
 
 static int deadline_passed(uint32_t deadline)
@@ -82,14 +114,14 @@ static int header_value(const char *headers, const char *name, char *out, size_t
     return 0;
 }
 
-static PfResult read_line(int fd, char *buf, size_t cap, uint32_t deadline)
+static PfResult read_line(HttpIo *io, char *buf, size_t cap, uint32_t deadline)
 {
     size_t n = 0;
     while (n + 1 < cap) {
         char c;
         int r;
         if (deadline_passed(deadline)) return PF_E_TIMEOUT;
-        r = pf_net_recv(fd, &c, 1, recv_timeout_ms());
+        r = io_recv(io, &c, 1, recv_timeout_ms());
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         if (c == '\n') {
@@ -120,7 +152,7 @@ static int same_origin(const PfConnConfig *a, const PfConnConfig *b)
            strcasecmp(a->host, b->host) == 0;
 }
 
-static PfResult read_body_n(int fd, uint8_t *out, size_t cap, size_t *len,
+static PfResult read_body_n(HttpIo *io, uint8_t *out, size_t cap, size_t *len,
                             size_t want, uint32_t deadline, int *truncated)
 {
     size_t done = 0;
@@ -133,7 +165,7 @@ static PfResult read_body_n(int fd, uint8_t *out, size_t cap, size_t *len,
             *truncated = 1;
             return PF_E_MEM;
         }
-        r = pf_net_recv(fd, tmp, chunk, recv_timeout_ms());
+        r = io_recv(io, tmp, chunk, recv_timeout_ms());
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         memcpy(out + *len + done, tmp, (size_t)r);
@@ -145,46 +177,46 @@ static PfResult read_body_n(int fd, uint8_t *out, size_t cap, size_t *len,
 
 /* Reads one chunk-size line (extensions allowed) and, for the terminating
  * zero chunk, the trailer lines.  *size == 0 means the body is complete. */
-static PfResult read_chunk_frame(int fd, uint32_t deadline, char *line,
+static PfResult read_chunk_frame(HttpIo *io, uint32_t deadline, char *line,
                                  size_t cap, unsigned long *size)
 {
     char *semi;
-    PfResult r = read_line(fd, line, cap, deadline);
+    PfResult r = read_line(io, line, cap, deadline);
     if (r != PF_OK) return r;
     semi = strchr(line, ';');
     if (semi) *semi = 0;
     if (!parse_size(line, 16, size)) return PF_E_PARSE;
     if (*size != 0) return PF_OK;
     for (;;) {
-        r = read_line(fd, line, cap, deadline);
+        r = read_line(io, line, cap, deadline);
         if (r != PF_OK) return r;
         if (!line[0]) break;
     }
     return PF_OK;
 }
 
-static PfResult read_chunked(int fd, uint8_t *out, size_t cap, size_t *len,
+static PfResult read_chunked(HttpIo *io, uint8_t *out, size_t cap, size_t *len,
                              uint32_t deadline, int *truncated, int prefix)
 {
     for (;;) {
         char line[64];
         unsigned long size = 0;
-        PfResult r = read_chunk_frame(fd, deadline, line, sizeof(line), &size);
+        PfResult r = read_chunk_frame(io, deadline, line, sizeof(line), &size);
         if (r != PF_OK) return r;
         if (size == 0) return PF_OK;
         if (*len + size > cap) {
             if (!prefix) { *truncated = 1; return PF_E_MEM; }
             *truncated = 1;
-            return read_body_n(fd, out, cap, len, cap - *len, deadline, truncated);
+            return read_body_n(io, out, cap, len, cap - *len, deadline, truncated);
         }
-        r = read_body_n(fd, out, cap, len, (size_t)size, deadline, truncated);
+        r = read_body_n(io, out, cap, len, (size_t)size, deadline, truncated);
         if (r != PF_OK) return r;
         {
             char crlf[3];
-            int rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
+            int rr = io_recv(io, crlf, 1, recv_timeout_ms());
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
+                rr = io_recv(io, crlf, 1, recv_timeout_ms());
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -236,7 +268,7 @@ static void line_sink_feed(LineSink *s, const uint8_t *data, size_t n)
     }
 }
 
-static PfResult read_lines_feed(int fd, size_t want, int until_close,
+static PfResult read_lines_feed(HttpIo *io, size_t want, int until_close,
                                 uint32_t deadline, LineSink *s)
 {
     size_t done = 0;
@@ -252,7 +284,7 @@ static PfResult read_lines_feed(int fd, size_t want, int until_close,
         } else {
             chunk = sizeof(tmp);
         }
-        n = pf_net_recv(fd, tmp, chunk, recv_timeout_ms());
+        n = io_recv(io, tmp, chunk, recv_timeout_ms());
         if (n == PF_E_TIMEOUT) return until_close ? PF_OK : PF_E_TIMEOUT;
         if (n == 0) return until_close ? PF_OK : PF_E_NET;
         if (n < 0) return PF_E_NET;
@@ -261,23 +293,23 @@ static PfResult read_lines_feed(int fd, size_t want, int until_close,
     }
 }
 
-static PfResult read_chunked_lines(int fd, uint32_t deadline, LineSink *s)
+static PfResult read_chunked_lines(HttpIo *io, uint32_t deadline, LineSink *s)
 {
     for (;;) {
         char line[64];
         unsigned long size = 0;
-        PfResult r = read_chunk_frame(fd, deadline, line, sizeof(line), &size);
+        PfResult r = read_chunk_frame(io, deadline, line, sizeof(line), &size);
         if (r != PF_OK) return r;
         if (size == 0) return PF_OK;
-        r = read_lines_feed(fd, (size_t)size, 0, deadline, s);
+        r = read_lines_feed(io, (size_t)size, 0, deadline, s);
         if (r != PF_OK) return r;
         if (s->stopped) return PF_OK;
         {
             char crlf[2];
-            int rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
+            int rr = io_recv(io, crlf, 1, recv_timeout_ms());
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = pf_net_recv(fd, crlf + 1, 1, recv_timeout_ms());
+                rr = io_recv(io, crlf + 1, 1, recv_timeout_ms());
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -292,8 +324,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                           char *err, size_t errcap, int depth)
 {
     int fd;
+    HttpIo hio;
     PfStr req;
-    char req_buf[4096];
+    char req_buf[8192];
     char headers[PF_HTTP_MAX_HEADER];
     size_t hn = 0;
     uint32_t deadline;
@@ -311,10 +344,6 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     deadline = port_now_us() +
                (line_fn ? (g_fetch_timeout_ms ? total_timeout_ms() : 240000u)
                         : total_timeout_ms()) * 1000u;
-    if (conn->tls) {
-        snprintf(err, errcap, "HTTPS is not supported; use HTTP on the LAN");
-        return PF_E_UNSUPPORTED;
-    }
 
     pf_str_init(&req, req_buf, sizeof(req_buf));
     pf_str_printf(&req,
@@ -338,40 +367,51 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     fd = pf_net_connect(conn->host, conn->port, connect_timeout_ms(), err, errcap);
     if (fd < 0) return (PfResult)fd;
 
-    r = pf_net_send(fd, req_buf, req.len, 6000);
+    hio.fd = fd;
+    hio.tls = NULL;
+    if (conn->tls) {
+        PfResult tr = pf_tls_open(fd, conn->host, &hio.tls, err, errcap);
+        if (tr != PF_OK) {
+            pf_net_close(fd);
+            return tr;
+        }
+    }
+
+    r = io_send(&hio, req_buf, req.len, 6000);
     if (r < 0) {
-        pf_net_close(fd);
+        io_close(&hio);
         snprintf(err, errcap, "could not send request");
         return PF_E_NET;
     }
     if (body_len > 0) {
-        r = pf_net_send(fd, body, body_len, 8000);
+        r = io_send(&hio, body, body_len, 8000);
         if (r < 0) {
-            pf_net_close(fd);
+            io_close(&hio);
             snprintf(err, errcap, "could not send request body");
             return PF_E_NET;
         }
     }
 
-    /* Read header block one line at a time (small and simple). */
+    /* Read header block one line at a time.  GitHub's signed asset redirect
+     * is ~1.5 KB, so a header line can be much longer than a Jellyfin one. */
     for (;;) {
-        char line[512];
+        char line[6144];
         size_t ln = 0;
         for (;;) {
             char c;
             if (deadline_passed(deadline)) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "server timed out");
                 return PF_E_TIMEOUT;
             }
-            r = pf_net_recv(fd, &c, 1, recv_timeout_ms());
+            r = io_recv(&hio, &c, 1, recv_timeout_ms());
             if (r == PF_E_TIMEOUT) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "server timed out");
                 return PF_E_TIMEOUT;
             }
             if (r <= 0) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "connection closed during response");
                 return PF_E_NET;
             }
@@ -382,7 +422,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 break;
             }
             if (ln + 2 >= sizeof(line)) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "malformed response");
                 return PF_E_PARSE;
             }
@@ -390,7 +430,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         }
         if (!line[0]) { header_done = 1; break; }
         if (hn + strlen(line) + 2 >= sizeof(headers)) {
-            pf_net_close(fd);
+            io_close(&hio);
             snprintf(err, errcap, "response headers too large");
             return PF_E_PARSE;
         }
@@ -401,13 +441,13 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         headers[hn] = 0;
     }
     if (!header_done) {
-        pf_net_close(fd);
+        io_close(&hio);
         return PF_E_PARSE;
     }
 
     /* Status line is the first header line. */
     if (strncmp(headers, "HTTP/", 5) != 0) {
-        pf_net_close(fd);
+        io_close(&hio);
         snprintf(err, errcap, "server did not speak HTTP");
         return PF_E_NOT_JELLYFIN;
     }
@@ -421,19 +461,20 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     if ((res->status == 301 || res->status == 302 || res->status == 303 ||
          res->status == 307 || res->status == 308) && res->location[0] && depth < 2) {
         PfConnConfig next;
-        char base_url[2048];
-        char location[1024];
-        char next_path[512];
+        char base_url[6144];
+        char location[6144];
+        char next_path[6144];
         const char *next_headers = extra_headers;
         const char *next_method = "GET";
         const void *next_body = NULL;
         size_t next_body_len = 0;
         int n;
-        pf_net_close(fd);
+        io_close(&hio);
         /* Resolve the Location against the URL we actually requested so that
          * both root-relative and path-relative redirects work. */
-        n = snprintf(base_url, sizeof(base_url), "http://%s:%d%s",
-                     conn->host, conn->port, path);
+        n = snprintf(base_url, sizeof(base_url), "%s://%s:%d%s",
+                     conn->tls ? "https" : "http", conn->host, conn->port,
+                     path);
         if (n < 0 || (size_t)n >= sizeof(base_url)) {
             snprintf(err, errcap, "redirect target is too large");
             return PF_E_MEM;
@@ -442,6 +483,10 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         next = *conn;
         if (pf_conn_set_url(&next, location) != PF_OK) {
             snprintf(err, errcap, "unsupported redirect");
+            return PF_E_NET;
+        }
+        if (conn->tls && !next.tls) {
+            snprintf(err, errcap, "refusing an HTTPS to HTTP redirect");
             return PF_E_NET;
         }
         pf_strlcpy(next_path, next.base_path[0] ? next.base_path : "/", sizeof(next_path));
@@ -467,14 +512,14 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         int have_len;
         unsigned long want = 0;
         if (res->status == 204 || res->status == 304) {
-            pf_net_close(fd);
+            io_close(&hio);
             return res->status >= 400 ? PF_E_HTTP : PF_OK;
         }
         chunked = header_value(headers, "Transfer-Encoding", te, sizeof(te)) &&
                   strstr(te, "chunked");
         have_len = header_value(headers, "Content-Length", cl, sizeof(cl));
         if (have_len && !parse_size(cl, 10, &want)) {
-            pf_net_close(fd);
+            io_close(&hio);
             snprintf(err, errcap, "bad Content-Length");
             return PF_E_PARSE;
         }
@@ -482,13 +527,13 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         if (line_fn) {
             LineSink sink;
             if (res->status >= 400) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "server: %d %s", res->status,
                          pf_http_status_text(res->status));
                 return PF_E_HTTP;
             }
             if (res->status < 200 || res->status >= 400) {
-                pf_net_close(fd);
+                io_close(&hio);
                 snprintf(err, errcap, "unexpected HTTP status %d",
                          res->status);
                 return PF_E_HTTP;
@@ -497,12 +542,12 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
             sink.fn = line_fn;
             sink.ctx = line_ctx;
             if (chunked)
-                status = read_chunked_lines(fd, deadline, &sink);
+                status = read_chunked_lines(&hio, deadline, &sink);
             else if (have_len)
-                status = read_lines_feed(fd, (size_t)want, 0, deadline, &sink);
+                status = read_lines_feed(&hio, (size_t)want, 0, deadline, &sink);
             else
-                status = read_lines_feed(fd, 0, 1, deadline, &sink);
-            pf_net_close(fd);
+                status = read_lines_feed(&hio, 0, 1, deadline, &sink);
+            io_close(&hio);
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
                 return status;
@@ -511,7 +556,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         }
 
         if (chunked) {
-            status = read_chunked(fd, out, cap, &res->body_len, deadline,
+            status = read_chunked(&hio, out, cap, &res->body_len, deadline,
                                   &res->truncated, prefix);
         } else if (have_len) {
             /* A prefix request only needs the beginning of a large body
@@ -520,7 +565,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 want = cap;
                 res->truncated = 1;
             }
-            status = read_body_n(fd, out, cap, &res->body_len, (size_t)want, deadline,
+            status = read_body_n(&hio, out, cap, &res->body_len, (size_t)want, deadline,
                                  &res->truncated);
         } else {
             /* read until close */
@@ -531,7 +576,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                     status = PF_E_TIMEOUT;
                     break;
                 }
-                n = pf_net_recv(fd, tmp, sizeof(tmp), recv_timeout_ms());
+                n = io_recv(&hio, tmp, sizeof(tmp), recv_timeout_ms());
                 if (n == 0) { status = PF_OK; break; }
                 if (n == PF_E_TIMEOUT) { status = PF_OK; break; }
                 if (n < 0) { status = PF_E_NET; break; }
@@ -553,7 +598,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
             }
         }
     }
-    pf_net_close(fd);
+    io_close(&hio);
     if (out && res->body_len < cap) out[res->body_len] = 0;
     if (status != PF_OK) {
         if (res->truncated) snprintf(err, errcap, "response too large");

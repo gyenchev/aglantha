@@ -62,6 +62,20 @@ endif
 CFLAGS  += $(FREETYPE_CFLAGS)
 LDFLAGS += $(FREETYPE_LIBS)
 
+# TLS for the update/GitHub client.  mbedTLS 2.28 on pspdev, 3.x on the host;
+# the code keeps to the API both versions share.
+MBEDTLS_CFLAGS := $(shell pkg-config --cflags mbedtls 2>/dev/null)
+MBEDTLS_LIBS   := $(shell pkg-config --libs mbedtls 2>/dev/null)
+ifeq ($(strip $(MBEDTLS_LIBS)),)
+MBEDTLS_PREFIX ?= /opt/homebrew/opt/mbedtls
+MBEDTLS_CFLAGS := -I$(MBEDTLS_PREFIX)/include
+MBEDTLS_LIBS   := -L$(MBEDTLS_PREFIX)/lib -lmbedtls -lmbedx509 -lmbedcrypto
+else
+MBEDTLS_LIBS   += -lmbedx509 -lmbedcrypto
+endif
+CFLAGS  += $(MBEDTLS_CFLAGS)
+LDFLAGS += $(MBEDTLS_LIBS)
+
 include mk/core.mk
 
 # Host tests and the simulator share one object tree.
@@ -101,7 +115,7 @@ STRICT_CFLAGS := -std=c99 -pedantic -Wall -Wextra -Wconversion \
 	-Wdouble-promotion -Wformat=2 -Wundef -Wpointer-arith \
 	-Wno-unused-parameter -Wno-missing-field-initializers \
 	-I. -Ivpn -Ithird_party/lwip/src/include -Itests \
-	-D_GNU_SOURCE -DPF_HOST_BUILD=1 $(FREETYPE_CFLAGS)
+	-D_GNU_SOURCE -DPF_HOST_BUILD=1 $(FREETYPE_CFLAGS) $(MBEDTLS_CFLAGS)
 ifeq ($(STRICT_WERROR),1)
 STRICT_CFLAGS += -Werror
 endif
