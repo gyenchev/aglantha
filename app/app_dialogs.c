@@ -32,12 +32,25 @@ void app_toast(App *a, const char *msg, int bad)
 #define NETCONF_DISCONNECT_MS 5000
 
 /* ------------------------------------------------------ confirm overlay */
-static void app_confirm(App *a, int action, const char *title, const char *msg)
+void app_confirm_open(App *a, int action, const char *title, const char *msg)
 {
     a->confirm_active = 1;
     a->confirm_action = action;
     pf_strlcpy(a->confirm_title, title ? title : "", sizeof(a->confirm_title));
     pf_strlcpy(a->confirm_msg, msg ? msg : "", sizeof(a->confirm_msg));
+}
+
+void app_confirm_bandwidth(App *a)
+{
+    char msg[160];
+    if (!a) return;
+    if (a->bw_state != APP_BW_DONE || a->bw_suggested_kbps <= 0) {
+        app_toast(a, "Run the bandwidth test first", 1);
+        return;
+    }
+    snprintf(msg, sizeof(msg), "Set Playback bitrate to %d kbps? Current is %d kbps.",
+             a->bw_suggested_kbps, a->cfg.bitrate_kbps);
+    app_confirm_open(a, APP_CONFIRM_BANDWIDTH, "Suggested bitrate", msg);
 }
 
 void app_confirm_draw(App *a, const Theme *t)
@@ -63,6 +76,9 @@ void app_confirm_action(App *a)
     a->confirm_active = 0;
     a->confirm_action = APP_CONFIRM_NONE;
     switch (action) {
+    case APP_CONFIRM_BANDWIDTH:
+        app_apply_bandwidth(a);
+        break;
     case APP_CONFIRM_NETCONF:
         if (!port_wlan_switch_on()) {
             app_toast(a, "WLAN switch is off. Turn it on, then select Network.", 1);
@@ -90,8 +106,8 @@ void app_open_netconf(App *a)
         return;
     }
     if (port_net_state() != PORT_NET_DOWN) {
-        app_confirm(a, APP_CONFIRM_NETCONF, "Wi-Fi settings",
-                    "Disconnect Wi-Fi and open settings?");
+        app_confirm_open(a, APP_CONFIRM_NETCONF, "Wi-Fi settings",
+                         "Disconnect Wi-Fi and open settings?");
         return;
     }
     if (port_netconf_open() == PF_OK) a->netconf_active = 1;

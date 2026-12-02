@@ -41,8 +41,22 @@ enum {
     NW_JOB_REPORT,
     NW_JOB_PING,
     NW_JOB_VPN_TEST,
-    NW_JOB_BROWSE
+    NW_JOB_BROWSE,
+    NW_JOB_BANDWIDTH
 };
+
+typedef struct NwBandwidthEvent {
+    int  req;
+    int  ok;
+    int  fallback;          /* measured through the item-download fallback */
+    int  via_vpn;           /* the sample ran through the WireGuard tunnel */
+    int  kbps;              /* measured throughput */
+    int  suggested_kbps;    /* one of the Settings -> Playback bitrates */
+    int  quality;           /* PF_BW_POOR..PF_BW_EXCELLENT */
+    uint32_t bytes;
+    uint32_t elapsed_ms;
+    char err[API_ERR_MAX];
+} NwBandwidthEvent;
 
 typedef struct NwImageEvent {
     int  req;
@@ -134,6 +148,9 @@ typedef struct NwStats {
     uint32_t cache_max;
     int  pending;
 
+    int  bw_running;
+    int  bw_progress;       /* 0..99 while the worker samples the link */
+
     int  vpn_enabled;
     char vpn_state[24];
     char vpn_error[160];
@@ -173,6 +190,9 @@ void nw_request_stream(NetWorker *w, int req, const char *url,
 void nw_request_image(NetWorker *w, int req, const char *id, int backdrop,
                       const char *tag, int slot);
 void nw_request_mark(NetWorker *w, int req, const char *item_id, int favorite, int value);
+/* Measures the link with Jellyfin's Playback/BitrateTest endpoint (or a
+ * bounded item download) and suggests a Playback bitrate. */
+void nw_request_bandwidth(NetWorker *w, int req, const char *fallback_item_id);
 /* Best-effort playback reporting; failures never reach the UI. */
 void nw_request_report(NetWorker *w, const PfPlaybackReport *report);
 void nw_wait_reports(NetWorker *w, int timeout_ms);
@@ -205,6 +225,7 @@ int  nw_take_session(NetWorker *w, NwSessionEvent *out);
 int  nw_take_error(NetWorker *w, NwError *out);
 int  nw_take_play_next(NetWorker *w, NwItemEvent *out);
 int  nw_take_playback(NetWorker *w, NwPlaybackEvent *out);
+int  nw_take_bandwidth(NetWorker *w, NwBandwidthEvent *out);
 int  nw_take_subtitle(NetWorker *w, NwSubtitleEvent *out);
 int  nw_take_video(NetWorker *w, NwVideoEvent *out);
 /* Buffer progress: stage 0 = playlist/init, 1 = fetching segments,

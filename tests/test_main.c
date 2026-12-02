@@ -68,6 +68,7 @@ static void check_int_impl(long long a, long long b, const char *file, int line)
 #include "test_secret.inc"
 #include "test_api.inc"
 #include "test_app.inc"
+#include "test_bandwidth.inc"
 #include "test_wg.inc"
 
 typedef struct { const char *name; void (*fn)(void); } TestCase;
@@ -104,6 +105,9 @@ static TestCase g_tests[] = {
     { "detailnav", test_detail_nav },
     { "playerosd", test_player_osd },
     { "nettoast", test_network_toast },
+    { "bandwidth", test_bandwidth },
+    { "bandwidthworker", test_bandwidth_worker },
+    { "bandwidthui", test_bandwidth_ui },
     { "app", test_app },
     { "integration", test_integration },
     { "wg", test_wg },
@@ -128,6 +132,9 @@ int main(int argc, char **argv)
         g_tests[i].fn();
         passed++;
     }
+    /* Tests that enter the UI allocate host textures through port_tex_upload;
+     * release them once for the whole run so LeakSanitizer sees a clean exit. */
+    port_gfx_shutdown();
     font_shutdown();
     port_shutdown();
     printf("\n%u test groups, %d checks, %d failure(s)\n", passed, g_checks, g_failures);

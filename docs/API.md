@@ -141,6 +141,23 @@ HLS fMP4, one-segment minimum, keyframe-aligned, text subtitles burned in or
 rendered locally, no PGS decode. Video and audio sample rings are separate; the
 decoder is the PSP Media Engine (`sceMpeg` for AVC, `sceAudiocodec` for AAC).
 
+## Diagnostics
+
+Settings → Network → **Bandwidth test** measures the link and suggests a
+Playback bitrate:
+
+```
+GET /Playback/BitrateTest?Size=524288
+```
+
+Jellyfin's `MediaInfoController` returns that many random bytes
+(`application/octet-stream`, 1..100,000,000). The worker runs three samples on
+the network thread, ignores the UI thread, and reports the rate, a quality band
+and a bitrate from the Playback choices. If a server does not expose the
+endpoint (404/405), the test falls back to a bounded download of a playable
+item (`GET /Items/{id}/Download`) and explicitly labels the result as a
+fallback. It refuses to run while a stream is starting or playing.
+
 ## Error handling
 
 - no route / connect refused → `network error`, retry offered
