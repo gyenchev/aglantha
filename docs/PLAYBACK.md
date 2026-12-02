@@ -15,8 +15,9 @@ network worker: playlist, init segment, media segments (fMP4)
       |-- jelly/videostream.c   bounded sample ring -> video thread
       '-- jelly/audiostream.c   bounded AAC ring -> audio thread
                               |
-              port/psp_port.c video thread: sceMpegGetAvcNalAu + sceMpegAvcDecode
-                             audio thread: sceAudiocodec + sceAudio
+              port/psp_media.c video thread: sceMpegGetAvcNalAu + sceMpegAvcDecode
+                              audio thread: sceAudiocodec + sceAudio
+              jelly/avclock.c   master clock, PTS pacing and seek targets
 ```
 
 The decoder runs on its own thread and publishes finished frames; the UI keeps

@@ -8,11 +8,12 @@
 PORTABLE_SRC := \
 	base/util.c base/mem.c base/arena.c base/json.c base/log.c base/prefs.c \
 	base/bytes.c base/str.c base/url.c base/time.c base/utf8.c base/b64.c \
-	base/jsonw.c base/kv.c \
+	base/jsonw.c base/kv.c base/ppm.c base/netprofile.c \
 	base/config.c base/secret.c \
 	io/http.c io/net.c \
 	vpn/blake2s.c vpn/wg_crypto.c vpn/wg_config.c vpn/wg.c vpn/vpn_net.c \
-	jelly/api.c jelly/parse.c jelly/image.c jelly/playback.c \
+	jelly/api.c jelly/parse.c jelly/image.c jelly/jpegdim.c \
+	jelly/avclock.c jelly/playback.c \
 	jelly/playback_cache.c jelly/mp4.c jelly/hls.c jelly/videostream.c \
 	jelly/audiostream.c jelly/subtitle.c \
 	model/item.c model/settings.c model/poster_cache.c model/worker.c \
@@ -47,4 +48,4 @@ THIRD_PARTY_SRC := \
 TEST_ONLY_SRC := jelly/psmf.c
 
 PLATFORM_SRC_HOST := port/host_port.c
-PLATFORM_SRC_PSP  := port/psp_port.c
+PLATFORM_SRC_PSP  := port/psp_port.c port/psp_media.c

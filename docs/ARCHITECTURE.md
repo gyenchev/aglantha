@@ -6,7 +6,10 @@ The portable core (`base/`, `io/`, `jelly/`, `model/`, `view/`, `page/`,
 `app/`) is C99 and contains no PSP headers. It is compiled unchanged for the
 host simulator, host tests and the PSP build.
 
-`port/port.h` (which pulls in `port/port_video.h`) is the platform seam:
+`port/port.h` is the platform seam umbrella. It includes the domain headers
+`port_time.h`, `port_fs.h`, `port_net.h`, `port_sync.h`, `port_gfx.h`,
+`port_sys.h` and `port_video.h`, so existing core code keeps one include while
+a translation unit can depend on only one area. The seam covers:
 
 - input, graphics (rects and textured quads), text and a separate button-icon
   atlas drawn as textures (Cross/Circle/Square/Triangle/L/R/Select/Start/D-pad)
@@ -20,6 +23,15 @@ host simulator, host tests and the PSP build.
 - memory diagnostics and the development framebuffer dump
 - playback: a PSMF/AVC decode thread (`sceMpeg`), an AAC thread
   (`sceAudiocodec`/`sceAudio`) and the audio gain applied to decoded PCM
+
+Pure format helpers used by the ports live in the portable core so they can be
+tested on the host: `base/utf8.c` (the OSK's UTF-8/UTF-16 conversion),
+`jelly/jpegdim.c` (the SOF marker scan that rejects progressive images),
+`base/ppm.c` (framebuffer capture), `jelly/avclock.c` (playback clock, PTS,
+pacing and seek targets) and `base/netprofile.c` (APCTL slot matching and
+connect order). The ports keep only the platform-specific glue: texture
+ownership, GU channel order, the PSP JPEG hardware reset, and the
+`sceMpeg`/`sceAudiocodec` calls made from `port/psp_media.c`.
 
 ## Threads
 
@@ -138,7 +150,9 @@ Movies, episodes, series and seasons share `PAGE_DETAIL` but not one layout:
 with the PSP device profile, then a transcode URL and play session. The worker
 fetches the HLS playlist and fMP4 segments, the muxer builds PSMF decode
 windows, and `port_video.h` hands them to the Media Engine thread; audio takes a
-separate AAC ring. `docs/PLAYBACK.md` covers the fMP4/PSMF details. PlaybackInfo
+separate AAC ring. `jelly/avclock.c` owns the master clock and the
+present/seek policy; the PSP port only supplies `port_now_ms()` and the decoded
+frames. `docs/PLAYBACK.md` covers the fMP4/PSMF details. PlaybackInfo
 also carries the media source's audio and subtitle tracks, which the player OSD
 uses without reloading the detail page.
 

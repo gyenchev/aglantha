@@ -10,7 +10,11 @@
 #include "jelly/mp4.h"
 #include "jelly/psmf.h"
 #include "jelly/image.h"
+#include "jelly/jpegdim.h"
+#include "jelly/avclock.h"
 #include "jelly/subtitle.h"
+#include "base/ppm.h"
+#include "base/netprofile.h"
 #include "model/poster_cache.h"
 #include "view/text.h"
 #include "view/font.h"
@@ -1491,6 +1495,82 @@ static void test_shared(void)
         CHECK_INT(conv[4], 0);
     }
 
+    /* --- UTF-8 <-> UTF-16 (PSP OSK) ------------------------------------- */
+    {
+        uint16_t wide[16];
+        char narrow[32];
+        size_t n;
+        /* ASCII and a 2-byte BMP code point (U+00E9), then U+041F. */
+        const char *mixed = "A\xC3\xA9\xD0\x9F";
+        n = pf_utf8_to_utf16(mixed, wide, PF_ARRAY_LEN(wide));
+        CHECK_INT((long long)n, 3);
+        CHECK_INT(wide[0], 'A');
+        CHECK_INT(wide[1], 0x00E9);
+        CHECK_INT(wide[2], 0x041F);
+        CHECK_INT(wide[3], 0);
+
+        /* The original PSP converter does not decode 3/4-byte sequences:
+         * each byte becomes '?'.  Emoji therefore need four fallbacks. */
+        n = pf_utf8_to_utf16("\xE2\x82\xAC", wide, PF_ARRAY_LEN(wide));
+        CHECK_INT((long long)n, 3);
+        CHECK_INT(wide[0], '?');
+        CHECK_INT(wide[1], '?');
+        CHECK_INT(wide[2], '?');
+        n = pf_utf8_to_utf16("\xF0\x9F\x98\x80", wide, PF_ARRAY_LEN(wide));
+        CHECK_INT((long long)n, 4);
+        CHECK_INT(wide[0], '?');
+        CHECK_INT(wide[3], '?');
+
+        /* Invalid, stray continuation and truncated sequences. */
+        n = pf_utf8_to_utf16("\xFF\x80\xC3", wide, PF_ARRAY_LEN(wide));
+        CHECK_INT((long long)n, 3);
+        CHECK_INT(wide[0], '?');
+        CHECK_INT(wide[1], '?');
+        CHECK_INT(wide[2], '?');
+
+        /* Capacity keeps one unit for the terminator. */
+        n = pf_utf8_to_utf16("abcd", wide, 3);
+        CHECK_INT((long long)n, 2);
+        CHECK_INT(wide[0], 'a');
+        CHECK_INT(wide[1], 'b');
+        CHECK_INT(wide[2], 0);
+        n = pf_utf8_to_utf16("abc", wide, 1);
+        CHECK_INT((long long)n, 0);
+        CHECK_INT(wide[0], 0);
+
+        /* UTF-16 -> UTF-8: ASCII, 2-byte and 3-byte BMP code points. */
+        {
+            const uint16_t src[] = { 'A', 0x00E9, 0x041F, 0 };
+            n = pf_utf16_to_utf8(src, PF_ARRAY_LEN(src), narrow,
+                                 sizeof(narrow));
+            CHECK_INT((long long)n, (long long)strlen(mixed));
+            CHECK_STR(narrow, mixed);
+        }
+        /* Surrogate code units are encoded as three bytes each (CESU-8),
+         * matching the PSP dialog path rather than pairing them. */
+        {
+            const uint16_t pair[] = { 0xD83D, 0xDE00, 0 };
+            n = pf_utf16_to_utf8(pair, PF_ARRAY_LEN(pair), narrow,
+                                 sizeof(narrow));
+            CHECK_INT((long long)n, 6);
+            CHECK_INT((int)(unsigned char)narrow[0], 0xED);
+            CHECK_INT((int)(unsigned char)narrow[2], 0xBD);
+            CHECK_INT((int)(unsigned char)narrow[3], 0xED);
+            CHECK_INT((int)(unsigned char)narrow[5], 0x80);
+        }
+        /* The length argument bounds the source even without a NUL. */
+        {
+            const uint16_t src[] = { 'A', 'B', 'C' };
+            n = pf_utf16_to_utf8(src, 2, narrow, sizeof(narrow));
+            CHECK_INT((long long)n, 2);
+            CHECK_STR(narrow, "AB");
+        }
+        /* Capacity truncation leaves room for the terminator. */
+        n = pf_utf16_to_utf8((const uint16_t[]){ 'A', 'B', 0 }, 3, narrow, 5);
+        CHECK_INT((long long)n, 1);
+        CHECK_STR(narrow, "A");
+    }
+
     /* --- base64 --------------------------------------------------------- */
     {
         uint8_t raw[32];
@@ -1616,6 +1696,250 @@ static void test_shared(void)
         CHECK_INT(pf_atomic_xchg_u32(&au, 9), 1);
         CHECK_INT(pf_atomic_add_u32(&au, 2), 11);
     }
+}
+
+static void port_test_sleeper(void *arg)
+{
+    (void)arg;
+    port_sleep_ms(100);
+}
+
+static void test_port(void)
+{
+    /* --- mkdir is idempotent ------------------------------------------- */
+    {
+        const char *dir = test_path("port-mkdir");
+        port_fs_remove(dir);
+        CHECK_INT(port_fs_mkdir(dir), PF_OK);
+        CHECK_INT(port_fs_mkdir(dir), PF_OK);
+        CHECK_INT(port_fs_exists(dir), 1);
+        port_fs_remove(dir);
+    }
+
+    /* --- read_file fills the buffer and respects cap -------------------- */
+    {
+        const char *path = test_path("port-big.bin");
+        static uint8_t big[8192];
+        static uint8_t back[8192];
+        size_t len = 0;
+        int i;
+        for (i = 0; i < (int)sizeof(big); i++) big[i] = (uint8_t)(i * 7 + 3);
+        CHECK_INT(port_fs_write_file_atomic(path, big, sizeof(big)), PF_OK);
+        CHECK_INT(port_fs_read_file(path, back, sizeof(back), &len), PF_OK);
+        CHECK_INT((long long)len, (long long)sizeof(big));
+        CHECK(pf_buf_eq(big, back, sizeof(big)));
+        memset(back, 0, sizeof(back));
+        CHECK_INT(port_fs_read_file(path, back, 100, &len), PF_OK);
+        CHECK_INT((long long)len, 100);
+        CHECK(pf_buf_eq(big, back, 100));
+        port_fs_remove(path);
+    }
+
+    /* --- write_file_atomic replaces the old contents ------------------- */
+    {
+        const char *path = test_path("port-atomic.txt");
+        char back[64];
+        size_t len = 0;
+        CHECK_INT(port_fs_write_file_atomic(path, "old", 3), PF_OK);
+        CHECK_INT(port_fs_write_file_atomic(path, "replacement", 11), PF_OK);
+        CHECK_INT(port_fs_read_file(path, back, sizeof(back) - 1, &len), PF_OK);
+        back[len] = 0;
+        CHECK_INT((long long)len, 11);
+        CHECK_STR(back, "replacement");
+        port_fs_remove(path);
+    }
+
+    /* --- stat does not truncate a >4 GiB size -------------------------- */
+    {
+        const char *path = test_path("port-sparse.bin");
+        uint8_t byte = 0x5A;
+        uint32_t size = 0;
+        int fd;
+        int made = 0;
+        port_fs_remove(path);
+        fd = port_fs_open(path, PORT_OPEN_WRITE | PORT_OPEN_CREATE |
+                                PORT_OPEN_TRUNC, 0644);
+        if (fd >= 0) {
+            if (port_fs_seek(fd, (int64_t)0x100000000LL, 0) ==
+                    (int64_t)0x100000000LL &&
+                port_fs_write(fd, &byte, 1) == 1)
+                made = 1;
+            port_fs_close(fd);
+        }
+        if (made) {
+            CHECK_INT(port_fs_stat(path, &size, NULL), PF_E_UNSUPPORTED);
+        } else {
+            /* File systems without sparse files cannot exercise this. */
+            printf("skip: sparse >4 GiB file not supported here\n");
+        }
+        port_fs_remove(path);
+    }
+
+    /* --- semaphore and thread join timeouts ---------------------------- */
+    {
+        PortSema *s = NULL;
+        PortThread *t = NULL;
+        if (port_sema_init(&s, 0) == PF_OK) {
+            CHECK_INT(port_sema_wait(s, 1), PF_E_TIMEOUT);
+            port_sema_post(s);
+            CHECK_INT(port_sema_wait(s, 1000), PF_OK);
+            port_sema_destroy(s);
+        }
+        if (port_thread_start(&t, "port-test", port_test_sleeper, NULL, 64) ==
+            PF_OK) {
+            CHECK_INT(port_thread_join(t, 1), PF_E_TIMEOUT);
+            CHECK_INT(port_thread_join(t, 2000), PF_OK);
+            port_thread_destroy(t);
+        }
+    }
+
+    /* --- JPEG marker scan ---------------------------------------------- */
+    {
+        /* SOI, SOF0 (payload length 17), 8-bit, 240x320, 3 components. */
+        static const uint8_t jpg[] = {
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08,
+            0x00, 0xF0, 0x01, 0x40, 0x03,
+            0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01
+        };
+        uint8_t prog[sizeof(jpg)];
+        uint8_t zero[sizeof(jpg)];
+        int w = 0, h = 0;
+        CHECK_INT(pf_jpeg_dimensions(jpg, sizeof(jpg), &w, &h), 1);
+        CHECK_INT(w, 320);
+        CHECK_INT(h, 240);
+        CHECK_INT(pf_jpeg_progressive(jpg, sizeof(jpg)), 0);
+        memcpy(prog, jpg, sizeof(jpg));
+        prog[3] = 0xC2;                         /* progressive SOF2 */
+        CHECK_INT(pf_jpeg_dimensions(prog, sizeof(prog), &w, &h), 1);
+        CHECK_INT(pf_jpeg_progressive(prog, sizeof(prog)), 1);
+        CHECK_INT(pf_jpeg_dimensions(jpg, 10, &w, &h), 0);
+        CHECK_INT(pf_jpeg_dimensions(jpg, 0, &w, &h), 0);
+        CHECK_INT(pf_jpeg_dimensions((const uint8_t *)"not a jpeg", 10,
+                                     &w, &h), 0);
+        memcpy(zero, jpg, sizeof(jpg));
+        zero[9] = zero[10] = 0;                 /* zero width */
+        CHECK_INT(pf_jpeg_dimensions(zero, sizeof(zero), &w, &h), 0);
+    }
+
+    /* --- PPM writer output --------------------------------------------- */
+    {
+        const char *path = test_path("ppm-test.ppm");
+        uint16_t fb[4];
+        char back[64];
+        size_t len = 0;
+        fb[0] = 0xF800;                         /* red */
+        fb[1] = 0x07E0;                         /* green */
+        fb[2] = 0x001F;                         /* blue */
+        fb[3] = 0xFFFF;                         /* white */
+        CHECK_INT(pf_ppm_write((const uint8_t *)fb, 2, 2, 2, path), PF_OK);
+        CHECK_INT(port_fs_read_file(path, back, sizeof(back), &len), PF_OK);
+        CHECK_INT((long long)len, 11 + 2 * 2 * 3);
+        CHECK_INT(memcmp(back, "P6\n2 2\n255\n", 11), 0);
+        CHECK_INT((int)(unsigned char)back[11], 0xFF);
+        CHECK_INT((int)(unsigned char)back[12], 0x00);
+        CHECK_INT((int)(unsigned char)back[13], 0x00);
+        CHECK_INT((int)(unsigned char)back[17], 0x00);
+        CHECK_INT((int)(unsigned char)back[18], 0x00);
+        CHECK_INT((int)(unsigned char)back[19], 0xFF);
+        port_fs_remove(path);
+    }
+}
+
+/* Playback clock and pacing policy that used to be inside psp_port.c. */
+static void test_avclock(void)
+{
+    PfAvClock c;
+    PfAvPace p;
+
+    /* Without audio the fallback clock only advances while playing. */
+    pf_avclock_init(&c, 1024, 1024);
+    pf_avclock_anchor(&c, 1000);
+    CHECK_INT(pf_avclock_position_ms(&c), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1000), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1100), 100);
+    CHECK_INT(pf_avclock_master_ms(&c, 1, 1200), 100);   /* pause: no drift */
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1300), 200);
+
+    /* Audio frames advance the heard clock by whole output buffers, centred
+     * on the buffer so the error is at most half a frame. */
+    pf_avclock_audio_frame(&c);
+    CHECK_INT(pf_avclock_position_ms(&c), 500);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 9000), 500);
+    pf_avclock_audio_frame(&c);
+    CHECK_INT(pf_avclock_position_ms(&c), 1500);
+    pf_avclock_audio_end(&c, 2000);
+    CHECK_INT(pf_avclock_position_ms(&c), 1500);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 2000), 1500);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 2500), 2000);
+
+    /* Seek target comparisons are signed, as the old inline checks were. */
+    CHECK_INT(pf_avclock_seek_pending(0, 0), 0);
+    CHECK_INT(pf_avclock_seek_pending(1000, 999), 1);
+    CHECK_INT(pf_avclock_seek_pending(1000, 1000), 0);
+    CHECK_INT(pf_avclock_seek_reached(0, 999), 0);
+    CHECK_INT(pf_avclock_seek_reached(1000, 999), 0);
+    CHECK_INT(pf_avclock_seek_reached(1000, 1000), 1);
+
+    /* Pacing: wait for PTS minus the decode lead, at most 20 ms per call. */
+    pf_avclock_init(&c, 44100, 1024);
+    pf_avclock_seek_done(&c, 1000, 1000);
+    pf_avclock_plan(&c, 0, 0, 0, 1030, 1000, &p);
+    CHECK_INT(p.paced, 1);
+    CHECK_INT(p.seeking, 0);
+    CHECK_INT(p.master_ms, 1000);
+    CHECK_INT(p.delta_ms, 30);
+    CHECK_INT(p.wait_ms, 20);
+    pf_avclock_plan(&c, 0, 0, 0, 1005, 1000, &p);
+    CHECK_INT(p.delta_ms, 5);
+    CHECK_INT(p.wait_ms, 0);                     /* decode now */
+
+    /* An in-ring seek is not paced until the cursor reaches the target. */
+    pf_avclock_plan(&c, 0, 500, 100, 0, 1000, &p);
+    CHECK_INT(p.seeking, 1);
+    CHECK_INT(p.paced, 0);
+    CHECK_INT(p.wait_ms, 0);
+    pf_avclock_plan(&c, 0, 500, 600, 0, 1000, &p);
+    CHECK_INT(p.seeking, 0);
+    CHECK_INT(p.paced, 0);                       /* target frame still waiting */
+
+    pf_avclock_seek_done(&c, 4000, 9000);
+    CHECK_INT(pf_avclock_position_ms(&c), 4000);
+}
+
+/* APCTL slot matching and candidate order, without any PSP calls. */
+static void test_netprofile(void)
+{
+    PfNetProfile profiles[PF_NETPROFILE_SLOTS];
+    static const uint8_t ssid[3] = { 0x01, 0x02, 0x03 };
+    int ids[PF_NETPROFILE_SLOTS];
+    int n;
+
+    memset(profiles, 0, sizeof(profiles));
+    profiles[0].valid = 1;
+    pf_strlcpy(profiles[0].name, "Home", sizeof(profiles[0].name));
+    profiles[1].valid = 1;
+    pf_strlcpy(profiles[1].name, "Work", sizeof(profiles[1].name));
+    memcpy(profiles[1].ssid, ssid, sizeof(ssid));
+    profiles[1].ssid_len = (int)sizeof(ssid);
+    profiles[2].valid = 0;
+
+    CHECK_INT(pf_netprofile_match(profiles, PF_NETPROFILE_SLOTS,
+                                  "Home", NULL, 0), 1);
+    CHECK_INT(pf_netprofile_match(profiles, PF_NETPROFILE_SLOTS,
+                                  "Renamed", ssid, sizeof(ssid)), 2);
+    CHECK_INT(pf_netprofile_match(profiles, PF_NETPROFILE_SLOTS,
+                                  "Renamed", (const uint8_t *)"x", 1), 0);
+
+    n = pf_netprofile_candidates(3, ids, PF_NETPROFILE_SLOTS);
+    CHECK_INT(n, 1);
+    CHECK_INT(ids[0], 3);
+    n = pf_netprofile_candidates(0, ids, PF_NETPROFILE_SLOTS);
+    CHECK_INT(n, PF_NETPROFILE_SLOTS);
+    CHECK_INT(ids[0], 1);
+    CHECK_INT(ids[PF_NETPROFILE_SLOTS - 1], PF_NETPROFILE_SLOTS);
+    n = pf_netprofile_candidates(99, ids, 3);
+    CHECK_INT(n, 3);
+    CHECK_INT(ids[2], 3);
 }
 
 static void test_uilist(void)
