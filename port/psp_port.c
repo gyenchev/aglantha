@@ -9,6 +9,8 @@
 #include "base/netprofile.h"
 
 #include <pspkernel.h>
+#include <pspinit.h>
+#include <systemctrl.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
 #include <pspgu.h>
@@ -581,6 +583,34 @@ int port_suspend_resumed(void)
 }
 int port_on_psp(void) { return 1; }
 
+/* The running EBOOT cannot replace itself, so the new build is launched from
+ * staging/ and commits the swap on its first frames.  The path must be
+ * absolute: a relative path leaves the CFW loader in a blank boot. */
+int port_update_launch(const char *staged_path)
+{
+    struct SceKernelLoadExecVSHParam vsh;
+    const char *colon;
+    int rc;
+
+    colon = staged_path ? strchr(staged_path, ':') : NULL;
+    if (!staged_path || !staged_path[0] ||
+        (staged_path[0] != '/' && (!colon || colon[1] != '/'))) {
+        pf_logf("update: refusing a non-absolute staged path");
+        return PF_E_ARG;
+    }
+    pf_logf("update: launching staged %s", staged_path);
+    pf_log_flush();
+    memset(&vsh, 0, sizeof(vsh));
+    vsh.size = sizeof(vsh);
+    vsh.key = "game";
+    vsh.unk5 = 0x10000;
+    rc = sctrlKernelLoadExecVSHWithApitype(PSP_INIT_APITYPE_MS2, staged_path,
+                                           &vsh);
+    pf_logf("update: staged launch returned %d", rc);
+    pf_log_flush();
+    return rc < 0 ? (int)PF_E_IO : rc;
+}
+
 uint32_t port_now_us(void)
 {
     return (uint32_t)sceKernelGetSystemTimeWide();
@@ -708,11 +738,13 @@ int port_fs_mkdir(const char *path)
     return sceIoMkdir(path, 0777) < 0 ? PF_E_IO : 0;
 }
 
+int port_fs_rmdir(const char *path) { return sceIoRmdir(path) < 0 ? PF_E_IO : 0; }
 int port_fs_remove(const char *path) { return sceIoRemove(path) < 0 ? PF_E_IO : 0; }
 int port_fs_rename(const char *from, const char *to)
 {
     return sceIoRename(from, to) < 0 ? PF_E_IO : 0;
 }
+void port_fs_sync(void) { sceIoSync("ms0:", 0); }
 
 int port_fs_stat(const char *path, uint32_t *size, int *is_dir)
 {

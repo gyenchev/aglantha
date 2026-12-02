@@ -56,6 +56,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             case PAGE_SEARCH: page_search_input(a, dir); break;
+            case PAGE_UPDATE: page_update_input(a, dir); break;
             default: break;
             }
         } else if ((in->analog_x || in->analog_y) && p->id != PAGE_PLAYER) {
@@ -72,6 +73,7 @@ void app_input(App *a, const PortInput *in)
                 case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
                 case PAGE_CONNECT: page_connect_input(a, dir); break;
                 case PAGE_SEARCH: page_search_input(a, dir); break;
+                case PAGE_UPDATE: page_update_input(a, dir); break;
                 default: break;
                 }
             }
@@ -88,6 +90,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             case PAGE_SEARCH: page_search_input(a, dir); break;
+            case PAGE_UPDATE: page_update_input(a, dir); break;
             default: break;
             }
         }
@@ -109,7 +112,7 @@ void app_input(App *a, const PortInput *in)
                 continue;
             }
             if (p->id == PAGE_SETTINGS || p->id == PAGE_DIAGNOSTICS ||
-                p->id == PAGE_VPN) app_pop(a);
+                p->id == PAGE_VPN || p->id == PAGE_UPDATE) app_pop(a);
             else if (p->id != PAGE_CONNECT) {
                 Page *sp = app_push(a, PAGE_SETTINGS, "Settings");
                 app_enter_page(a, sp);
@@ -154,6 +157,7 @@ void app_input(App *a, const PortInput *in)
         case PAGE_NOW_PLAYING: page_now_playing_input(a, k); break;
         case PAGE_CONNECT: page_connect_input(a, k); break;
         case PAGE_SEARCH: page_search_input(a, k); break;
+        case PAGE_UPDATE: page_update_input(a, k); break;
         default: break;
         }
     }

@@ -73,6 +73,14 @@ The script opens search from Home, types `night` through the OSK seam, scrolls
 through the grouped hits, turns to page 2 with R, clears the query to show the
 recent searches, and then opens a library to show the scoped variant.
 
+### Software update walkthrough
+
+`tests/ui_update_walkthrough.txt` opens Settings → System → Software update,
+shows the latest release and the version list, confirms an install, captures
+the progress and ready states, and ends on the manual fallback (the host has no
+CFW loader). `tools/capture_update_shots.sh` starts the fake server with the
+release fixtures and refreshes `docs/screenshots/self-update`.
+
 ## Fake Jellyfin server
 
 ```sh
@@ -87,8 +95,14 @@ Endpoints are the ones in `docs/API.md`. Test-only controls:
 - `GET /__redirect` — 302 to `/System/Info/Public`
 - `GET /__shutdown` — stop the server
 - `POST /__reset` — reset marks/state
+- `GET /api/github/releases` — GitHub releases fixture for the update page
+- `GET /aglantha/EBOOT.PBP` — a small valid PBP for the staged download
+- `GET /api/github/rate-limited` — a 403 with GitHub's rate-limit message
 
 Start it with `--mode html` to simulate a non-Jellyfin HTTP server.
+`--update-delay-ms N` slows the update asset in 8 KB chunks so the simulator
+can capture the progress frame; `tools/capture_update_shots.sh` does this and
+refreshes `docs/screenshots/self-update/*.png`.
 
 Tests pick a per-process port automatically; set `AGLANTHA_FAKE_PORT` to override.
 

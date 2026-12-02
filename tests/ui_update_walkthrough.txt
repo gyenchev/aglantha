@@ -1,0 +1,48 @@
+# Software update walkthrough for the host simulator.
+# Run against tests/fake_jellyfin.py with AGLANTHA_UPDATE_API pointing at
+# /api/github/releases; see docs/UPDATE.md and tools/capture_update_shots.sh.
+# The fake server has no CFW loader, so the last frame is the manual fallback.
+wait 260
+tap select
+wait 20
+tap r
+tap r
+tap r
+tap r
+wait 20
+tap down
+tap down
+tap down
+tap down
+tap down
+tap down
+tap down
+wait 20
+shot build/shots/update-settings.ppm
+tap cross
+wait 60
+shot build/shots/update-latest.ppm
+tap cross
+wait 12
+shot build/shots/update-confirm.ppm
+tap circle
+wait 10
+tap down
+wait 12
+shot build/shots/update-list.ppm
+tap up
+wait 8
+tap cross
+wait 10
+tap cross
+wait 15
+shot build/shots/update-progress.ppm
+wait 30
+shot build/shots/update-ready-a.ppm
+wait 6
+shot build/shots/update-ready-b.ppm
+wait 8
+shot build/shots/update-ready-c.ppm
+wait 60
+shot build/shots/update-fallback.ppm
+quit

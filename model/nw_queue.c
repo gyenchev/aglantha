@@ -349,6 +349,26 @@ void nw_request_bandwidth(NetWorker *w, int req, const char *fallback_item_id)
     nw_enqueue(w, &j);
 }
 
+void nw_request_update_list(NetWorker *w, int req)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_UPDATE_LIST, req);
+    nw_enqueue(w, &j);
+}
+
+void nw_request_update_download(NetWorker *w, int req, const char *url,
+                                unsigned long size, const char *version)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_UPDATE_DOWNLOAD, req);
+    pf_strlcpy(j.url, url ? url : "", sizeof(j.url));
+    pf_strlcpy(j.name, version ? version : "", sizeof(j.name));
+    j.ticks = (long long)size;
+    nw_enqueue(w, &j);
+}
+
 int nw_cache_range(NetWorker *w, long long *start_ticks, long long *end_ticks)
 {
     int ok;

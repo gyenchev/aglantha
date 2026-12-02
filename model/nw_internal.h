@@ -36,6 +36,10 @@
 #define NW_BW_SAMPLES 3
 #define NW_BW_TIMEOUT_MS 12000
 #define NW_AUDIO_FILE_CAP (6 * 1024 * 1024)
+/* GitHub's five current releases are ~24 KB; a bounded body keeps a hostile
+ * or much larger response from growing the heap.  The JSON parser uses the
+ * bounded static arena in model/update.c. */
+#define NW_UPDATE_BODY_CAP (128 * 1024)
 
 #define NJ_AUTH NW_JOB_AUTH
 #define NJ_HOME NW_JOB_HOME
@@ -63,6 +67,8 @@
 #define NJ_THEME NW_JOB_THEME
 #define NJ_EXTRAS NW_JOB_EXTRAS
 #define NJ_TRICKPLAY NW_JOB_TRICKPLAY
+#define NJ_UPDATE_LIST NW_JOB_UPDATE_LIST
+#define NJ_UPDATE_DOWNLOAD NW_JOB_UPDATE_DOWNLOAD
 
 typedef struct NetJob {
     int  kind;
@@ -195,6 +201,14 @@ struct NetWorker {
     int extras_ready;
     NwTrickEvent trick;
     int trick_ready;
+    NwUpdateListEvent update_list;
+    int update_list_ready;
+    NwUpdateDownloadEvent update;
+    int update_ready;
+    int update_active;
+    unsigned long update_bytes;
+    unsigned long update_total;
+    uint8_t *update_body;
     uint16_t *trick_px;
     uint8_t *trick_buf;
     size_t trick_buf_cap;
@@ -265,6 +279,8 @@ void nw_job_audio(NetWorker *w, NetJob *j);
 void nw_job_lyrics(NetWorker *w, NetJob *j);
 void nw_job_playlist(NetWorker *w, NetJob *j);
 void nw_job_theme(NetWorker *w, NetJob *j);
+void nw_job_update_list(NetWorker *w, NetJob *j);
+void nw_job_update_download(NetWorker *w, NetJob *j);
 
 /* nw_image.c */
 void nw_job_image(NetWorker *w, NetJob *j);

@@ -13,7 +13,8 @@ enum {
     APP_CONFIRM_NONE = 0,
     APP_CONFIRM_NETCONF,
     APP_CONFIRM_BANDWIDTH,
-    APP_CONFIRM_PLAYLIST_DELETE
+    APP_CONFIRM_PLAYLIST_DELETE,
+    APP_CONFIRM_UPDATE
 };
 
 /* app_requests.c — worker result handlers, called once per frame. */

@@ -9,6 +9,7 @@
 #include "jelly/trickplay.h"
 #include "model/poster_cache.h"
 #include "model/settings.h"
+#include "model/update.h"
 #include "vpn/wg.h"
 
 #define NW_POSTER_SLOTS 27
@@ -51,7 +52,9 @@ enum {
     NW_JOB_PLAYLIST,
     NW_JOB_THEME,
     NW_JOB_EXTRAS,
-    NW_JOB_TRICKPLAY
+    NW_JOB_TRICKPLAY,
+    NW_JOB_UPDATE_LIST,
+    NW_JOB_UPDATE_DOWNLOAD
 };
 
 /* Playlist worker operations (NetJob.op). */
@@ -207,6 +210,27 @@ typedef struct NwTrickEvent {
     char err[API_ERR_MAX];
 } NwTrickEvent;
 
+/* A parsed GitHub releases list.  The first entry is the latest stable
+ * release. */
+typedef struct NwUpdateListEvent {
+    int          req;
+    int          ok;
+    PfUpdateList list;
+    char         err[API_ERR_MAX];
+} NwUpdateListEvent;
+
+/* Result of staging an EBOOT under <data>/staging/EBOOT.PBP.  On success the
+ * pending file is already written and the main thread only has to launch the
+ * staged build. */
+typedef struct NwUpdateDownloadEvent {
+    int           req;
+    int           ok;
+    unsigned long bytes;
+    char          version[PF_UPDATE_VERSION_MAX];
+    char          staged[PF_UPDATE_PATH_MAX];
+    char          err[API_ERR_MAX];
+} NwUpdateDownloadEvent;
+
 typedef struct NwError {
     int  req;
     int  kind;              /* job kind */
@@ -307,6 +331,16 @@ void nw_request_mark(NetWorker *w, int req, const char *item_id, int favorite, i
 /* Measures the link with Jellyfin's Playback/BitrateTest endpoint (or a
  * bounded item download) and suggests a Playback bitrate. */
 void nw_request_bandwidth(NetWorker *w, int req, const char *fallback_item_id);
+/* GitHub releases list and staged EBOOT download for Settings -> Software
+ * update.  The download writes staging/EBOOT.PBP and EBOOT.PBP.tmp and leaves
+ * update.pending behind; the UI launches the staged build. */
+void nw_request_update_list(NetWorker *w, int req);
+void nw_request_update_download(NetWorker *w, int req, const char *url,
+                                unsigned long size, const char *version);
+int  nw_take_update_list(NetWorker *w, NwUpdateListEvent *out);
+int  nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out);
+void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+                        unsigned long *total);
 /* Best-effort playback reporting; failures never reach the UI. */
 void nw_request_report(NetWorker *w, const PfPlaybackReport *report);
 void nw_wait_reports(NetWorker *w, int timeout_ms);

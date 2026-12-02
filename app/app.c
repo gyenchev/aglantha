@@ -37,6 +37,7 @@ static void app_poll_worker(App *a)
     app_take_home(a);
     app_take_list(a);
     app_take_bandwidth(a);
+    app_take_update(a);
     app_take_search(a);
     app_take_playback(a);
     app_take_subtitle(a);
@@ -238,6 +239,13 @@ void app_frame(App *a, const PortInput *in)
         return;
     }
     app_poll_worker(a);
+    /* The staged build commits the EBOOT swap once the first home screen has
+     * been drawn, so a crash before this point leaves the old EBOOT intact. */
+    if (!a->update_commit_done && a->frame_no >= 2) {
+        a->update_commit_done = 1;
+        app_update_boot_commit(a);
+    }
+    app_update_tick(a);
     a->buffer_valid = a->worker &&
         nw_buffer_range(a->worker, &a->buffer_start_ticks,
                         &a->buffer_end_ticks);
@@ -379,6 +387,7 @@ void app_frame(App *a, const PortInput *in)
             case PAGE_NOW_PLAYING: page_now_playing_draw(a); break;
             case PAGE_CONNECT: page_connect_draw(a); break;
             case PAGE_SEARCH: page_search_draw(a); break;
+            case PAGE_UPDATE: page_update_draw(a); break;
             default: break;
             }
             app_music_draw_bar(a, t);

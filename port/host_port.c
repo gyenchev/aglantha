@@ -101,6 +101,14 @@ int port_suspend_resumed(void)
     return v;
 }
 
+/* The host has no CFW loader.  The staged commit itself is portable and is
+ * exercised directly by the tests. */
+int port_update_launch(const char *staged_path)
+{
+    (void)staged_path;
+    return PF_E_UNSUPPORTED;
+}
+
 uint32_t port_now_us(void)
 {
     struct timespec ts;
@@ -205,11 +213,13 @@ int port_fs_mkdir(const char *path)
     if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
     return PF_E_IO;
 }
+int port_fs_rmdir(const char *path) { return rmdir(path) == 0 ? 0 : PF_E_IO; }
 int port_fs_remove(const char *path) { return remove(path) == 0 ? 0 : PF_E_IO; }
 int port_fs_rename(const char *from, const char *to)
 {
     return rename(from, to) == 0 ? 0 : PF_E_IO;
 }
+void port_fs_sync(void) {}
 
 int port_fs_stat(const char *path, uint32_t *size, int *is_dir)
 {

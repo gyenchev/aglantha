@@ -28,6 +28,10 @@ SERVER_NAME = "Test Jellyfin"
 SERVER_VERSION = "10.9.9"
 # Used by the bounded-download fallback when a server has no BitrateTest.
 FALLBACK_BLOB = bytes(range(256)) * 4096  # 1 MiB
+# A small but valid PBP for the GitHub update fixtures.  The magic and size
+# are what the client validates before staging it for the self-commit.
+UPDATE_PBP = b"\x00PBP" + b"AGLANTHA-TEST-EBOOT\n" + bytes(range(256)) * 6000
+UPDATE_ZIP = b"PK\x03\x04" + b"Z" * 2000
 AUDIO = (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" +
          bytes(32768))
 
@@ -53,6 +57,7 @@ class State:
         self.resume = {"m1": 1800000000, "e1": 300000000}
         self.delay_ms = 0
         self.bw_delay_ms = 0
+        self.update_delay_ms = 0
         self.bw_requests = 0
         self.bw_bytes = 0
         self.downloads = 0
@@ -363,6 +368,45 @@ def parse_qs(path):
     p, q = path.split("?", 1)
     return p, urllib.parse.parse_qs(q)
 
+def github_releases(port):
+    """A GitHub /releases fixture: stable, prerelease and draft entries plus
+    releases without an EBOOT asset."""
+    base = "http://127.0.0.1:%d" % port
+
+    def release(tag, name, date, body, draft=False, prerelease=False,
+                with_asset=True):
+        assets = [{"name": "aglantha-psp.zip", "size": len(UPDATE_ZIP),
+                   "browser_download_url": base + "/aglantha/aglantha-psp.zip"}]
+        if with_asset:
+            assets.insert(0, {
+                "name": "EBOOT.PBP", "size": len(UPDATE_PBP),
+                "browser_download_url": base + "/aglantha/EBOOT.PBP"})
+        return {
+            "tag_name": tag, "name": name, "draft": draft,
+            "prerelease": prerelease,
+            "published_at": date + "T06:00:00Z",
+            "body": body, "assets": assets,
+        }
+
+    return [
+        release("v1.6.0-rc1", "Aglantha 1.6.0 RC1", "2026-01-05",
+                "Release candidate that must not appear.",
+                prerelease=True),
+        release("v1.5.0", "Aglantha 1.5.0", "2026-01-02",
+                "Fixed subtitle centring and poster-cache compaction.\n\n"
+                "Adds the in-app software update."),
+        release("v1.4.1", "Aglantha 1.4.1", "2025-12-20",
+                "Small playback and network fixes."),
+        release("v1.4.0", "Aglantha 1.4.0", "2025-12-10",
+                "TLS transport for HTTPS endpoints."),
+        release("v1.3.0", "Aglantha 1.3.0", "2025-11-28",
+                "Global search and music browsing."),
+        release("v1.2.0", "Aglantha 1.2.0", "2025-11-10",
+                "Draft release that must not appear.", draft=True),
+        release("v1.1.0", "Aglantha 1.1.0", "2025-10-01",
+                "Release without an EBOOT asset.", with_asset=False),
+    ]
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, fmt, *args):
@@ -395,6 +439,23 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             # The client only reads a prefix of the fallback asset.
+            pass
+
+    def send_update_asset(self):
+        data = UPDATE_PBP
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        with STATE.lock:
+            delay = STATE.update_delay_ms
+        try:
+            for off in range(0, len(data), 8192):
+                self.wfile.write(data[off:off + 8192])
+                self.wfile.flush()
+                if delay:
+                    time.sleep(delay / 1000.0)
+        except (BrokenPipeError, ConnectionResetError):
             pass
 
     def send_empty(self, status=204):
@@ -524,6 +585,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/__shutdown":
             self.send_json({"bye": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        # --- GitHub releases fixtures (no Jellyfin auth) ---
+        if path == "/api/github/releases":
+            self.send_json(github_releases(self.server.server_port))
+            return
+        if path == "/api/github/rate-limited":
+            self.send_json(
+                {"message": "API rate limit exceeded for 127.0.0.1."}, 403)
+            return
+        if path == "/aglantha/EBOOT.PBP":
+            self.send_update_asset()
+            return
+        if path == "/aglantha/aglantha-psp.zip":
+            self.send_bytes(UPDATE_ZIP, "application/zip")
             return
 
         if not path.startswith("/Items/") or "/Images/" not in path:
@@ -948,10 +1024,13 @@ def main():
     ap.add_argument("--mode", default="normal")
     ap.add_argument("--bw-delay-ms", type=int, default=0,
                     help="delay each BitrateTest response (UI screenshots)")
+    ap.add_argument("--update-delay-ms", type=int, default=0,
+                    help="delay each 8 KB update asset chunk (UI screenshots)")
     args = ap.parse_args()
     os.makedirs(DATA_DIR, exist_ok=True)
     STATE.mode = args.mode
     STATE.bw_delay_ms = max(0, args.bw_delay_ms)
+    STATE.update_delay_ms = max(0, args.update_delay_ms)
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print("fake jellyfin on %d (%s)" % (args.port, args.mode), flush=True)

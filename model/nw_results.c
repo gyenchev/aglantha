@@ -419,6 +419,45 @@ int nw_take_trickplay(NetWorker *w, NwTrickEvent *out)
     return got;
 }
 
+int nw_take_update_list(NetWorker *w, NwUpdateListEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->update_list_ready) {
+        *out = w->update_list;
+        w->update_list_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->update_ready) {
+        *out = w->update;
+        w->update_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+                        unsigned long *total)
+{
+    if (!w) return;
+    nw_lock(w);
+    if (active) *active = w->update_active;
+    if (bytes) *bytes = w->update_bytes;
+    if (total) *total = w->update_total;
+    nw_unlock(w);
+}
+
 int nw_take_video(NetWorker *w, NwVideoEvent *out)
 {
     int got = 0;

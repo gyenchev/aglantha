@@ -16,19 +16,20 @@ PORTABLE_SRC := \
 	jelly/avclock.c jelly/playback.c \
 	jelly/playback_cache.c jelly/mp4.c jelly/hls.c jelly/videostream.c \
 	jelly/audiostream.c jelly/subtitle.c jelly/segments.c jelly/trickplay.c \
-	model/item.c model/settings.c model/poster_cache.c model/bandwidth.c model/worker.c \
+	model/item.c model/settings.c model/poster_cache.c model/bandwidth.c model/update.c model/worker.c \
 	model/nw_queue.c model/nw_jobs.c model/nw_stream.c \
 	model/nw_stream_fetch.c model/nw_image.c model/nw_report.c \
-	model/nw_vpn.c model/nw_results.c \
+	model/nw_vpn.c model/nw_results.c model/nw_update.c \
 	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
 	view/icon_data.c view/metrics.c view/list.c \
 	page/page_home.c page/page_library.c page/page_detail.c \
 	page/page_now_playing.c \
 	page/page_player.c page/page_settings.c page/page_connect.c \
-	page/page_diag.c page/page_vpn.c page/page_search.c \
+	page/page_diag.c page/page_vpn.c page/page_search.c page/page_update.c \
 	app/app.c app/app_nav.c app/app_requests.c app/app_music.c app/app_session.c \
 	app/app_settings.c app/app_playback.c app/app_player.c \
-	app/app_images.c app/app_dialogs.c app/app_input.c app/app_net.c
+	app/app_images.c app/app_dialogs.c app/app_input.c app/app_net.c \
+	app/app_update.c
 
 THIRD_PARTY_SRC := \
 	third_party/lwip/src/core/init.c third_party/lwip/src/core/def.c \

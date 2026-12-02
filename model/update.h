@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* GitHub release metadata, the pending-update file and the staged EBOOT
+ * commit.  The parser and the commit protocol are pure portable code so they
+ * can be unit-tested without a network or a Memory Stick. */
+#ifndef MODEL_UPDATE_H
+#define MODEL_UPDATE_H
+
+#include "base/base.h"
+
+/* The public GitHub releases endpoint.  The host build may override it with
+ * AGLANTHA_UPDATE_API so the simulator and tests can point at the fake
+ * server. */
+#define PF_UPDATE_API_URL \
+    "https://api.github.com/repos/gyenchev/aglantha/releases?per_page=10"
+#define PF_UPDATE_API_ENV "AGLANTHA_UPDATE_API"
+
+#define PF_UPDATE_MAX_RELEASES 8
+#define PF_UPDATE_TAG_MAX 32
+#define PF_UPDATE_VERSION_MAX 32
+#define PF_UPDATE_NAME_MAX 64
+#define PF_UPDATE_DATE_MAX 20
+#define PF_UPDATE_NOTES_MAX 400
+#define PF_UPDATE_URL_MAX 300
+#define PF_UPDATE_PATH_MAX 320
+#define PF_UPDATE_PENDING_MAX 768
+
+/* One stable release that has an EBOOT.PBP asset. */
+typedef struct PfUpdateRelease {
+    char          tag[PF_UPDATE_TAG_MAX];       /* displayed as GitHub wrote it */
+    char          version[PF_UPDATE_VERSION_MAX]; /* tag without a leading v */
+    char          name[PF_UPDATE_NAME_MAX];
+    char          date[PF_UPDATE_DATE_MAX];     /* YYYY-MM-DD of published_at */
+    char          notes[PF_UPDATE_NOTES_MAX];   /* body, newlines flattened */
+    char          url[PF_UPDATE_URL_MAX];       /* browser_download_url */
+    unsigned long size;                         /* asset size in bytes */
+} PfUpdateRelease;
+
+typedef struct PfUpdateList {
+    PfUpdateRelease releases[PF_UPDATE_MAX_RELEASES];
+    int             count;
+} PfUpdateList;
+
+/* Contents of <data>/update.pending.  All paths are absolute on the PSP; the
+ * stored values are informational and the commit derives the live paths from
+ * its data directory. */
+typedef struct PfUpdatePending {
+    char          version[PF_UPDATE_VERSION_MAX];
+    unsigned long size;
+    char          target[PF_UPDATE_PATH_MAX];
+    char          staged[PF_UPDATE_PATH_MAX];
+    char          tmp[PF_UPDATE_PATH_MAX];
+} PfUpdatePending;
+
+enum {
+    PF_UPDATE_NOTHING = 0,   /* no pending file, or a stale one was cleaned */
+    PF_UPDATE_COMMITTED = 1
+};
+
+/* Compares dotted numeric versions ("1.4.0", "v1.10.2", "1.4.0-beta").
+ * Returns <0 when a < b, 0 when equal and >0 when a > b.  Missing parts are
+ * zero, so "1.4" equals "1.4.0".  Non-numeric tails are ignored. */
+int pf_version_compare(const char *a, const char *b);
+
+/* Resolves the API URL: the environment override on the host build, the
+ * GitHub URL otherwise. */
+const char *pf_update_api_url(void);
+
+/* Parses a GitHub /releases array.  Drafts, prereleases and releases without
+ * an EBOOT.PBP asset are skipped.  API order is preserved, so the first entry
+ * is the latest stable release.  Notes are flattened and truncated. */
+PfResult pf_update_parse_releases(const char *json, size_t len,
+                                  PfUpdateList *out);
+
+/* A PBP asset starts with 00 50 42 50. */
+int pf_pbp_magic_ok(const uint8_t *data, size_t len);
+
+/* Checks a downloaded asset: the magic is required; when `expected` is
+ * non-zero the byte count must match exactly. */
+int pf_update_asset_ok(const uint8_t *head, size_t head_len,
+                       unsigned long actual, unsigned long expected);
+
+/* Formats/parses the pending file:
+ *
+ *     v1
+ *     version=1.5.0
+ *     size=1345678
+ *     target=ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP
+ *     staged=ms0:/PSP/GAME/AGLANTHA/staging/EBOOT.PBP
+ *     tmp=ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP.tmp
+ *
+ * phase=1 is implicit. */
+PfResult pf_update_pending_format(const PfUpdatePending *p, char *out,
+                                  size_t cap);
+PfResult pf_update_pending_parse(const char *text, size_t len,
+                                 PfUpdatePending *out);
+
+/* Removes <data>/update.pending, <data>/EBOOT.PBP.tmp and
+ * <data>/staging/EBOOT.PBP, then the staging directory.  The .bak copy is
+ * deliberately kept for manual recovery. */
+void pf_update_clean_staging(const char *data_dir);
+
+/* Runs the staged self-commit at startup.  Returns PF_UPDATE_COMMITTED after
+ * EBOOT.PBP was replaced, PF_UPDATE_NOTHING when there was nothing to do (the
+ * stale files are cleaned), or a negative PfResult on failure.  On success
+ * `version` receives the new version and `detail` gets a log message. */
+int pf_update_commit(const char *data_dir, char *version, size_t vcap,
+                     char *detail, size_t dcap);
+
+#endif

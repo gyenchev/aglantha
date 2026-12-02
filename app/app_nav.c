@@ -18,6 +18,7 @@ const char *app_page_name(PageId id)
     case PAGE_VPN: return "vpn";
     case PAGE_SEARCH: return "search";
     case PAGE_NOW_PLAYING: return "now-playing";
+    case PAGE_UPDATE: return "update";
     default: return "none";
     }
 }
@@ -52,6 +53,7 @@ void app_enter_page(App *a, Page *p)
     case PAGE_VPN: page_vpn_enter(a); break;
     case PAGE_SEARCH: page_search_enter(a); break;
     case PAGE_NOW_PLAYING: page_now_playing_enter(a); break;
+    case PAGE_UPDATE: page_update_enter(a); break;
     default: break;
     }
     pf_logf("nav: %s depth=%d", app_page_name(p->id), a->depth);
@@ -145,6 +147,7 @@ void app_retry_current(App *a)
         }
         break;
     case PAGE_CONNECT: app_sign_in(a); break;
+    case PAGE_UPDATE: app_update_check(a); break;
     default: break;
     }
 }
