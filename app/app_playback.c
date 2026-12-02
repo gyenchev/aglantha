@@ -6,6 +6,8 @@
 #include "port/port.h"
 #include "view/text.h"
 
+#include <strings.h>
+
 static long long app_report_clamp(const App *a, long long pos)
 {
     if (pos < 0) pos = 0;
