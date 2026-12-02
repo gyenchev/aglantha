@@ -842,6 +842,7 @@ static void test_integration(void)
     PfConnConfig c;
     const char *const files[] = { "run/jellyfin.txt", ".jellyfin", "jellyfin.txt" };
     const char *source = NULL;
+    const char *enabled = getenv("AGLANTHA_RUN_INTEGRATION");
     Settings s;
     ApiCtx ctx;
     char err[API_ERR_MAX];
@@ -849,6 +850,10 @@ static void test_integration(void)
     ListData list;
     ItemDetail detail;
 
+    if (!enabled || strcmp(enabled, "1") != 0) {
+        printf("integration: skipped (set AGLANTHA_RUN_INTEGRATION=1 to run)\n");
+        return;
+    }
     if (pf_conn_load_auto(&c, files, 3, &source) != PF_OK) {
         printf("integration: skipped (no JELLYFIN_HOST or connection file)\n");
         return;

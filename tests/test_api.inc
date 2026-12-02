@@ -62,7 +62,7 @@ static int fake_start(int port, const char *mode)
     pid = fork();
     if (pid == 0) {
         int fd;
-        freopen("build/test-data/fake.log", "w", stderr);
+        freopen(test_path("fake.log"), "w", stderr);
         fd = open("/dev/null", 1);
         if (fd >= 0) { dup2(fd, 1); close(fd); }
         execlp("python3", "python3", "tests/fake_jellyfin.py", "--port", pbuf,
@@ -81,7 +81,7 @@ static int fake_start(int port, const char *mode)
         port_sleep_ms(50);
         waited += 50;
     }
-    fprintf(stderr, "fake server failed to start; see build/test-data/fake.log\n");
+    fprintf(stderr, "fake server failed to start; see %s\n", test_path("fake.log"));
     fake_stop();
     return -1;
 }
@@ -459,7 +459,7 @@ static void test_worker(void)
     pf_strlcpy(s.device_id, "worker-test", sizeof(s.device_id));
     s.cache_mb = 4;
     s.token[0] = 0;
-    port_fs_remove("build/test-data/cache/posters.pak");
+    port_fs_remove(test_path("cache/posters.pak"));
 
     w = nw_start(&s, posters, backdrop);
     CHECK(w != NULL);

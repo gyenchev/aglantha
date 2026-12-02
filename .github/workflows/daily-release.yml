@@ -33,7 +33,7 @@ jobs:
 
       - name: Prepare
         run: |
-          apk add --no-cache curl jq zip
+          apk add --no-cache curl jq zip python3 build-base freetype-dev pkgconf
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -54,6 +54,10 @@ jobs:
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "last=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Run the host tests
+        if: steps.check.outputs.changed == 'true'
+        run: make test
 
       - name: Bump the minor version
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
