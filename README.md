@@ -9,7 +9,8 @@ WireGuard VPN client:
 - home rails, a library grid/list with search, filters and sorting, and global
   search across every library with grouped results
 - series, season and episode pages, watched/favourite marks
-- a player with a transport deck, seeking, live subtitles and a volume boost
+- a player with a transport deck, seeking, chapters, skip intro/credits,
+  autoplay, trickplay seek previews, live subtitles and a volume boost
 - **WireGuard VPN support** — a userspace client with lwIP, carrying the app's
   own traffic without a system-wide VPN
 - a poster cache on the Memory Stick and a 60 FPS interface
@@ -32,7 +33,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **37 groups, 3222 checks, 0 failures**.
+`make test` reports **40 groups, 3461 checks, 0 failures**.
 
 ## Install
 
@@ -101,7 +102,13 @@ the commit and publishes the release with both attached.
 - HTTP only, no TLS; use a trusted LAN or a proxy you understand.
 - The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
-  must transcode other sources.
+  must transcode other sources; H.264/AAC MP4/MOV files are attempted as direct
+  play.
+- The PSP decoder runs at 1.0x only: the playback-speed setting is stored and
+  shown, but rate control needs hardware the Media Engine does not expose.
+- Trickplay seek previews need a tile that fits the PSP JPEG decoder's 512x384
+  limit; Jellyfin's default 10x10 grid at 320 px is too large, so previews may
+  only appear on servers configured with smaller tiles.
 - Music streams are transcoded to MP3 and held in a 6 MB buffer; very long
   audiobooks are a follow-up. Background audio keeps playing while browsing,
   but a user-mode EBOOT cannot turn the PSP screen off.

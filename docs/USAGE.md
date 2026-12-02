@@ -57,7 +57,8 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 | Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter menu, including **Search this library**. Start: search every library. L/R: jump a screen |
 | Search | Type with Start/Cross. D-pad: results or recent searches. Cross: open a hit or recent query. Square: edit the query (or clear history on the recent list). Triangle: switch between all libraries and the library the screen was opened from. L/R: previous/next result page. Circle: back |
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season. Start: search |
-| Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, volume boost, buffer/cache, seek repeat, playback info and Apply & restart. Square: subtitles on/off. Circle: close the panel, then the deck, then leave the player |
+| Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, playback speed, chapter list, volume boost, buffer/cache, seek repeat and playback info. Square: skip the intro/credits while the chip is shown, otherwise subtitles on/off. Circle: close the panel, then the deck, then leave the player |
+| Chapters | From Video -> Chapters: Up/Down pick a chapter or Previous/Next, Cross jumps, Left/Right step one chapter |
 | Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open (on Bandwidth test: run, then apply the suggestion). Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
@@ -87,6 +88,24 @@ with Circle applies them automatically, restarting the stream at the same
 position. Triangle/Start/Select close the panel and apply too. Square inside a
 panel discards pending changes, and the Video panel also has **Apply & restart
 at MM:SS**.
+
+At the end of an episode with **Autoplay next episode** enabled (Settings ->
+Playback), a "Next episode in N" panel counts down for eight seconds. Cross
+starts the next episode immediately and Circle cancels the countdown; playback
+then stays on the finished screen. The next episode is picked from the series
+episode list, so it works even when the just-finished episode has not been
+marked watched yet.
+
+Intro and credits ranges come from Jellyfin's **MediaSegments** feature. While
+one is on screen a "Skip Intro"/"Skip Credits" chip appears above the deck and
+**Square** jumps past it. Skipping the credits finishes the episode, so the
+autoplay countdown follows when it is enabled. Chapters appear as notches on the
+seek rail and as a list in Video -> Chapters.
+
+When the link stalls for six seconds the player drops the stream quality one
+step (down to the lowest setting, at most three times per playback) and restarts
+at the same position. A failed request or segment is retried before any error is
+shown.
 
 **Volume boost** is live and persisted: the PSP output already runs at the
 hardware volume ceiling, so this adds digital gain to the decoded PCM (high

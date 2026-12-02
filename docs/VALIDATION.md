@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-37 test groups, 3222 checks, 0 failures
+40 test groups, 3461 checks, 0 failures
 ```
 
 Covered:
@@ -38,6 +38,12 @@ Covered:
   and crash invariants, local handshake and lwIP TCP/HTTP through a test peer,
   optional real-server tunnel probe
 - fMP4 parsing, PSMF muxing, video/audio ring bounds and the playback cache
+- chapters, media-segment lookup/sorting, trickplay tile geometry and the
+  cropped RGBA->RGB565 preview scaler
+- per-language subtitle style memory, ASS bold/italic/underline and \anN
+  placement, autoplay/playback-speed settings, direct-play compatibility
+- player extras: chapters and segments from the fake server, next-episode
+  resolution, the extended playback info fields and the seek-preview path
 - library navigation, viewport scrolling, list rows and view-mode persistence
 - full headless app: home → library → search → detail → player, marks, detail
   navigation and track popups, theme change + restart, token reuse, OSK seam,
@@ -92,8 +98,15 @@ Browsing and networking only; PPSSPP does not implement the Media Engine path.
 ## Known gaps
 
 - Long-run stability is unproven: no multi-hour playback soak test yet.
-- MP4/HEVC sources rely on server transcoding; direct play is only attempted for
-  H.264/AAC MP4.
+- MP4/HEVC sources rely on server transcoding; direct play is attempted for
+  H.264/AAC in mp4/m4v/mov, and a HEVC/MKV reply without a transcode URL now
+  falls back to the profile's transcode URL instead of a static stream.
+- Trickplay seek previews are validated on the host; the PSP JPEG decoder caps
+  a tile at 512x384, so the default 320 px / 10x10 server grid cannot be
+  decoded. Use a smaller trickplay resolution/tile grid to see previews on
+  hardware.
+- Playback speed is UI/settings only: `sceMpeg` and `sceAudio` have no rate
+  control, so the player stays at 1.0x.
 - WireGuard outer IPv6 is impossible from a user-mode EBOOT, and the lwIP build
   routes IPv4 only.
 - PPSSPP cannot validate video playback, so playback regressions need hardware.
