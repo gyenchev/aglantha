@@ -79,8 +79,8 @@ The path must be absolute: a relative path leaves the loader in a blank boot.
 `getcwd()` is not reliable after loadexec, so nothing depends on the working
 directory or `argv`.
 
-The staged build starts normally. After it has drawn its first home screen, the
-app reads `update.pending`:
+The staged build starts normally. After its first few frames, the app reads
+`update.pending`:
 
 1. No pending file → remove stale `staging/` and `EBOOT.PBP.tmp`, continue.
 2. `pending.version` does not equal `PF_VERSION` → the old build booted after a

@@ -396,7 +396,8 @@ add a note if the scope or priority changes. The diagnostics half of #39
 
 - [ ] **X-1 — TLS trust is a curated root set.** HTTPS works with public CAs
   (GitHub); self-signed/private-CA servers are rejected, and certificate expiry
-  is ignored when the PSP clock is unset. Update payloads remain signed.
+  is ignored when the PSP clock is unset. The self-update relies on TLS in v1;
+  a signed feed is a follow-up (see UPD-1).
 - [ ] **X-2 — Media Engine playback needs hardware.** PPSSPP cannot validate the
   video or audio paths.
 - [ ] **X-3 — No long-run soak.** The new music, search and bandwidth paths have

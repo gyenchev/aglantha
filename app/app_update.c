@@ -71,6 +71,10 @@ void app_update_confirm(App *a)
     }
     a->update_sel = update_selected(a);
     rel = &a->update_list.releases[a->update_sel];
+    if (pf_version_compare(rel->version, PF_VERSION) == 0) {
+        app_toast(a, "That version is already installed", 0);
+        return;
+    }
     snprintf(msg, sizeof(msg), "Install %s? Aglantha will restart.", rel->tag);
     app_confirm_open(a, APP_CONFIRM_UPDATE, "Install update", msg);
 }
