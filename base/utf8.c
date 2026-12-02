@@ -95,6 +95,45 @@ int pf_utf8_valid(const char *s, size_t n)
     return 1;
 }
 
+/* Moved verbatim from port/psp_port.c so the OSK conversion can be tested on
+ * the host.  The deliberate limitations (no 3/4-byte sequences, no surrogate
+ * pairing) are part of the PSP dialog's observable behaviour. */
+size_t pf_utf8_to_utf16(const char *src, uint16_t *out, size_t cap)
+{
+    size_t n = 0;
+    while (src && *src && n + 1 < cap) {
+        unsigned char c = (unsigned char)*src++;
+        if (c < 0x80) out[n++] = c;
+        else if ((c & 0xE0) == 0xC0 && *src) {
+            unsigned cp = (unsigned)(((c & 0x1F) << 6) |
+                                     ((unsigned char)*src++ & 0x3F));
+            out[n++] = cp < 0x10000 ? (uint16_t)cp : (uint16_t)'?';
+        } else out[n++] = (uint16_t)'?';
+    }
+    if (cap) out[n] = 0;
+    return n;
+}
+
+size_t pf_utf16_to_utf8(const uint16_t *src, size_t n, char *out, size_t cap)
+{
+    size_t i, o = 0;
+    for (i = 0; src && i < n && src[i]; i++) {
+        unsigned cp = src[i];
+        if (o + 4 >= cap) break;
+        if (cp < 0x80) out[o++] = (char)cp;
+        else if (cp < 0x800) {
+            out[o++] = (char)(0xC0 | (cp >> 6));
+            out[o++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            out[o++] = (char)(0xE0 | (cp >> 12));
+            out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (cp & 0x3F));
+        }
+    }
+    if (cap) out[o] = 0;
+    return o;
+}
+
 int pf_cp1251_to_utf8(const uint8_t *src, size_t n, char *dst, size_t cap,
                       size_t *out_len)
 {

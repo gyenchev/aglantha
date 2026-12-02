@@ -9,6 +9,7 @@
 #include <sys/select.h>
 
 #include "port/host_api.h"
+#include "base/ppm.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -23,7 +24,6 @@
 static char g_data_dir[512];
 static char g_cache_dir[512];
 static int  g_inited;
-static int  g_exit;
 static int  g_quit;
 static int  g_suspend;
 static int  g_cpu_mhz = 222;
@@ -56,8 +56,6 @@ void port_shutdown(void)
 
 const char *port_data_dir(void) { return g_data_dir[0] ? g_data_dir : "run"; }
 const char *port_cache_dir(void) { return g_cache_dir[0] ? g_cache_dir : "run/cache"; }
-void port_exit_request(void) { g_exit = 1; }
-int port_exit_requested(void) { return g_exit; }
 
 /* The PSP may end the process the moment this returns; the hook lets a test
  * check that everything that had to be flushed already was. */
@@ -77,7 +75,7 @@ void port_exit_saved(void)
 int port_wants_quit(void)
 {
     if (g_quit) { g_quit = 0; return 1; }
-    return g_exit;
+    return 0;
 }
 int port_on_psp(void) { return 0; }
 
@@ -200,7 +198,13 @@ int port_fs_close(int fd)
     return fd < 0 ? PF_E_IO : (close(fd) == 0 ? 0 : PF_E_IO);
 }
 
-int port_fs_mkdir(const char *path) { return mkdir(path, 0755) == 0 ? 0 : PF_E_IO; }
+int port_fs_mkdir(const char *path)
+{
+    struct stat st;
+    if (mkdir(path, 0755) == 0) return 0;
+    if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
+    return PF_E_IO;
+}
 int port_fs_remove(const char *path) { return remove(path) == 0 ? 0 : PF_E_IO; }
 int port_fs_rename(const char *from, const char *to)
 {
@@ -211,7 +215,9 @@ int port_fs_stat(const char *path, uint32_t *size, int *is_dir)
 {
     struct stat st;
     if (stat(path, &st) != 0) return PF_E_NOTFOUND;
-    if (size) *size = st.st_size > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)st.st_size;
+    if (st.st_size < 0 || (uint64_t)st.st_size > 0xFFFFFFFFu)
+        return PF_E_UNSUPPORTED;
+    if (size) *size = (uint32_t)st.st_size;
     if (is_dir) *is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
     return PF_OK;
 }
@@ -240,12 +246,18 @@ int port_fs_list_dir(const char *path, PortDirFn fn, void *ctx)
 int port_fs_read_file(const char *path, void *buf, size_t cap, size_t *out_len)
 {
     int fd = port_fs_open(path, PORT_OPEN_READ, 0);
-    int n;
+    size_t total = 0;
     if (fd < 0) return PF_E_IO;
-    n = port_fs_read(fd, buf, (int)(cap > 0x7FFFFFFF ? 0x7FFFFFFF : cap));
+    while (total < cap) {
+        size_t left = cap - total;
+        int chunk = (int)(left > 256u * 1024u ? 256u * 1024u : left);
+        int n = port_fs_read(fd, (uint8_t *)buf + total, chunk);
+        if (n < 0) { port_fs_close(fd); return PF_E_IO; }
+        if (n == 0) break;
+        total += (size_t)n;
+    }
     port_fs_close(fd);
-    if (n < 0) return PF_E_IO;
-    if (out_len) *out_len = (size_t)n;
+    if (out_len) *out_len = total;
     return PF_OK;
 }
 
@@ -287,7 +299,6 @@ void port_wait_hook(void)
 
 PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
 void port_net_set_preferred_profile(int id) { (void)id; }
-int port_net_preferred_profile(void) { return 0; }
 
 int port_net_current_profile(char *name, size_t cap)
 {
@@ -305,19 +316,6 @@ void host_set_fake_server(const char *host, int port)
 {
     pf_strlcpy(g_fake_host, host ? host : "", sizeof(g_fake_host));
     g_fake_port = port;
-}
-
-PfResult port_dns_resolve(const char *host, char *ip, size_t cap, char *err, size_t errcap)
-{
-    (void)host;
-    if (!host || !ip) return PF_E_ARG;
-    if (g_fake_host[0] && !strcmp(host, g_fake_host)) {
-        pf_strlcpy(ip, "127.0.0.1", cap);
-        return PF_OK;
-    }
-    pf_strlcpy(ip, host, cap);
-    (void)err; (void)errcap;
-    return PF_OK;
 }
 
 int port_tcp_connect(const char *host, int portnum, int timeout_ms,
@@ -527,7 +525,6 @@ static uint16_t rgb565(int r, int g, int b)
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
-uint16_t port_rgb(uint8_t r, uint8_t g, uint8_t b) { return rgb565(r, g, b); }
 uint16_t port_image_rgb565(uint8_t r, uint8_t g, uint8_t b)
 {
     return rgb565(r, g, b);
@@ -723,20 +720,8 @@ void port_draw_quads(int slot, const PortQuad *quads, int count)
 
 int host_gfx_capture_ppm(const char *path)
 {
-    FILE *f = fopen(path, "wb");
-    int i;
-    if (!f) return PF_E_IO;
-    fprintf(f, "P6\n%d %d\n255\n", PORT_SCREEN_W, PORT_SCREEN_H);
-    for (i = 0; i < PORT_SCREEN_W * PORT_SCREEN_H; i++) {
-        uint16_t v = g_fb[i];
-        uint8_t rgb[3];
-        rgb[0] = c5to8((v >> 11) & 31);
-        rgb[1] = c6to8((v >> 5) & 63);
-        rgb[2] = c5to8(v & 31);
-        fwrite(rgb, 1, 3, f);
-    }
-    fclose(f);
-    return PF_OK;
+    return pf_ppm_write((const uint8_t *)g_fb, PORT_SCREEN_W,
+                        PORT_SCREEN_W, PORT_SCREEN_H, path);
 }
 
 /* ------------------------------------------------------------------- input */
@@ -762,7 +747,6 @@ void port_input_poll(PortInput *in)
 void host_input_set_held(uint32_t mask) { g_held = mask; }
 void host_input_tap(PfKey key) { g_taps |= PFK_BIT(key); g_taps &= ~0x80000000u; }
 void host_input_analog(int x, int y) { g_ax = x; g_ay = y; }
-void port_input_rumble(int strength) { (void)strength; }
 
 /* ---------------------------------------------------------------- threads */
 struct PortMutex { pthread_mutex_t m; };
@@ -1080,9 +1064,6 @@ int port_osk_poll(char *out, size_t cap)
     pf_strlcpy(out, g_osk_value, cap);
     return 1;
 }
-
-void port_log_write(const char *text, size_t len) { (void)text; (void)len; }
-int port_logging_available(void) { return 1; }
 
 void port_memory_info(uint32_t *free_bytes, uint32_t *max_block)
 {
