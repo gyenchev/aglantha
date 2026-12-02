@@ -122,8 +122,8 @@ static void draw_status(App *a, const NwStats *st)
     char sbuf[48], line[240], a1[32], a2[32], r1[32], r2[32];
     const char *state = vpn_state_text(a, st, sbuf, sizeof(sbuf), &sc);
     uint32_t now = port_now_ms();
-    int hs_age = st->vpn_handshake_ms ? (int)((now - st->vpn_handshake_ms) / 1000u) : -1;
-    int rx_age = st->vpn_last_recv_ms ? (int)((now - st->vpn_last_recv_ms) / 1000u) : -1;
+    int hs_age = st->vpn.handshake_ms ? (int)((now - st->vpn.handshake_ms) / 1000u) : -1;
+    int rx_age = st->vpn.last_recv_ms ? (int)((now - st->vpn.last_recv_ms) / 1000u) : -1;
     int rekey_in = 0;
 
     ui_panel(t, x, y, w, card, t->panel, t->panel_hi);
@@ -136,19 +136,19 @@ static void draw_status(App *a, const NwStats *st)
         ui_button(t, x + w - 104, y + 3, 96, 20, "Connect", 0, 1);
     }
 
-    if (st->vpn_address[0]) {
-        snprintf(line, sizeof(line), "%s · MTU %d%s%s", st->vpn_address,
-                 st->vpn_mtu ? st->vpn_mtu : 1420,
-                 st->vpn_dns[0] ? " · DNS " : "",
-                 st->vpn_dns[0] ? st->vpn_dns : "");
+    if (st->vpn.address[0]) {
+        snprintf(line, sizeof(line), "%s · MTU %d%s%s", st->vpn.address,
+                 st->vpn.mtu ? st->vpn.mtu : 1420,
+                 st->vpn.dns[0] ? " · DNS " : "",
+                 st->vpn.dns[0] ? st->vpn.dns : "");
     } else {
         pf_strlcpy(line, "No interface address", sizeof(line));
     }
     text_draw_max(x + 10, y + 4 + lh, line, 1, t->text_dim, w - 20);
 
-    if (st->vpn_endpoint[0])
-        snprintf(line, sizeof(line), "%s:%d", st->vpn_endpoint,
-                 st->vpn_endpoint_port);
+    if (st->vpn.endpoint_host[0])
+        snprintf(line, sizeof(line), "%s:%d", st->vpn.endpoint_host,
+                 st->vpn.endpoint_port);
     else
         pf_strlcpy(line, "No endpoint configured", sizeof(line));
     text_draw_max(x + 10, y + 4 + lh * 2, line, 1, t->text_dim, w - 20);
@@ -186,8 +186,8 @@ static void draw_status(App *a, const NwStats *st)
     }
 
     /* Totals and current rates. */
-    pf_format_size(a1, sizeof(a1), st->vpn_rx_bytes);
-    pf_format_size(a2, sizeof(a2), st->vpn_tx_bytes);
+    pf_format_size(a1, sizeof(a1), st->vpn.rx_bytes);
+    pf_format_size(a2, sizeof(a2), st->vpn.tx_bytes);
     pf_format_rate(r1, sizeof(r1),
                    (unsigned long long)current_rate(st->vpn_rx_rate_kbps, st) * 1000ULL);
     pf_format_rate(r2, sizeof(r2),
@@ -206,16 +206,16 @@ static void draw_status(App *a, const NwStats *st)
 
     {
         int py = y + card + gap * 3 + tile * 2;
-        if (st->vpn_peer_count == 1 && st->vpn_peers[0].public_key[0]) {
+        if (st->vpn.peer_count == 1 && st->vpn.peers[0].public_key[0]) {
             snprintf(line, sizeof(line), "Peer 1 · %s · %s",
-                     st->vpn_peers[0].up ? "up" :
-                     (st->vpn_peers[0].handshaking ? "connecting" : "down"),
-                     st->vpn_peers[0].allowed[0] ? st->vpn_peers[0].allowed : "");
-        } else if (st->vpn_peer_count > 1) {
+                     st->vpn.peers[0].up ? "up" :
+                     (st->vpn.peers[0].handshaking ? "connecting" : "down"),
+                     st->vpn.peers[0].allowed[0] ? st->vpn.peers[0].allowed : "");
+        } else if (st->vpn.peer_count > 1) {
             int up = 0, i;
-            for (i = 0; i < st->vpn_peer_count; i++) up += st->vpn_peers[i].up;
+            for (i = 0; i < st->vpn.peer_count; i++) up += st->vpn.peers[i].up;
             snprintf(line, sizeof(line), "%d peers · %d up · open Peers for details",
-                     st->vpn_peer_count, up);
+                     st->vpn.peer_count, up);
         } else {
             pf_strlcpy(line, "No peers configured", sizeof(line));
         }
@@ -237,17 +237,17 @@ static void draw_peers(App *a, const NwStats *st)
     int i, first;
     char line[240];
     if (visible < 1) visible = 1;
-    if (p->vpn_peer_focus >= st->vpn_peer_count)
-        p->vpn_peer_focus = st->vpn_peer_count ? st->vpn_peer_count - 1 : 0;
+    if (p->vpn_peer_focus >= st->vpn.peer_count)
+        p->vpn_peer_focus = st->vpn.peer_count ? st->vpn.peer_count - 1 : 0;
     if (p->vpn_peer_focus < 0) p->vpn_peer_focus = 0;
     first = p->vpn_peer_focus - visible + 1;
     if (first < 0) first = 0;
-    if (first > st->vpn_peer_count - visible) first = st->vpn_peer_count - visible;
+    if (first > st->vpn.peer_count - visible) first = st->vpn.peer_count - visible;
     if (first < 0) first = 0;
     p->vpn_scroll = first;
 
-    for (i = 0; i < visible && first + i < st->vpn_peer_count; i++) {
-        const NwVpnPeer *peer = &st->vpn_peers[first + i];
+    for (i = 0; i < visible && first + i < st->vpn.peer_count; i++) {
+        const WgPeerStats *peer = &st->vpn.peers[first + i];
         int py = y + i * rh;
         int focused = first + i == p->vpn_peer_focus;
         uint16_t sc = peer->up ? t->good : (peer->handshaking ? t->warn : t->bad);
@@ -260,8 +260,8 @@ static void draw_peers(App *a, const NwStats *st)
         snprintf(line, sizeof(line), "Peer %d  %s", first + i + 1,
                  peer->up ? "up" : (peer->handshaking ? "connecting" : "down"));
         text_draw_max(x + 18, py + 3, line, 1, t->text, w - 130);
-        if (peer->endpoint[0])
-            snprintf(line, sizeof(line), "%s:%d", peer->endpoint, peer->endpoint_port);
+        if (peer->endpoint_host[0])
+            snprintf(line, sizeof(line), "%s:%d", peer->endpoint_host, peer->endpoint_port);
         else
             pf_strlcpy(line, "no endpoint", sizeof(line));
         text_draw_max(x + 10, py + 3 + lh, line, 1, t->text_dim, w - 20);
@@ -281,11 +281,11 @@ static void draw_peers(App *a, const NwStats *st)
                           w - 20);
         }
     }
-    if (st->vpn_peer_count == 0) {
+    if (st->vpn.peer_count == 0) {
         ui_empty(t, x, y, w, 80, "No peers", "Add a [Peer] to the WireGuard config");
     }
     ui_scrollbar(t, PORT_SCREEN_W - 4, y, visible * rh,
-                 first, st->vpn_peer_count, visible);
+                 first, st->vpn.peer_count, visible);
 }
 
 static void draw_traffic(App *a, const NwStats *st)
@@ -299,11 +299,11 @@ static void draw_traffic(App *a, const NwStats *st)
     char a1[32], a2[32], line[240];
     int rx = (int)current_rate(st->vpn_rx_rate_kbps, st);
     int tx = (int)current_rate(st->vpn_tx_rate_kbps, st);
-    pf_format_size(a1, sizeof(a1), st->vpn_rx_bytes);
-    pf_format_size(a2, sizeof(a2), st->vpn_tx_bytes);
+    pf_format_size(a1, sizeof(a1), st->vpn.rx_bytes);
+    pf_format_size(a2, sizeof(a2), st->vpn.tx_bytes);
     snprintf(line, sizeof(line), "RX %s · %lu pkt     TX %s · %lu pkt",
-             a1, (unsigned long)st->vpn_rx_packets, a2,
-             (unsigned long)st->vpn_tx_packets);
+             a1, (unsigned long)st->vpn.rx_packets, a2,
+             (unsigned long)st->vpn.tx_packets);
     text_draw_max(x, y, line, 1, t->text, w);
     y += lh + 2;
 
@@ -323,22 +323,22 @@ static void draw_traffic(App *a, const NwStats *st)
     }
 
     snprintf(line, sizeof(line), "Handshakes %lu · retries %lu · rekeys %lu · cookies %lu",
-             (unsigned long)st->vpn_attempts, (unsigned long)st->vpn_attempts,
-             (unsigned long)st->vpn_rekeys, (unsigned long)st->vpn_cookies);
+             (unsigned long)st->vpn.attempts, (unsigned long)st->vpn.attempts,
+             (unsigned long)st->vpn.rekeys, (unsigned long)st->vpn.cookies);
     text_draw_max(x, y, line, 1, t->text_dim, w); y += lh;
     snprintf(line, sizeof(line), "Drops q%lu replay%lu decrypt%lu allowed%lu",
-             (unsigned long)st->vpn_drops_queue,
-             (unsigned long)st->vpn_drops_replay,
-             (unsigned long)st->vpn_drops_decrypt,
-             (unsigned long)st->vpn_drops_allowed);
+             (unsigned long)st->vpn.drops_queue,
+             (unsigned long)st->vpn.drops_replay,
+             (unsigned long)st->vpn.drops_decrypt,
+             (unsigned long)st->vpn.drops_allowed);
     text_draw_max(x, y, line, 1, t->text_dim, w); y += lh;
     snprintf(line, sizeof(line), "Malformed %lu · UDP reopens %d",
-             (unsigned long)st->vpn_drops_malformed, st->vpn_socket_reopens);
+             (unsigned long)st->vpn.drops_malformed, st->vpn.socket_reopens);
     text_draw_max(x, y, line, 1, t->text_dim, w); y += lh;
-    if (st->vpn_up && st->vpn_last_recv_ms) {
+    if (st->vpn_up && st->vpn.last_recv_ms) {
         char age[32];
         pf_format_age(age, sizeof(age),
-                      (port_now_ms() - st->vpn_last_recv_ms) / 1000u);
+                      (port_now_ms() - st->vpn.last_recv_ms) / 1000u);
         snprintf(line, sizeof(line), "Last authenticated RX %s ago", age);
         text_draw_max(x, y, line, 1, t->good, w);
     }
@@ -368,30 +368,30 @@ static void draw_config(App *a, const NwStats *st)
     int count = 0;
 
     values[count++] = st->vpn_profile[0] ? st->vpn_profile : "(none)";
-    snprintf(addr, sizeof(addr), "%s%s", st->vpn_address[0] ? st->vpn_address : "-",
-             st->vpn_mtu ? "" : "");
+    snprintf(addr, sizeof(addr), "%s%s", st->vpn.address[0] ? st->vpn.address : "-",
+             st->vpn.mtu ? "" : "");
     values[count++] = addr;
-    values[count++] = st->vpn_dns[0] ? st->vpn_dns : "(none)";
-    snprintf(mtu, sizeof(mtu), "%d", st->vpn_mtu ? st->vpn_mtu : 1420);
+    values[count++] = st->vpn.dns[0] ? st->vpn.dns : "(none)";
+    snprintf(mtu, sizeof(mtu), "%d", st->vpn.mtu ? st->vpn.mtu : 1420);
     values[count++] = mtu;
-    snprintf(peerline, sizeof(peerline), "%d", st->vpn_peer_count);
+    snprintf(peerline, sizeof(peerline), "%d", st->vpn.peer_count);
     values[count++] = peerline;
-    if (st->vpn_endpoint[0]) {
-        snprintf(endpoint, sizeof(endpoint), "%s:%d", st->vpn_endpoint,
-                 st->vpn_endpoint_port);
+    if (st->vpn.endpoint_host[0]) {
+        snprintf(endpoint, sizeof(endpoint), "%s:%d", st->vpn.endpoint_host,
+                 st->vpn.endpoint_port);
         values[count++] = endpoint;
     } else values[count++] = "(none)";
-    for (i = 0; i < st->vpn_peer_count && i < NW_VPN_PEERS; i++) {
-        if (st->vpn_peers[i].allowed[0]) {
+    for (i = 0; i < st->vpn.peer_count && i < WG_MAX_PEERS; i++) {
+        if (st->vpn.peers[i].allowed[0]) {
             if (allowed[0]) pf_strlcat(allowed, ", ", sizeof(allowed));
-            pf_strlcat(allowed, st->vpn_peers[i].allowed, sizeof(allowed));
+            pf_strlcat(allowed, st->vpn.peers[i].allowed, sizeof(allowed));
         }
     }
     values[count++] = allowed[0] ? allowed : "(none)";
-    values[count++] = st->vpn_peer_count ? "Private key set · PSK as configured" : "-";
+    values[count++] = st->vpn.peer_count ? "Private key set · PSK as configured" : "-";
     public_key[0] = 0;
-    if (st->vpn_peer_count && st->vpn_peers[0].public_key[0]) {
-        pf_strlcpy(public_key, st->vpn_peers[0].public_key, sizeof(public_key));
+    if (st->vpn.peer_count && st->vpn.peers[0].public_key[0]) {
+        pf_strlcpy(public_key, st->vpn.peers[0].public_key, sizeof(public_key));
         if (strlen(public_key) > 18) {
             public_key[15] = 0;
             pf_strlcat(public_key, "…", sizeof(public_key));
@@ -431,9 +431,9 @@ static void draw_modal(App *a, const NwStats *st)
     ui_panel(t, x, y, w, h, t->bg_alt, t->accent_dim);
     if (p->vpn_modal == VPN_MODAL_PUBLIC_KEY) {
         text_draw_center(x, y + 8, w, "WireGuard public key", 1, t->accent);
-        if (st->vpn_peer_count && st->vpn_peers[0].public_key[0]) {
+        if (st->vpn.peer_count && st->vpn.peers[0].public_key[0]) {
             text_draw_wrapped(x + 14, y + 34, w - 28, 1, t->text,
-                              st->vpn_peers[0].public_key, 3);
+                              st->vpn.peers[0].public_key, 3);
             text_draw_center(x, y + h - 26, w,
                              "Register this key on the server as a peer.",
                              1, t->text_dim);
@@ -449,9 +449,9 @@ static void draw_modal(App *a, const NwStats *st)
         int running = a->vpn_test_state == 1;
         ok[0] = st->vpn_enabled && st->vpn_profile[0];
         ok[1] = port_net_state() == PORT_NET_CONNECTED;
-        ok[2] = st->vpn_endpoint[0] != 0;
+        ok[2] = st->vpn.endpoint_host[0] != 0;
         ok[3] = st->vpn_up;
-        ok[4] = st->vpn_dns[0] != 0;
+        ok[4] = st->vpn.dns[0] != 0;
         ok[5] = a->vpn_test_state == 2;
         text_draw_center(x, y + 8, w, "Connection test", 1, t->accent);
         for (i = 0; i < 6; i++) {
@@ -473,23 +473,24 @@ static void draw_modal(App *a, const NwStats *st)
                              "Runs a real request through the tunnel.",
                              1, t->text_dim);
     } else if (p->vpn_modal == VPN_MODAL_PEER &&
-               st->vpn_peer_count > 0) {
+               st->vpn.peer_count > 0) {
         int idx = p->vpn_peer_focus;
-        const NwVpnPeer *p;
-        if (idx >= st->vpn_peer_count) idx = 0;
-        p = &st->vpn_peers[idx];
+        const WgPeerStats *peer;
+        if (idx >= st->vpn.peer_count) idx = 0;
+        peer = &st->vpn.peers[idx];
         text_draw_center(x, y + 8, w, "Peer", 1, t->accent);
         snprintf(line, sizeof(line), "State: %s",
-                 p->up ? "up" : (p->handshaking ? "connecting" : "down"));
-        text_draw(x + 16, y + 32, line, 1, p->up ? t->good : t->text_dim);
-        if (p->endpoint[0]) {
-            snprintf(line, sizeof(line), "Endpoint: %s:%d", p->endpoint,
-                     p->endpoint_port);
+                 peer->up ? "up" : (peer->handshaking ? "connecting" : "down"));
+        text_draw(x + 16, y + 32, line, 1, peer->up ? t->good : t->text_dim);
+        if (peer->endpoint_host[0]) {
+            snprintf(line, sizeof(line), "Endpoint: %s:%d", peer->endpoint_host,
+                     peer->endpoint_port);
             text_draw_max(x + 16, y + 32 + lh, line, 1, t->text_dim, w - 32);
         }
         text_draw_wrapped(x + 16, y + 32 + lh * 2, w - 32, 1, t->text,
-                          p->public_key, 2);
-        snprintf(line, sizeof(line), "Allowed: %s", p->allowed[0] ? p->allowed : "-");
+                          peer->public_key, 2);
+        snprintf(line, sizeof(line), "Allowed: %s",
+                 peer->allowed[0] ? peer->allowed : "-");
         text_draw_max(x + 16, y + 32 + lh * 4, line, 1, t->text_dim, w - 32);
     }
 }
@@ -583,7 +584,7 @@ void page_vpn_input(App *a, PfKey key)
     }
     if (key == PFK_DOWN) {
         if (p->vpn_tab == VPN_TAB_PEERS &&
-            p->vpn_peer_focus + 1 < st.vpn_peer_count)
+            p->vpn_peer_focus + 1 < st.vpn.peer_count)
             p->vpn_peer_focus++;
         else if (p->vpn_tab == VPN_TAB_CONFIG && p->vpn_scroll < 8)
             p->vpn_scroll++;
@@ -618,7 +619,7 @@ void page_vpn_input(App *a, PfKey key)
             vpn_toggle(a);
             break;
         case VPN_TAB_PEERS:
-            if (st.vpn_peer_count) p->vpn_modal = VPN_MODAL_PEER;
+            if (st.vpn.peer_count) p->vpn_modal = VPN_MODAL_PEER;
             break;
         case VPN_TAB_TRAFFIC:
             p->vpn_modal = VPN_MODAL_TEST;

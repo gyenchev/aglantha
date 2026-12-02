@@ -229,13 +229,13 @@ static void test_api(void)
 
     err[0] = 0;
     CHECK_INT(api_public_info(&ctx, err, sizeof(err)), PF_OK);
-    CHECK_STR(ctx.server_name, "Test Jellyfin");
-    CHECK_STR(ctx.server_version, "10.9.9");
+    CHECK_STR(ctx.session.server_name, "Test Jellyfin");
+    CHECK_STR(ctx.session.server_version, "10.9.9");
 
     err[0] = 0;
     CHECK_INT(api_authenticate(&ctx, err, sizeof(err)), PF_OK);
-    CHECK(ctx.token[0] != 0);
-    CHECK_STR(ctx.user_id, "user-1");
+    CHECK(ctx.session.token[0] != 0);
+    CHECK_STR(ctx.session.user_id, "user-1");
     CHECK_STR(ctx.conn.user, "admin");
 
     err[0] = 0;
@@ -380,11 +380,11 @@ static void test_api(void)
 
     /* transparent re-authentication once */
     auth_calls = fake_stat("auths", 0);
-    pf_strlcpy(ctx.token, "not-a-token", sizeof(ctx.token));
+    pf_strlcpy(ctx.session.token, "not-a-token", sizeof(ctx.session.token));
     err[0] = 0;
     CHECK_INT(api_home(&ctx, &home, API_HOME_LIBS, err, sizeof(err)), PF_OK);
     CHECK(fake_stat("auths", 0) >= auth_calls + 1);
-    CHECK(strcmp(ctx.token, "not-a-token") != 0);
+    CHECK(strcmp(ctx.session.token, "not-a-token") != 0);
 
     /* wrong credentials */
     {
@@ -396,7 +396,7 @@ static void test_api(void)
         pf_strlcpy(c.password, "wrong", sizeof(c.password));
         memset(&bad, 0, sizeof(bad));
         bad.conn = c;
-        pf_strlcpy(bad.device_id, "test-device-2", sizeof(bad.device_id));
+        pf_strlcpy(bad.session.device_id, "test-device-2", sizeof(bad.session.device_id));
         err[0] = 0;
         CHECK_INT(api_authenticate(&bad, err, sizeof(err)), PF_E_AUTH);
         CHECK(strstr(err, "password") != NULL || strstr(err, "Wrong") != NULL);
@@ -409,7 +409,7 @@ static void test_api(void)
         anon.conn = c;
         anon.conn.user[0] = 0;
         anon.conn.password[0] = 0;
-        pf_strlcpy(anon.device_id, "test-device-3", sizeof(anon.device_id));
+        pf_strlcpy(anon.session.device_id, "test-device-3", sizeof(anon.session.device_id));
         err[0] = 0;
         CHECK_INT(api_authenticate(&anon, err, sizeof(err)), PF_E_AUTH);
     }
@@ -430,7 +430,7 @@ static void test_api(void)
         fake_conn(&hc, fake_port() + 1);
         memset(&ctx, 0, sizeof(ctx));
         ctx.conn = hc;
-        pf_strlcpy(ctx.device_id, "test-device-4", sizeof(ctx.device_id));
+        pf_strlcpy(ctx.session.device_id, "test-device-4", sizeof(ctx.session.device_id));
         err[0] = 0;
         CHECK_INT(api_authenticate(&ctx, err, sizeof(err)), PF_E_NOT_JELLYFIN);
         fake_stop();
@@ -474,10 +474,10 @@ static void test_worker(void)
     }
     CHECK_INT(got, 1);
     CHECK_INT(se.ok, 1);
-    CHECK(se.token[0] != 0);
-    CHECK_STR(se.user_id, "user-1");
-    pf_strlcpy(s.token, se.token, sizeof(s.token));
-    pf_strlcpy(s.user_id, se.user_id, sizeof(s.user_id));
+    CHECK(se.session.token[0] != 0);
+    CHECK_STR(se.session.user_id, "user-1");
+    pf_strlcpy(s.token, se.session.token, sizeof(s.token));
+    pf_strlcpy(s.user_id, se.session.user_id, sizeof(s.user_id));
 
     nw_request_home(w, ++req, API_HOME_LIBS | API_HOME_RESUME | API_HOME_NEXTUP | API_HOME_LATEST);
     memset(&home, 0, sizeof(home));

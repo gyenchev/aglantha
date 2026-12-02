@@ -4,9 +4,11 @@
 #ifndef MODEL_WORKER_H
 #define MODEL_WORKER_H
 
+#include "base/session.h"
 #include "jelly/api.h"
 #include "model/poster_cache.h"
 #include "model/settings.h"
+#include "vpn/wg.h"
 
 #define NW_POSTER_SLOTS 27
 #define NW_POSTER_W 128
@@ -60,11 +62,8 @@ typedef struct NwMarkEvent {
 
 typedef struct NwSessionEvent {
     int  ok;
-    char token[300];
-    char user_id[40];
-    char user[96];
-    char server_name[96];
-    char server_version[32];
+    PfSessionInfo session;
+    char user[96];          /* PfConnConfig.user, for the saved profile */
     char err[API_ERR_MAX];
 } NwSessionEvent;
 
@@ -120,23 +119,11 @@ typedef struct NwError {
     char msg[API_ERR_MAX];
 } NwError;
 
-#define NW_VPN_PEERS 4
 #define NW_VPN_RATE_SAMPLES 60
 
-typedef struct NwVpnPeer {
-    char     public_key[45];
-    char     endpoint[96];
-    int      endpoint_port;
-    int      up;
-    int      handshaking;
-    uint32_t handshake_ms;
-    uint32_t last_recv_ms;
-    uint64_t rx_bytes, tx_bytes;
-    uint32_t rx_packets, tx_packets;
-    uint32_t rekeys, cookies, retries, drops;
-    char     allowed[96];
-} NwVpnPeer;
-
+/* Snapshot of the worker and tunnel state handed to the UI.  The tunnel and
+ * peer counters come straight from the WireGuard engine, so they are kept in
+ * one embedded WgStats instead of being mirrored field by field. */
 typedef struct NwStats {
     int  running;
     int  jobs_done;
@@ -146,31 +133,18 @@ typedef struct NwStats {
     uint32_t cache_bytes;
     uint32_t cache_max;
     int  pending;
+
     int  vpn_enabled;
     char vpn_state[24];
     char vpn_error[160];
     int  vpn_up;
-    uint64_t vpn_rx_bytes, vpn_tx_bytes;
-    uint32_t vpn_rx_packets, vpn_tx_packets;
-    uint32_t vpn_handshake_ms, vpn_last_recv_ms;
-    uint32_t vpn_tx_counter, vpn_rx_counter;
-    char vpn_endpoint[96];
-    int  vpn_endpoint_port;
-
-    int      vpn_peer_count;
-    NwVpnPeer vpn_peers[NW_VPN_PEERS];
-    uint32_t vpn_rekeys, vpn_cookies, vpn_attempts;
-    uint32_t vpn_drops_queue, vpn_drops_replay, vpn_drops_decrypt;
-    uint32_t vpn_drops_allowed, vpn_drops_malformed;
-    int      vpn_socket_reopens;
     uint32_t vpn_rx_rate_kbps[NW_VPN_RATE_SAMPLES];
     uint32_t vpn_tx_rate_kbps[NW_VPN_RATE_SAMPLES];
-    int      vpn_rate_head;
-    int      vpn_rate_count;
-    char     vpn_profile[64];
-    char     vpn_address[32];
-    char     vpn_dns[64];
-    int      vpn_mtu;
+    int  vpn_rate_head;
+    int  vpn_rate_count;
+    char vpn_profile[64];
+
+    WgStats vpn;        /* tunnel state, peers and drop counters */
 } NwStats;
 
 typedef struct NetWorker NetWorker;

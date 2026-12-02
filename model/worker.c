@@ -33,11 +33,8 @@ void nw_auth_cb(void *ud, ApiCtx *ctx)
     NwSessionEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.ok = 1;
-    pf_strlcpy(ev.token, ctx->token, sizeof(ev.token));
-    pf_strlcpy(ev.user_id, ctx->user_id, sizeof(ev.user_id));
+    ev.session = ctx->session;
     pf_strlcpy(ev.user, ctx->conn.user, sizeof(ev.user));
-    pf_strlcpy(ev.server_name, ctx->server_name, sizeof(ev.server_name));
-    pf_strlcpy(ev.server_version, ctx->server_version, sizeof(ev.server_version));
     nw_lock(w);
     w->session = ev;
     w->session_ready = 1;
@@ -51,19 +48,22 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
     if (clear_auth) {
         api_clear_auth(&w->api);
     } else {
-        pf_strlcpy(w->api.token, s->token, sizeof(w->api.token));
-        pf_strlcpy(w->api.user_id, s->user_id, sizeof(w->api.user_id));
+        pf_strlcpy(w->api.session.token, s->token, sizeof(w->api.session.token));
+        pf_strlcpy(w->api.session.user_id, s->user_id, sizeof(w->api.session.user_id));
     }
-    pf_strlcpy(w->api.server_name, s->conn.server_name, sizeof(w->api.server_name));
-    pf_strlcpy(w->api.server_version, s->server_version, sizeof(w->api.server_version));
-    pf_strlcpy(w->api.device_id, s->device_id, sizeof(w->api.device_id));
+    pf_strlcpy(w->api.session.server_name, s->conn.server_name,
+               sizeof(w->api.session.server_name));
+    pf_strlcpy(w->api.session.server_version, s->server_version,
+               sizeof(w->api.session.server_version));
+    pf_strlcpy(w->api.session.device_id, s->device_id,
+               sizeof(w->api.session.device_id));
     w->buffer_mode = s->video_buffer;
     w->cache_mb = s->video_cache_mb;
     w->api.on_auth = nw_auth_cb;
     w->api.on_auth_ud = w;
-    if (!w->api.device_id[0])
-        snprintf(w->api.device_id, sizeof(w->api.device_id), "aglantha-%08x",
-                 (unsigned)port_random());
+    if (!w->api.session.device_id[0])
+        snprintf(w->api.session.device_id, sizeof(w->api.session.device_id),
+                 "aglantha-%08x", (unsigned)port_random());
 }
 
 static void process(NetWorker *w, NetJob *j)

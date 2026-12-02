@@ -107,36 +107,28 @@ static void detail_move_focus(const int *acts, int nacts, int *focus, PfKey key)
 
 static int track_menu_count(const ItemDetail *d, int kind)
 {
-    int i, count = kind == 2 ? 1 : 0; /* subtitles include Off */
-    for (i = 0; i < d->track_count; i++)
-        if (d->tracks[i].type == (kind == 1 ? 0 : 1)) count++;
-    return count;
+    /* Subtitles include an Off row. */
+    return track_count_of(d->tracks, d->track_count, kind == 1 ? 0 : 1) +
+           (kind == 2 ? 1 : 0);
 }
 
 static int track_menu_index(const ItemDetail *d, int kind, int pos)
 {
-    int i;
     if (kind == 2) {
         if (pos <= 0) return -1;
         pos--;
     }
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type != (kind == 1 ? 0 : 1)) continue;
-        if (pos-- == 0) return i;
-    }
-    return -1;
+    return track_nth(d->tracks, d->track_count, kind == 1 ? 0 : 1, pos);
 }
 
 static int track_menu_pos(const ItemDetail *d, int kind, int track_index)
 {
-    int i, pos = kind == 2 ? 1 : 0;
+    int pos;
     if (kind == 2 && track_index < 0) return 0;
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type != (kind == 1 ? 0 : 1)) continue;
-        if (i == track_index) return pos;
-        pos++;
-    }
-    return 0;
+    pos = track_position(d->tracks, d->track_count, kind == 1 ? 0 : 1,
+                         track_index);
+    if (pos < 0) return 0;
+    return pos + (kind == 2 ? 1 : 0);
 }
 
 static void draw_track_menu(App *a, const Theme *t, Page *p)
@@ -208,15 +200,13 @@ static int detail_can_start_over(const App *a, const ItemDetail *d)
 static int detail_actions(const App *a, const Page *p, const ItemDetail *d, int *acts)
 {
     int n = 0;
-    int i, has_audio = 0, has_sub = 0;
+    int audio = track_count_of(d->tracks, d->track_count, 0);
+    int has_audio = audio > 0;
+    int has_sub = d->track_count > audio;
     if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON ||
         item_is_playable(&d->item))
         acts[n++] = DA_PLAY;
     if (detail_can_start_over(a, d)) acts[n++] = DA_START;
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type == 0) has_audio = 1;
-        else has_sub = 1;
-    }
     if (has_audio) acts[n++] = DA_AUDIO;
     if (has_sub) acts[n++] = DA_SUB;
     acts[n++] = DA_WATCHED;

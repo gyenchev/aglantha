@@ -26,14 +26,14 @@ static void auth_header(const ApiCtx *ctx, int with_token, char *buf, size_t cap
             device[i] == '\n')
             device[i] = ' ';
     }
-    if (with_token && ctx->token[0])
+    if (with_token && ctx->session.token[0])
         snprintf(buf, cap,
                  "Authorization: MediaBrowser Token=\"%s\", Client=\"%s\", Device=\"%s\", DeviceId=\"%s\", Version=\"%s\"\r\n",
-                 ctx->token, PF_CLIENT_NAME, device, ctx->device_id, PF_VERSION);
+                 ctx->session.token, PF_CLIENT_NAME, device, ctx->session.device_id, PF_VERSION);
     else
         snprintf(buf, cap,
                  "Authorization: MediaBrowser Client=\"%s\", Device=\"%s\", DeviceId=\"%s\", Version=\"%s\"\r\n",
-                 PF_CLIENT_NAME, device, ctx->device_id, PF_VERSION);
+                 PF_CLIENT_NAME, device, ctx->session.device_id, PF_VERSION);
 }
 
 /* pf_url_add reports success even when snprintf truncated the query, so track
@@ -196,13 +196,16 @@ void api_init(ApiCtx *ctx, const Settings *s)
 {
     memset(ctx, 0, sizeof(*ctx));
     ctx->conn = s->conn;
-    pf_strlcpy(ctx->token, s->token, sizeof(ctx->token));
-    pf_strlcpy(ctx->user_id, s->user_id, sizeof(ctx->user_id));
-    pf_strlcpy(ctx->server_name, s->conn.server_name, sizeof(ctx->server_name));
-    pf_strlcpy(ctx->server_version, s->server_version, sizeof(ctx->server_version));
-    pf_strlcpy(ctx->device_id, s->device_id, sizeof(ctx->device_id));
-    if (!ctx->device_id[0])
-        snprintf(ctx->device_id, sizeof(ctx->device_id), "aglantha-%08x", (unsigned)port_random());
+    pf_strlcpy(ctx->session.token, s->token, sizeof(ctx->session.token));
+    pf_strlcpy(ctx->session.user_id, s->user_id, sizeof(ctx->session.user_id));
+    pf_strlcpy(ctx->session.server_name, s->conn.server_name,
+               sizeof(ctx->session.server_name));
+    pf_strlcpy(ctx->session.server_version, s->server_version,
+               sizeof(ctx->session.server_version));
+    pf_strlcpy(ctx->session.device_id, s->device_id, sizeof(ctx->session.device_id));
+    if (!ctx->session.device_id[0])
+        snprintf(ctx->session.device_id, sizeof(ctx->session.device_id),
+                 "aglantha-%08x", (unsigned)port_random());
     if (!ctx->conn.device_name[0])
         pf_strlcpy(ctx->conn.device_name, "PSP", sizeof(ctx->conn.device_name));
 }
@@ -210,8 +213,8 @@ void api_init(ApiCtx *ctx, const Settings *s)
 void api_clear_auth(ApiCtx *ctx)
 {
     if (!ctx) return;
-    memset(ctx->token, 0, sizeof(ctx->token));
-    memset(ctx->user_id, 0, sizeof(ctx->user_id));
+    memset(ctx->session.token, 0, sizeof(ctx->session.token));
+    memset(ctx->session.user_id, 0, sizeof(ctx->session.user_id));
 }
 
 void api_set_conn(ApiCtx *ctx, const PfConnConfig *conn)
@@ -246,10 +249,10 @@ PfResult api_public_info(ApiCtx *ctx, char *err, size_t errcap)
         snprintf(err, errcap, "That server does not look like Jellyfin");
         return PF_E_NOT_JELLYFIN;
     }
-    pf_strlcpy(ctx->server_name, name, sizeof(ctx->server_name));
-    pf_strlcpy(ctx->server_version, version, sizeof(ctx->server_version));
-    if (ctx->server_name[0])
-        pf_strlcpy(ctx->conn.server_name, ctx->server_name, sizeof(ctx->conn.server_name));
+    pf_strlcpy(ctx->session.server_name, name, sizeof(ctx->session.server_name));
+    pf_strlcpy(ctx->session.server_version, version, sizeof(ctx->session.server_version));
+    if (ctx->session.server_name[0])
+        pf_strlcpy(ctx->conn.server_name, ctx->session.server_name, sizeof(ctx->conn.server_name));
     pf_logf("api: Jellyfin %s at %s:%d", version, ctx->conn.host, ctx->conn.port);
     return PF_OK;
 }
@@ -341,12 +344,12 @@ PfResult api_authenticate(ApiCtx *ctx, char *err, size_t errcap)
         snprintf(err, errcap, "Server did not return an access token");
         return PF_E_AUTH;
     }
-    pf_strlcpy(ctx->token, token, sizeof(ctx->token));
-    pf_strlcpy(ctx->user_id, uid, sizeof(ctx->user_id));
+    pf_strlcpy(ctx->session.token, token, sizeof(ctx->session.token));
+    pf_strlcpy(ctx->session.user_id, uid, sizeof(ctx->session.user_id));
     if (!ctx->conn.user[0] && uname[0])
         pf_strlcpy(ctx->conn.user, uname, sizeof(ctx->conn.user));
     if (!ctx->conn.user[0]) pf_strlcpy(ctx->conn.user, uname, sizeof(ctx->conn.user));
-    pf_logf("api: signed in as %s (server %s)", ctx->conn.user, ctx->server_name);
+    pf_logf("api: signed in as %s (server %s)", ctx->conn.user, ctx->session.server_name);
     if (ctx->on_auth) ctx->on_auth(ctx->on_auth_ud, ctx);
     return PF_OK;
 }
@@ -385,7 +388,7 @@ static void filter_libraries(HomeData *h)
 static void q_user(ApiCtx *ctx, char *path, size_t cap, const char *suffix)
 {
     char api_path[600];
-    snprintf(api_path, sizeof(api_path), "/Users/%s/%s", ctx->user_id, suffix);
+    snprintf(api_path, sizeof(api_path), "/Users/%s/%s", ctx->session.user_id, suffix);
     pf_conn_path(&ctx->conn, api_path, path, cap);
 }
 
@@ -411,7 +414,7 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
         PfStr q;
         pf_conn_path(&ctx->conn, "/UserItems/Resume", path, sizeof(path));
         query_begin(&q, path, sizeof(path));
-        query_add(&q, "userId", ctx->user_id);
+        query_add(&q, "userId", ctx->session.user_id);
         query_add_int(&q, "Limit", PF_HOME_ITEMS);
         query_add(&q, "MediaTypes", "Video");
         query_add(&q, "Fields", "PrimaryImageAspectRatio,Overview");
@@ -432,7 +435,7 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
                      "&ImageTypeLimit=1&EnableImageTypes=Primary"
                      "&EnableTotalRecordCount=false", path, sizeof(path));
         query_begin(&q, path, sizeof(path));
-        query_add(&q, "UserId", ctx->user_id);
+        query_add(&q, "UserId", ctx->session.user_id);
         query_add_int(&q, "Limit", PF_HOME_ITEMS);
         root = query_done(&q, err, errcap) == PF_OK
                    ? api_get_json(ctx, path, 1, err, errcap) : NULL;
@@ -447,7 +450,7 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
                      "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
                      "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
         query_begin(&q, path, sizeof(path));
-        query_add(&q, "UserId", ctx->user_id);
+        query_add(&q, "UserId", ctx->session.user_id);
         query_add_int(&q, "Limit", PF_HOME_ITEMS);
         root = query_done(&q, err, errcap) == PF_OK
                    ? api_get_json(ctx, path, 1, err, errcap) : NULL;
@@ -477,7 +480,7 @@ PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
     PfJson *root;
     if (!ctx || !out) return PF_E_ARG;
     memset(out, 0, sizeof(*out));
-    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
     query_begin(&q, path, sizeof(path));
     query_add(&q, "ParentId", parent_id ? parent_id : "");
@@ -528,7 +531,7 @@ PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
     if (!ctx || !out || !item_id) return PF_E_ARG;
     memset(out, 0, sizeof(*out));
     snprintf(api_path, sizeof(api_path), "/Users/%s/Items/%s",
-             ctx->user_id, item_id);
+             ctx->session.user_id, item_id);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
     query_begin(&q, path, sizeof(path));
     query_add(&q, "Fields", "Overview,MediaSources,MediaStreams,Chapters");
@@ -558,7 +561,7 @@ PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *ou
     if (item_type == PF_ITEM_SERIES) {
         pf_conn_path(&ctx->conn, "/Shows/NextUp", path, sizeof(path));
         query_begin(&q, path, sizeof(path));
-        query_add(&q, "UserId", ctx->user_id);
+        query_add(&q, "UserId", ctx->session.user_id);
         query_add(&q, "SeriesId", item_id);
         query_add(&q, "Limit", "1");
         query_add(&q, "Fields", "Overview");
@@ -577,7 +580,7 @@ PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *ou
 
     /* A season starts with its first unwatched episode. */
     if (item_type == PF_ITEM_SEASON) {
-        snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+        snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
         pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
         query_begin(&q, path, sizeof(path));
         query_add(&q, "ParentId", item_id);
@@ -599,7 +602,7 @@ PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *ou
 
     /* Nothing in progress: start from the first episode, in the same
      * season/episode order Jellyfin uses. */
-    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->user_id);
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
     query_begin(&q, path, sizeof(path));
     query_add(&q, "ParentId", item_id);
@@ -738,7 +741,7 @@ static PfResult api_mark(ApiCtx *ctx, const char *item_id, int favorite, int on,
     PfResult r;
     if (!ctx || !item_id) return PF_E_ARG;
     snprintf(api_path, sizeof(api_path), "/Users/%s/%sItems/%s",
-             ctx->user_id, favorite ? "Favorite" : "Played", item_id);
+             ctx->session.user_id, favorite ? "Favorite" : "Played", item_id);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
     ensure_arena();
     pf_arena_reset(&g_arena);

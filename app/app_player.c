@@ -10,17 +10,12 @@
 
 /* The detail page's track menu indexes its own track table; Jellyfin wants
  * the MediaStream Index.  Off means -1, which is also what stops the server
- * from burning its default subtitle track into the picture. */
+ * from burning its default subtitle track into the picture; -2 asks the
+ * server to apply the user's own preference. */
 static int app_track_stream(const ItemDetail *d, int type, const char *lang)
 {
-    int i;
-    if (!d || !lang || !lang[0]) return -2;
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type != type) continue;
-        if (!strcasecmp(d->tracks[i].language, lang))
-            return d->tracks[i].index;
-    }
-    return -2;
+    int index = item_track_media_index(d, type, lang);
+    return index >= 0 ? index : -2;
 }
 
 static void app_capture_tracks(App *a, const Item *item)
@@ -306,15 +301,11 @@ int app_player_apply_pending(App *a, int reopen_osd)
 
 static int app_player_first_sub(const App *a)
 {
-    int count = 0, i, first_any = -1;
+    int count = 0, pos;
     const Track *tracks = app_player_tracks(a, &count);
     if (!tracks) return -2;
-    for (i = 0; i < count; i++) {
-        if (tracks[i].type != 1) continue;
-        if (first_any < 0) first_any = tracks[i].index;
-        if (track_is_text_subtitle(&tracks[i])) return tracks[i].index;
-    }
-    return first_any >= 0 ? first_any : -2;
+    pos = track_first_subtitle(tracks, count);
+    return pos < 0 ? -2 : tracks[pos].index;
 }
 
 void app_player_toggle_subtitles(App *a)

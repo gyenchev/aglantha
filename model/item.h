@@ -108,9 +108,15 @@ typedef struct ListData {
 
 void item_clear(Item *it);
 void item_copy(Item *dst, const Item *src);
+/* Jellyfin wire strings and the single per-type table in model/item.c. */
+int  item_type_from_wire(const char *wire);
+int  item_collection_from_wire(const char *wire);
 const char *item_type_name(int type);
 int  item_is_playable(const Item *it);
 int  item_is_container(const Item *it);
+/* 1 when a library listing includes this item type (Movie, Series, Episode,
+ * Video, BoxSet); see app_open_library's default include filter. */
+int  item_type_in_library(int type);
 /* "S1 E2 · Series name" for episodes, empty otherwise. */
 void item_subtitle(const Item *it, char *buf, size_t cap);
 /* "2019 · PG-13 · 1h 52m · 7.8" */
@@ -119,6 +125,24 @@ void item_progress_label(const Item *it, char *buf, size_t cap);
 int  item_progress_pct(const Item *it);
 int  item_find(const Item *items, int count, const char *id);
 int  item_is_empty(const Item *it);
+/* Applies a partial mark update; a negative value leaves that field alone. */
+void item_apply_mark(Item *it, int played, int favorite, long long position);
+
+/* Track lookup over a MediaStreams list.  Positions index tracks[0..count),
+ * while Track.index is the MediaStream index the server uses.  All helpers
+ * return -1 when nothing matches. */
+/* Position of the first text subtitle, else the first subtitle. */
+int  track_first_subtitle(const Track *tracks, int count);
+int  track_count_of(const Track *tracks, int count, int type);
+/* Position of the n-th (0-based) track of `type`. */
+int  track_nth(const Track *tracks, int count, int type, int n);
+/* Position of `pos` among the tracks of `type`, -1 when it is not one. */
+int  track_position(const Track *tracks, int count, int type, int pos);
+/* ItemDetail wrappers; `type` is 0 audio, 1 subtitle. */
+int  item_track_first(const ItemDetail *d, int type);
+int  item_track_by_language(const ItemDetail *d, int type, const char *lang);
+/* MediaStream Index for a language match, -1 when there is none. */
+int  item_track_media_index(const ItemDetail *d, int type, const char *lang);
 
 int  detail_audio_index(const ItemDetail *d, const char *lang);
 int  detail_sub_index(const ItemDetail *d, const char *lang);

@@ -54,59 +54,12 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     pf_strlcpy(out->vpn_state, w->vpn_enabled ? w->vpn_state : "off",
                sizeof(out->vpn_state));
     pf_strlcpy(out->vpn_error, w->vpn_error, sizeof(out->vpn_error));
+    out->vpn = w->vpn_stats;
     out->vpn_up = w->vpn_enabled && (vpn_up() || w->vpn_stats.up);
-    out->vpn_rx_bytes = w->vpn_stats.rx_bytes;
-    out->vpn_tx_bytes = w->vpn_stats.tx_bytes;
-    out->vpn_rx_packets = w->vpn_stats.rx_packets;
-    out->vpn_tx_packets = w->vpn_stats.tx_packets;
-    out->vpn_handshake_ms = w->vpn_stats.handshake_ms;
-    out->vpn_last_recv_ms = w->vpn_stats.last_recv_ms;
-    out->vpn_tx_counter = w->vpn_stats.tx_counter;
-    out->vpn_rx_counter = w->vpn_stats.rx_counter;
-    out->vpn_endpoint_port = w->vpn_stats.endpoint_port;
-    pf_strlcpy(out->vpn_endpoint, w->vpn_stats.endpoint_host,
-               sizeof(out->vpn_endpoint));
-    out->vpn_peer_count = w->vpn_stats.peer_count;
-    if (out->vpn_peer_count > NW_VPN_PEERS) out->vpn_peer_count = NW_VPN_PEERS;
-    {
-        int i;
-        for (i = 0; i < out->vpn_peer_count; i++) {
-            WgPeerStats *s = &w->vpn_stats.peers[i];
-            NwVpnPeer *d = &out->vpn_peers[i];
-            pf_strlcpy(d->public_key, s->public_key, sizeof(d->public_key));
-            pf_strlcpy(d->endpoint, s->endpoint_host, sizeof(d->endpoint));
-            d->endpoint_port = s->endpoint_port;
-            d->up = s->up;
-            d->handshaking = s->handshaking;
-            d->handshake_ms = s->handshake_ms;
-            d->last_recv_ms = s->last_recv_ms;
-            d->rx_bytes = s->rx_bytes;
-            d->tx_bytes = s->tx_bytes;
-            d->rx_packets = s->rx_packets;
-            d->tx_packets = s->tx_packets;
-            d->rekeys = s->rekeys;
-            d->cookies = s->cookies;
-            d->retries = s->retries;
-            d->drops = s->drops;
-            pf_strlcpy(d->allowed, s->allowed, sizeof(d->allowed));
-        }
-    }
-    out->vpn_rekeys = w->vpn_stats.rekeys;
-    out->vpn_cookies = w->vpn_stats.cookies;
-    out->vpn_attempts = w->vpn_stats.attempts;
-    out->vpn_drops_queue = w->vpn_stats.drops_queue;
-    out->vpn_drops_replay = w->vpn_stats.drops_replay;
-    out->vpn_drops_decrypt = w->vpn_stats.drops_decrypt;
-    out->vpn_drops_allowed = w->vpn_stats.drops_allowed;
-    out->vpn_drops_malformed = w->vpn_stats.drops_malformed;
-    out->vpn_socket_reopens = w->vpn_stats.socket_reopens;
     out->vpn_rate_head = w->vpn_rate_head;
     out->vpn_rate_count = w->vpn_rate_count;
     memcpy(out->vpn_rx_rate_kbps, w->vpn_rx_rate, sizeof(w->vpn_rx_rate));
     memcpy(out->vpn_tx_rate_kbps, w->vpn_tx_rate, sizeof(w->vpn_tx_rate));
-    pf_strlcpy(out->vpn_address, w->vpn_stats.address, sizeof(out->vpn_address));
-    pf_strlcpy(out->vpn_dns, w->vpn_stats.dns, sizeof(out->vpn_dns));
-    out->vpn_mtu = w->vpn_stats.mtu;
     {
         const char *p = w->vpn_config_path;
         const char *slash = strrchr(p, '/');

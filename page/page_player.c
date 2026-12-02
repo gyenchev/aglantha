@@ -45,10 +45,6 @@ enum {
     VROW_COUNT
 };
 
-static const int bitrates[] = { 300, 500, 700, 1000, 1500, 2000, 2800, 3500 };
-static const int video_cache_sizes[] = { 128, 256, 512, 1024, 2048 };
-static const int seek_repeat_values[] = { 0, 100, 150, 200, 300, 500 };
-
 /* ------------------------------------------------------- osd icon helpers */
 /* Filled triangle: dir > 0 points right, dir < 0 points left. */
 static void osd_triangle(int x, int y, int w, int h, int dir, uint16_t color)
@@ -225,6 +221,12 @@ static void cycle_index(int *value, int count, int dir)
 {
     if (count <= 0) return;
     *value = (*value + dir + count) % count;
+}
+
+static const char *option_label(const SettingsOptions *options, int value)
+{
+    return settings_option_label(options,
+                                 settings_find_index(options, value));
 }
 
 static void player_title(const App *a, char *buf, size_t cap)
@@ -514,7 +516,8 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
             break;
         case SROW_DELAY:
             pf_strlcpy(label, "Delay", lcap);
-            snprintf(value, vcap, "%+d ms", a->cfg.sub_delay_ms);
+            pf_strlcpy(value, option_label(&settings_sub_delays,
+                                           a->cfg.sub_delay_ms), vcap);
             break;
         default:
             pf_strlcpy(label, "Reset subtitle style", lcap);
@@ -528,8 +531,9 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
     switch (row) {
     case VROW_QUALITY:
         pf_strlcpy(label, "Stream quality", lcap);
-        snprintf(value, vcap, "%s · %d kbps", bitrate_name(a->cfg.bitrate_kbps),
-                 a->cfg.bitrate_kbps);
+        snprintf(value, vcap, "%s · %s",
+                 bitrate_name(a->cfg.bitrate_kbps),
+                 option_label(&settings_bitrates, a->cfg.bitrate_kbps));
         *pending = a->cfg.bitrate_kbps != a->video_start_bitrate;
         break;
     case VROW_AUDIO: {
@@ -551,15 +555,14 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
         break;
     case VROW_CACHE:
         pf_strlcpy(label, "SD cache", lcap);
-        snprintf(value, vcap, "%d MB", a->cfg.video_cache_mb);
+        pf_strlcpy(value, option_label(&settings_video_caches,
+                                       a->cfg.video_cache_mb), vcap);
         *pending = a->cfg.video_cache_mb != a->video_start_cache;
         break;
     case VROW_SEEK:
         pf_strlcpy(label, "Seek repeat", lcap);
-        if (a->cfg.seek_repeat_ms > 0)
-            snprintf(value, vcap, "%d ms", a->cfg.seek_repeat_ms);
-        else
-            pf_strlcpy(value, "Off", vcap);
+        pf_strlcpy(value, option_label(&settings_seek_repeats,
+                                       a->cfg.seek_repeat_ms), vcap);
         break;
     case VROW_INFO:
         pf_strlcpy(label, "Playback info", lcap);
@@ -756,13 +759,15 @@ static void panel_change(App *a, int row, int dir)
             a->cfg.dirty = 1;
             break;
         case SROW_DELAY: {
-            int pos = (a->cfg.sub_delay_ms + 2000) / 100;
-            if (pos < 0) pos = 0;
-            if (pos > 40) pos = 40;
+            int count = settings_option_count(&settings_sub_delays);
+            int pos = settings_find_index(&settings_sub_delays,
+                                          a->cfg.sub_delay_ms);
             pos += dir;
             if (pos < 0) pos = 0;
-            if (pos > 40) pos = 40;
-            a->cfg.sub_delay_ms = -2000 + pos * 100;
+            if (pos >= count) pos = count - 1;
+            if (count > 0)
+                a->cfg.sub_delay_ms = settings_option_value(&settings_sub_delays,
+                                                            pos);
             a->cfg.dirty = 1;
             break;
         }
@@ -776,8 +781,8 @@ static void panel_change(App *a, int row, int dir)
 
     switch (row) {
     case VROW_QUALITY:
-        a->cfg.bitrate_kbps = cycle_value(a->cfg.bitrate_kbps, bitrates,
-                                          (int)PF_ARRAY_LEN(bitrates), dir);
+        a->cfg.bitrate_kbps = settings_option_cycle(&settings_bitrates,
+                                                    a->cfg.bitrate_kbps, dir);
         a->cfg.dirty = 1;
         break;
     case VROW_AUDIO: {
@@ -804,17 +809,15 @@ static void panel_change(App *a, int row, int dir)
         a->cfg.dirty = 1;
         break;
     case VROW_CACHE:
-        a->cfg.video_cache_mb = cycle_value(a->cfg.video_cache_mb,
-                                            video_cache_sizes,
-                                            (int)PF_ARRAY_LEN(video_cache_sizes),
-                                            dir);
+        a->cfg.video_cache_mb = settings_option_cycle(&settings_video_caches,
+                                                      a->cfg.video_cache_mb,
+                                                      dir);
         a->cfg.dirty = 1;
         break;
     case VROW_SEEK:
-        a->cfg.seek_repeat_ms = cycle_value(a->cfg.seek_repeat_ms,
-                                            seek_repeat_values,
-                                            (int)PF_ARRAY_LEN(seek_repeat_values),
-                                            dir);
+        a->cfg.seek_repeat_ms = settings_option_cycle(&settings_seek_repeats,
+                                                      a->cfg.seek_repeat_ms,
+                                                      dir);
         a->cfg.dirty = 1;
         break;
     default:

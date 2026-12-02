@@ -12,33 +12,106 @@ void item_copy(Item *dst, const Item *src)
     if (dst && src) *dst = *src;
 }
 
+/* One table for every item type: the Jellyfin `Type` wire strings, the label
+ * shown in the UI, and the predicates that used to be scattered switches. */
+typedef struct {
+    int type;
+    const char *wire;
+    const char *wire_alt;
+    const char *display;
+    unsigned in_library : 1;
+    unsigned playable : 1;
+    unsigned container : 1;
+} ItemTypeInfo;
+
+static const ItemTypeInfo item_types[] = {
+    { PF_ITEM_UNKNOWN, NULL,            NULL,              "Item",       0, 0, 0 },
+    { PF_ITEM_MOVIE,   "Movie",         NULL,              "Movie",      1, 1, 0 },
+    { PF_ITEM_SERIES,  "Series",        NULL,              "Series",     1, 0, 1 },
+    { PF_ITEM_SEASON,  "Season",        NULL,              "Season",     0, 0, 1 },
+    { PF_ITEM_EPISODE, "Episode",       NULL,              "Episode",    1, 1, 0 },
+    { PF_ITEM_BOXSET,  "BoxSet",        NULL,              "Collection", 1, 0, 1 },
+    { PF_ITEM_FOLDER,  "Folder",        "CollectionFolder", "Folder",    0, 0, 1 },
+    { PF_ITEM_VIEW,    "UserView",      NULL,              "Library",    0, 0, 0 },
+    { PF_ITEM_VIDEO,   "Video",         "MusicVideo",      "Video",      1, 1, 0 },
+    { PF_ITEM_OTHER,   "TvChannel",     "LiveTvProgram",   "Item",       0, 0, 0 }
+};
+
+/* Jellyfin CollectionType strings; the browse support rules stay in
+ * jelly/api.c, which also falls back to the view name. */
+typedef struct {
+    int type;
+    const char *wire;
+} ItemCollectionInfo;
+
+static const ItemCollectionInfo item_collections[] = {
+    { PF_COLL_MOVIES,    "movies" },
+    { PF_COLL_TVSHOWS,   "tvshows" },
+    { PF_COLL_MUSIC,     "music" },
+    { PF_COLL_BOOKS,     "books" },
+    { PF_COLL_PHOTOS,    "photos" },
+    { PF_COLL_LIVETV,    "livetv" },
+    { PF_COLL_BOXSETS,   "boxsets" },
+    { PF_COLL_PLAYLISTS, "playlists" }
+};
+
+static const ItemTypeInfo *item_type_info(int type)
+{
+    int i;
+    for (i = 0; i < (int)PF_ARRAY_LEN(item_types); i++)
+        if (item_types[i].type == type) return &item_types[i];
+    return NULL;
+}
+
+int item_type_from_wire(const char *wire)
+{
+    int i;
+    if (!wire) return PF_ITEM_UNKNOWN;
+    for (i = 0; i < (int)PF_ARRAY_LEN(item_types); i++) {
+        const ItemTypeInfo *ti = &item_types[i];
+        if ((ti->wire && !strcasecmp(wire, ti->wire)) ||
+            (ti->wire_alt && !strcasecmp(wire, ti->wire_alt)))
+            return ti->type;
+    }
+    return PF_ITEM_OTHER;
+}
+
+int item_collection_from_wire(const char *wire)
+{
+    int i;
+    if (!wire || !wire[0]) return PF_COLL_NONE;
+    for (i = 0; i < (int)PF_ARRAY_LEN(item_collections); i++)
+        if (!strcasecmp(wire, item_collections[i].wire))
+            return item_collections[i].type;
+    return PF_COLL_UNKNOWN;
+}
+
 const char *item_type_name(int type)
 {
-    switch (type) {
-    case PF_ITEM_MOVIE:   return "Movie";
-    case PF_ITEM_SERIES:  return "Series";
-    case PF_ITEM_SEASON:  return "Season";
-    case PF_ITEM_EPISODE: return "Episode";
-    case PF_ITEM_BOXSET:  return "Collection";
-    case PF_ITEM_FOLDER:  return "Folder";
-    case PF_ITEM_VIEW:    return "Library";
-    case PF_ITEM_VIDEO:   return "Video";
-    default:              return "Item";
-    }
+    const ItemTypeInfo *ti = item_type_info(type);
+    return ti ? ti->display : "Item";
 }
 
 int item_is_playable(const Item *it)
 {
+    const ItemTypeInfo *ti;
     if (!it) return 0;
-    return it->type == PF_ITEM_MOVIE || it->type == PF_ITEM_EPISODE ||
-           it->type == PF_ITEM_VIDEO;
+    ti = item_type_info(it->type);
+    return ti && ti->playable;
 }
 
 int item_is_container(const Item *it)
 {
+    const ItemTypeInfo *ti;
     if (!it) return 0;
-    return it->type == PF_ITEM_SERIES || it->type == PF_ITEM_SEASON ||
-           it->type == PF_ITEM_BOXSET || it->type == PF_ITEM_FOLDER;
+    ti = item_type_info(it->type);
+    return ti && ti->container;
+}
+
+int item_type_in_library(int type)
+{
+    const ItemTypeInfo *ti = item_type_info(type);
+    return ti && ti->in_library;
 }
 
 void item_subtitle(const Item *it, char *buf, size_t cap)
@@ -120,34 +193,112 @@ int item_is_empty(const Item *it)
     return !it || !it->id[0];
 }
 
+void item_apply_mark(Item *it, int played, int favorite, long long position)
+{
+    if (!it) return;
+    if (played >= 0) it->played = (uint8_t)played;
+    if (favorite >= 0) it->favorite = (uint8_t)favorite;
+    if (position >= 0) it->position_ticks = position;
+}
+
 static int track_matches(const Track *t, const char *lang)
 {
     if (!lang || !lang[0]) return 0;
     return !strcasecmp(t->language, lang);
 }
 
-int detail_audio_index(const ItemDetail *d, const char *lang)
+static int track_first(const Track *tracks, int count, int type)
+{
+    int i;
+    if (!tracks) return -1;
+    for (i = 0; i < count; i++)
+        if (tracks[i].type == type) return i;
+    return -1;
+}
+
+static int track_by_language(const Track *tracks, int count, int type, const char *lang)
+{
+    int i;
+    if (!tracks || !lang || !lang[0]) return -1;
+    for (i = 0; i < count; i++)
+        if (tracks[i].type == type && track_matches(&tracks[i], lang)) return i;
+    return -1;
+}
+
+int track_first_subtitle(const Track *tracks, int count)
 {
     int i, first = -1;
-    if (!d) return -1;
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type != 0) continue;
+    if (!tracks) return -1;
+    for (i = 0; i < count; i++) {
+        if (tracks[i].type != 1) continue;
         if (first < 0) first = i;
-        if (track_matches(&d->tracks[i], lang)) return i;
+        if (track_is_text_subtitle(&tracks[i])) return i;
     }
     return first;
 }
 
+int track_count_of(const Track *tracks, int count, int type)
+{
+    int i, n = 0;
+    if (!tracks) return 0;
+    for (i = 0; i < count; i++)
+        if (tracks[i].type == type) n++;
+    return n;
+}
+
+int track_nth(const Track *tracks, int count, int type, int n)
+{
+    int i;
+    if (!tracks || n < 0) return -1;
+    for (i = 0; i < count; i++) {
+        if (tracks[i].type != type) continue;
+        if (n-- == 0) return i;
+    }
+    return -1;
+}
+
+int track_position(const Track *tracks, int count, int type, int pos)
+{
+    int i, n = 0;
+    if (!tracks) return -1;
+    for (i = 0; i < count; i++) {
+        if (tracks[i].type != type) continue;
+        if (i == pos) return n;
+        n++;
+    }
+    return -1;
+}
+
+int item_track_first(const ItemDetail *d, int type)
+{
+    return d ? track_first(d->tracks, d->track_count, type) : -1;
+}
+
+int item_track_by_language(const ItemDetail *d, int type, const char *lang)
+{
+    return d ? track_by_language(d->tracks, d->track_count, type, lang) : -1;
+}
+
+int item_track_media_index(const ItemDetail *d, int type, const char *lang)
+{
+    int pos = item_track_by_language(d, type, lang);
+    return pos < 0 ? -1 : d->tracks[pos].index;
+}
+
+int detail_audio_index(const ItemDetail *d, const char *lang)
+{
+    int pos;
+    if (!d) return -1;
+    pos = item_track_by_language(d, 0, lang);
+    return pos >= 0 ? pos : item_track_first(d, 0);
+}
+
 int detail_sub_index(const ItemDetail *d, const char *lang)
 {
-    int i, first = -1;
+    int pos;
     if (!d || !lang || !lang[0] || !strcasecmp(lang, "off")) return -1;
-    for (i = 0; i < d->track_count; i++) {
-        if (d->tracks[i].type != 1) continue;
-        if (first < 0) first = i;
-        if (track_matches(&d->tracks[i], lang)) return i;
-    }
-    return first;
+    pos = item_track_by_language(d, 1, lang);
+    return pos >= 0 ? pos : item_track_first(d, 1);
 }
 
 int track_is_text_subtitle(const Track *t)
@@ -165,31 +316,18 @@ int track_is_text_subtitle(const Track *t)
 
 int detail_sub_stream_index(const ItemDetail *d, const char *lang, int *is_text)
 {
-    int i, first_text = -1, first_any = -1;
+    int pos;
     if (is_text) *is_text = 0;
     if (!d || !lang || !strcasecmp(lang, "off")) return -1;
-    for (i = 0; i < d->track_count; i++) {
-        const Track *t = &d->tracks[i];
-        int text;
-        if (t->type != 1) continue;
-        text = track_is_text_subtitle(t);
-        if (text && first_text < 0) first_text = t->index;
-        if (first_any < 0) first_any = t->index;
-        if (lang[0] && track_matches(t, lang)) {
-            if (is_text) *is_text = text;
-            return t->index;
-        }
+    if (lang[0]) {
+        pos = item_track_by_language(d, 1, lang);
+        if (pos < 0) return -1;
+    } else {
+        pos = track_first_subtitle(d->tracks, d->track_count);
+        if (pos < 0) return -1;
     }
-    if (lang[0]) return -1;
-    if (first_text >= 0) {
-        if (is_text) *is_text = 1;
-        return first_text;
-    }
-    if (first_any >= 0) {
-        if (is_text) *is_text = 0;
-        return first_any;
-    }
-    return -1;
+    if (is_text) *is_text = track_is_text_subtitle(&d->tracks[pos]);
+    return d->tracks[pos].index;
 }
 
 void track_label(const Track *t, int track_type, char *buf, size_t cap)
