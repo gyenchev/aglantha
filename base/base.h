@@ -55,52 +55,22 @@ int   pf_format_age(char *buf, size_t cap, unsigned long long seconds);
 int   pf_format_ticks(char *buf, size_t cap, long long ticks);
 int   pf_format_clock(char *buf, size_t cap, int seconds);
 
-/* URL query/value escaping (RFC 3986 unreserved set kept). */
-size_t pf_url_encode(char *dst, size_t cap, const char *src);
-/* appends "k=v" with & or ? as needed; values are escaped */
-int   pf_url_add(char *buf, size_t cap, const char *key, const char *value);
-int   pf_url_add_int(char *buf, size_t cap, const char *key, long long value);
-/* Reads a query parameter's integer value.  The key only matches at a
- * parameter boundary (start of string or after '?'/'&') and must be followed
- * by '='.  Returns def when absent, empty, not a plain number, or out of
- * range.  Never allocates and is not locale-dependent. */
-int   pf_url_get_int(const char *url, const char *key, int def);
-
-/* Little-endian pack helpers (used by the poster pack file). */
-static inline uint32_t pf_get_le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
-static inline uint16_t pf_get_le16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | (p[1] << 8));
-}
-static inline void pf_put_le32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-static inline void pf_put_le16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
-}
-
-uint32_t pf_crc32(uint32_t seed, const void *data, size_t len);
-
 /* Applies digital gain to 16-bit interleaved PCM in place.  gain_q8 is a
  * Q8 multiplier (256 = unity, 512 = +6 dB).  Samples are clamped to the
  * 16-bit rails; returns the number of samples that hit a rail. */
 int pf_pcm_gain(int16_t *pcm, size_t samples, int gain_q8);
 
-/* Wrap-safe 32-bit microsecond clock helpers. */
-static inline uint32_t pf_elapsed_us(uint32_t start, uint32_t now)
-{
-    return (uint32_t)(now - start);
-}
-static inline int pf_elapsed_ms_at_least(uint32_t start, uint32_t now, uint32_t ms)
-{
-    return pf_elapsed_us(start, now) >= ms * 1000u;
-}
+/* Shared primitives live in their own headers.  base.h pulls them in at the
+ * end so existing includers keep seeing the declarations.  None of them
+ * include base.h, so there is no cycle. */
+#include "base/bytes.h"
+#include "base/str.h"
+#include "base/url.h"
+#include "base/time.h"
+#include "base/utf8.h"
+#include "base/b64.h"
+#include "base/atomic.h"
+#include "base/jsonw.h"
+#include "base/kv.h"
 
 #endif

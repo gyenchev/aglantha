@@ -7,6 +7,8 @@
 # Portable first-party code used by both the host and the PSP.
 PORTABLE_SRC := \
 	base/util.c base/mem.c base/arena.c base/json.c base/log.c base/prefs.c \
+	base/bytes.c base/str.c base/url.c base/time.c base/utf8.c base/b64.c \
+	base/jsonw.c base/kv.c \
 	base/config.c base/secret.c \
 	io/http.c io/net.c \
 	vpn/blake2s.c vpn/wg_crypto.c vpn/wg_config.c vpn/wg.c vpn/vpn_net.c \

@@ -1245,3 +1245,361 @@ static void test_cache(void)
         poster_cache_close(c);
     }
 }
+
+/* Shared Phase 2a primitives: bytes, str, url, time, utf8, b64, kv, jsonw,
+ * atomics.  These live in base/ and are meant to replace per-module copies. */
+static void test_shared(void)
+{
+    /* --- byte order ----------------------------------------------------- */
+    {
+        uint8_t b[8];
+        pf_wr_be16(b, 0x1234);
+        CHECK_INT(b[0], 0x12);
+        CHECK_INT(b[1], 0x34);
+        CHECK_INT(pf_rd_be16(b), 0x1234);
+
+        pf_wr_be24(b, 0x123456);
+        CHECK_INT(b[0], 0x12);
+        CHECK_INT(b[2], 0x56);
+
+        pf_wr_be32(b, 0x89ABCDEFu);
+        CHECK_INT(pf_rd_be32(b), 0x89ABCDEFu);
+
+        pf_wr_be48(b, 0x0123456789ABULL);
+        CHECK_INT(b[0], 0x01);
+        CHECK_INT(b[5], 0xAB);
+
+        pf_wr_be64(b, 0x0102030405060708ULL);
+        CHECK(pf_rd_be64(b) == 0x0102030405060708ULL);
+
+        pf_wr_le16(b, 0x1234);
+        CHECK_INT(b[0], 0x34);
+        CHECK_INT(pf_rd_le16(b), 0x1234);
+
+        pf_wr_le24(b, 0x123456);
+        CHECK_INT(b[0], 0x56);
+        CHECK_INT(b[2], 0x12);
+
+        pf_wr_le32(b, 0x89ABCDEFu);
+        CHECK_INT(pf_rd_le32(b), 0x89ABCDEFu);
+
+        pf_wr_le64(b, 0x0102030405060708ULL);
+        CHECK(pf_rd_le64(b) == 0x0102030405060708ULL);
+
+        /* Compatibility wrappers used by poster_cache. */
+        pf_put_le32(b, 0x11223344u);
+        CHECK_INT(pf_get_le32(b), 0x11223344u);
+        pf_put_le16(b, 0x5566);
+        CHECK_INT(pf_get_le16(b), 0x5566);
+
+        CHECK_INT(pf_buf_eq("abc", "abc", 3), 1);
+        CHECK_INT(pf_buf_eq("abc", "abd", 3), 0);
+        CHECK_INT(pf_buf_eq_ct("abc", "abc", 3), 1);
+        CHECK_INT(pf_buf_eq_ct("abc", "abd", 3), 0);
+    }
+
+    /* CRC-32 known vector. */
+    CHECK_INT(pf_crc32(0, "123456789", 9), 0xCBF43926u);
+
+    /* --- hex ------------------------------------------------------------ */
+    CHECK_INT(pf_hex_nibble('0'), 0);
+    CHECK_INT(pf_hex_nibble('a'), 10);
+    CHECK_INT(pf_hex_nibble('F'), 15);
+    CHECK_INT(pf_hex_nibble('g'), -1);
+    CHECK_INT(pf_hex_u32("0xDEADBEEF", 10), 0xDEADBEEFu);
+    CHECK_INT(pf_hex_u32("ff", 2), 0xFFu);
+    CHECK_INT(pf_hex_u32("12zz", 4), 0x12u);
+
+    /* --- PfStr ---------------------------------------------------------- */
+    {
+        char sb[8];
+        PfStr s;
+        pf_str_init(&s, sb, sizeof(sb));
+        CHECK_INT(pf_str_put(&s, "abc"), PF_OK);
+        CHECK_INT(pf_str_putc(&s, 'd'), PF_OK);
+        CHECK_STR(sb, "abcd");
+        CHECK_INT(pf_str_printf(&s, "%d", 12), PF_OK);
+        CHECK_STR(sb, "abcd12");
+        CHECK_INT((long long)s.len, 6);
+        /* Only one byte of room left (including the NUL). */
+        CHECK_INT(pf_str_put(&s, "xy"), PF_E_MEM);
+        CHECK_STR(sb, "abcd12x");
+        CHECK_INT(s.overflow, 1);
+        /* Sticky overflow: no further writes, still NUL-terminated. */
+        CHECK_INT(pf_str_put(&s, "z"), PF_E_MEM);
+        CHECK_STR(sb, "abcd12x");
+        CHECK_INT((long long)strlen(sb), 7);
+    }
+    {
+        char eb[16];
+        PfStr s;
+        pf_str_init(&s, eb, sizeof(eb));
+        pf_str_put(&s, "{\"k\":\"v\"}");
+        CHECK_STR(eb, "{\"k\":\"v\"}");
+    }
+
+    /* --- paths ---------------------------------------------------------- */
+    {
+        char pb[64];
+        CHECK_INT((long long)pf_path_join(pb, sizeof(pb), "/data", "file"), 10);
+        CHECK_STR(pb, "/data/file");
+        CHECK_INT((long long)pf_path_join(pb, sizeof(pb), "/data/", "file"), 10);
+        CHECK_STR(pb, "/data/file");
+        CHECK_INT((long long)pf_path_join(pb, sizeof(pb), "/data", "/file"), 10);
+        CHECK_STR(pb, "/data/file");
+        pf_path_join3(pb, sizeof(pb), "http://host", "videos", "x.m3u8");
+        CHECK_STR(pb, "http://host/videos/x.m3u8");
+        CHECK_STR(pf_path_basename("/a/b/c.txt"), "c.txt");
+        CHECK_STR(pf_path_basename("plain"), "plain");
+        CHECK_STR(pf_path_basename("/a/b/"), "");
+    }
+
+    /* --- line splitting ------------------------------------------------- */
+    {
+        const char *cur = "a\r\nb\n\nc";
+        char line[8];
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 1);
+        CHECK_STR(line, "a");
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 1);
+        CHECK_STR(line, "b");
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 1);
+        CHECK_STR(line, "c");
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 0);
+        CHECK_STR(line, "");
+        cur = "last";
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 1);
+        CHECK_STR(line, "last");
+        CHECK_INT(pf_line_next(&cur, line, sizeof(line)), 0);
+    }
+
+    /* --- URL ------------------------------------------------------------ */
+    {
+        char ub[256];
+        char ob[256];
+        PfStr us;
+        pf_url_encode(ub, sizeof(ub), "a b/c?d&e");
+        CHECK_STR(ub, "a%20b%2Fc%3Fd%26e");
+        CHECK_INT(pf_url_decode(ob, sizeof(ob), "a%20b%2Fc"), 5);
+        CHECK_STR(ob, "a b/c");
+        CHECK_INT(pf_url_decode(ob, sizeof(ob), "%2"), PF_E_PARSE);
+        CHECK_INT(pf_url_decode(ob, 4, "abcde"), PF_E_MEM);
+
+        pf_str_init(&us, ub, sizeof(ub));
+        ub[0] = 0;
+        CHECK_INT(pf_url_path_segment(&us, "a b/c"), PF_OK);
+        CHECK_STR(ub, "a%20b%2Fc");
+
+        pf_strlcpy(ub, "/Path", sizeof(ub));
+        CHECK_INT(pf_url_add(ub, sizeof(ub), "api_key", "a b"), PF_OK);
+        CHECK_STR(ub, "/Path?api_key=a%20b");
+        CHECK_INT(pf_url_add_int(ub, sizeof(ub), "start", 5), PF_OK);
+        CHECK_STR(ub, "/Path?api_key=a%20b&start=5");
+        CHECK_INT(pf_url_get_int(ub, "start", -1), 5);
+        CHECK_INT(pf_url_get_int(ub, "api_key", -1), -1);
+        CHECK_INT(pf_url_get_int("?Xstart=9", "start", -1), -1);
+
+        pf_url_resolve("http://host:8096/videos/x/master.m3u8?api=1",
+                       "http://other/s.m4s", ob, sizeof(ob));
+        CHECK_STR(ob, "http://other/s.m4s");
+        pf_url_resolve("http://host:8096/videos/x/master.m3u8?api=1",
+                       "/videos/x/init.mp4", ob, sizeof(ob));
+        CHECK_STR(ob, "http://host:8096/videos/x/init.mp4");
+        pf_url_resolve("http://host:8096/videos/x/master.m3u8?api=1",
+                       "seg.m4s?a=1", ob, sizeof(ob));
+        CHECK_STR(ob, "http://host:8096/videos/x/seg.m4s?a=1");
+        pf_url_resolve("/videos/x/master.m3u8", "main.m3u8?a=1", ob, sizeof(ob));
+        CHECK_STR(ob, "/videos/x/main.m3u8?a=1");
+        pf_url_resolve("http://host:8096", "seg.m4s", ob, sizeof(ob));
+        CHECK_STR(ob, "http://host:8096/seg.m4s");
+    }
+
+    /* --- time ----------------------------------------------------------- */
+    {
+        long long ms = 0;
+        CHECK_INT(pf_extinf_ms("#EXTINF:1.234,", &ms), 1);
+        CHECK_INT(ms, 1234);
+        CHECK_INT(pf_extinf_ms("#EXTINF:12,", &ms), 1);
+        CHECK_INT(ms, 12000);
+        CHECK_INT(pf_extinf_ms("4.000", &ms), 1);
+        CHECK_INT(ms, 4000);
+        CHECK_INT(pf_extinf_ms("#EXT-X-ENDLIST", &ms), 0);
+
+        CHECK_INT(pf_iso8601_to_unix("2020-01-02T03:04:05"), 1577934245);
+        CHECK_INT(pf_iso8601_to_unix("not a date"), 0);
+
+        CHECK_INT(pf_parse_hms_ms("00:00:01,000", &ms), 1);
+        CHECK_INT(ms, 1000);
+        CHECK_INT(pf_parse_hms_ms("00:00:01.500", &ms), 1);
+        CHECK_INT(ms, 1500);
+        CHECK_INT(pf_parse_hms_ms("01:02:03,004", &ms), 1);
+        CHECK_INT(ms, 3723004);
+        CHECK_INT(pf_parse_hms_ms("", &ms), 0);
+
+        CHECK_INT(pf_elapsed_us(0xFFFFFF00u, 0x00000100u), 512u);
+        CHECK_INT(pf_elapsed_ms_at_least(0xFFFFF000u, 0x00001000u, 8), 1);
+        CHECK_INT(pf_deadline_reached(0xFFFFF000u, 0x00001000u, 8), 1);
+        CHECK_INT(pf_deadline_reached(100, 200, 1), 0);
+    }
+
+    /* --- UTF-8 / CP1251 ------------------------------------------------- */
+    {
+        const char *privet = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";
+        uint32_t cp = 0;
+        char u8[4];
+        uint8_t cp1251[2];
+        char conv[16];
+        size_t n = 0;
+
+        CHECK_INT(pf_utf8_valid(privet, strlen(privet)), 1);
+        CHECK_INT(pf_utf8_valid("\xC0\xAF", 2), 0);      /* overlong */
+        CHECK_INT(pf_utf8_valid("\xE2\x82", 2), 0);      /* truncated */
+
+        CHECK_INT(pf_utf8_next(privet, strlen(privet), &cp), 2);
+        CHECK_INT(cp, 0x041F);
+        CHECK_INT(pf_utf8_next("\xC0\xAF", 2, &cp), 0);
+
+        CHECK_INT(pf_utf8_encode(u8, 0x20AC), 3);
+        CHECK_INT((int)(unsigned char)u8[0], 0xE2);
+        CHECK_INT((int)(unsigned char)u8[1], 0x82);
+        CHECK_INT((int)(unsigned char)u8[2], 0xAC);
+        CHECK_INT(pf_utf8_encode(u8, 0x1F600), 4);
+        CHECK_INT((int)(unsigned char)u8[0], 0xF0);
+        CHECK_INT((int)(unsigned char)u8[3], 0x80);
+
+        cp1251[0] = 0x82;                                /* -> U+201A */
+        cp1251[1] = 'A';
+        CHECK_INT(pf_cp1251_to_utf8(cp1251, 2, conv, sizeof(conv), &n), PF_OK);
+        CHECK_INT((long long)n, 4);
+        CHECK_INT((int)(unsigned char)conv[0], 0xE2);
+        CHECK_INT((int)(unsigned char)conv[1], 0x80);
+        CHECK_INT((int)(unsigned char)conv[2], 0x9A);
+        CHECK_INT(conv[3], 'A');
+        CHECK_INT(conv[4], 0);
+    }
+
+    /* --- base64 --------------------------------------------------------- */
+    {
+        uint8_t raw[32];
+        uint8_t back[48];
+        char enc[64];
+        char one[8];
+        int i;
+
+        for (i = 0; i < 32; i++) raw[i] = (uint8_t)i;
+        CHECK_INT(pf_b64_encode(raw, 32, enc, sizeof(enc)), 44);
+        CHECK_STR(enc, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+        CHECK_INT(pf_b64_decode(enc, back, sizeof(back)), 32);
+        CHECK(pf_buf_eq(raw, back, 32));
+
+        CHECK_INT(pf_b64_encode((const uint8_t *)"f", 1, one, sizeof(one)), 4);
+        CHECK_STR(one, "Zg==");
+        CHECK_INT(pf_b64_encode((const uint8_t *)"foo", 3, one, sizeof(one)), 4);
+        CHECK_STR(one, "Zm9v");
+
+        CHECK_INT(pf_b64_decode("Zg==", back, sizeof(back)), 1);
+        CHECK_INT(back[0], 'f');
+        CHECK_INT(pf_b64_decode(" Zm9v \r\n", back, sizeof(back)), 3);
+        CHECK(pf_buf_eq(back, "foo", 3));
+        CHECK_INT(pf_b64_decode("Zm9v!", back, sizeof(back)), PF_E_PARSE);
+        CHECK_INT(pf_b64_decode("Zm9v", back, 2), PF_E_MEM);
+    }
+
+    /* --- key/value cursor ----------------------------------------------- */
+    {
+        const char *cfg =
+            "# comment\n"
+            "; other comment\n"
+            "\n"
+            "Name = \"Alice\"\n"
+            "Key=  spaced value  \r\n"
+            "Single = 'x y'\n"
+            "[Interface]\n"
+            "Empty=\n";
+        PfKvCursor c;
+        char k[32], v[32];
+        c.p = cfg;
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 1);
+        CHECK_STR(k, "Name");
+        CHECK_STR(v, "Alice");
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 1);
+        CHECK_STR(k, "Key");
+        CHECK_STR(v, "spaced value");
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 1);
+        CHECK_STR(k, "Single");
+        CHECK_STR(v, "x y");
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 1);
+        CHECK_STR(k, "[Interface]");
+        CHECK_STR(v, "");
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 1);
+        CHECK_STR(k, "Empty");
+        CHECK_STR(v, "");
+        CHECK_INT(pf_kv_next(&c, k, sizeof(k), v, sizeof(v)), 0);
+    }
+
+    /* --- JSON writer ---------------------------------------------------- */
+    {
+        char eb[32];
+        PfStr es;
+        pf_str_init(&es, eb, sizeof(eb));
+        CHECK_INT(pf_json_escape(&es, "a\"b\\c\nd"), PF_OK);
+        CHECK_STR(eb, "a\\\"b\\\\c\\nd");
+    }
+    {
+        char jb[128];
+        PfStr js;
+        PfJsonW jw;
+        pf_str_init(&js, jb, sizeof(jb));
+        pf_jsonw_init(&jw, &js);
+        CHECK_INT(pf_jsonw_begin_object(&jw), PF_OK);
+        CHECK_INT(pf_jsonw_key(&jw, "a"), PF_OK);
+        CHECK_INT(pf_jsonw_begin_array(&jw), PF_OK);
+        CHECK_INT(pf_jsonw_int(&jw, 1), PF_OK);
+        CHECK_INT(pf_jsonw_int(&jw, 2), PF_OK);
+        CHECK_INT(pf_jsonw_end_array(&jw), PF_OK);
+        CHECK_INT(pf_jsonw_key(&jw, "b"), PF_OK);
+        CHECK_INT(pf_jsonw_begin_object(&jw), PF_OK);
+        CHECK_INT(pf_jsonw_key(&jw, "c"), PF_OK);
+        CHECK_INT(pf_jsonw_bool(&jw, 1), PF_OK);
+        CHECK_INT(pf_jsonw_end_object(&jw), PF_OK);
+        CHECK_INT(pf_jsonw_end_object(&jw), PF_OK);
+        CHECK_STR(jb, "{\"a\":[1,2],\"b\":{\"c\":true}}");
+        CHECK_INT(jw.depth, 0);
+        CHECK_INT(jw.failed, 0);
+
+        /* String escaping inside the writer. */
+        pf_str_init(&js, jb, sizeof(jb));
+        pf_jsonw_init(&jw, &js);
+        pf_jsonw_begin_object(&jw);
+        pf_jsonw_key(&jw, "k");
+        pf_jsonw_string(&jw, "v\"x");
+        pf_jsonw_raw(&jw, "\"raw\"");
+        pf_jsonw_end_object(&jw);
+        CHECK_STR(jb, "{\"k\":\"v\\\"x\",\"raw\"}");
+    }
+    {
+        char tb[8];
+        PfStr ts;
+        PfJsonW tw;
+        pf_str_init(&ts, tb, sizeof(tb));
+        pf_jsonw_init(&tw, &ts);
+        CHECK_INT(pf_jsonw_begin_object(&tw), PF_OK);
+        CHECK_INT(pf_jsonw_key(&tw, "longkey"), PF_E_MEM);
+        CHECK_INT(tw.failed, 1);
+        CHECK_INT((long long)strlen(tb) < (long long)sizeof(tb), 1);
+    }
+
+    /* --- atomics -------------------------------------------------------- */
+    {
+        volatile int ai = 1;
+        volatile uint32_t au = 1;
+        CHECK_INT(pf_atomic_load(&ai), 1);
+        pf_atomic_store(&ai, 5);
+        CHECK_INT(pf_atomic_load(&ai), 5);
+        CHECK_INT(pf_atomic_xchg(&ai, 7), 5);
+        CHECK_INT(pf_atomic_load(&ai), 7);
+        CHECK_INT(pf_atomic_add(&ai, 3), 10);
+        CHECK_INT(pf_atomic_load(&ai), 10);
+        CHECK_INT(pf_atomic_xchg_u32(&au, 9), 1);
+        CHECK_INT(pf_atomic_add_u32(&au, 2), 11);
+    }
+}
