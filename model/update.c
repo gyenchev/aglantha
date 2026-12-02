@@ -313,8 +313,9 @@ int pf_update_commit(const char *data_dir, char *version, size_t vcap,
 
     pending = read_pending(data_dir, &p, detail, dcap);
     if (pending == PF_UPDATE_NOTHING) {
-        /* No pending update: anything left in staging/ is stale. */
-        remove_staging_dir(data_dir);
+        /* No pending update: anything left in staging/ or the tmp copy is
+         * stale (for example after a successful commit or a failed launch). */
+        pf_update_clean_staging(data_dir);
         if (!detail[0])
             snprintf(detail, dcap, "no pending update; staging cleaned");
         return PF_UPDATE_NOTHING;

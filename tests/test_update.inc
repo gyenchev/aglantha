@@ -192,10 +192,24 @@ static void test_update_commit(void)
         pf_path_join(path, sizeof(path), dir, "EBOOT.PBP.tmp");
         CHECK(!port_fs_exists(path));
     }
-    /* The next boot has no pending file and removes stale staging. */
+    /* The next boot has no pending file and removes stale staging and tmp. */
+    {
+        char path[PF_UPDATE_PATH_MAX];
+        pf_path_join(path, sizeof(path), dir, "staging");
+        port_fs_mkdir(path);
+        update_write(path, "EBOOT.PBP", "STALE", 5);
+        update_write(dir, "EBOOT.PBP.tmp", "STALE", 5);
+    }
     r = pf_update_commit(dir, version, sizeof(version), detail,
                          sizeof(detail));
     CHECK_INT(r, PF_UPDATE_NOTHING);
+    {
+        char path[PF_UPDATE_PATH_MAX];
+        pf_path_join(path, sizeof(path), dir, "EBOOT.PBP.tmp");
+        CHECK(!port_fs_exists(path));
+        pf_path_join(path, sizeof(path), dir, "staging");
+        CHECK(!port_fs_exists(path));
+    }
 
     /* Missing tmp: nothing is replaced. */
     snprintf(dir, sizeof(dir), "%s/update-commit-missing", g_test_data_dir);
