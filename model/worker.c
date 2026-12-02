@@ -73,7 +73,7 @@ struct NetWorker {
     PortSema  *wake;
     PortThread *thread;
     int        running;
-    volatile int stop;
+    volatile int stop;          /* pf_atomic_*: UI asks the worker to exit */
     Settings   pending_config;
     int        config_pending;
     int        pending_clear_auth;
@@ -93,6 +93,8 @@ struct NetWorker {
     long long cache_start_ticks;
     long long cache_end_ticks;
     uint32_t cache_used_bytes;
+    /* pf_atomic_*: release-stored after cache_seek_req_id/ticks are published,
+     * acquire-loaded by the worker, which then reads the id/ticks under lock. */
     volatile int cache_seek_req;
     int cache_seek_req_id;
     long long cache_seek_ticks;
@@ -106,7 +108,7 @@ struct NetWorker {
     uint16_t *backdrop_bank;
     uint16_t *img565;
     uint8_t  *imgbuf;
-    volatile int browse_paused;
+    volatile int browse_paused;     /* pf_atomic_*: player owns the scratch banks */
 
     int home_ready, home_req;
     HomeData home;
@@ -136,7 +138,7 @@ struct NetWorker {
     int stream_ms;
     int stream_target;
     char stream_err[API_ERR_MAX];
-    volatile int stream_abort;
+    volatile int stream_abort;      /* pf_atomic_*: player closed the stream */
     int detail_ready, detail_req;
     ItemDetail detail;
 
@@ -178,6 +180,31 @@ static void drain_reports(NetWorker *w);
 static void lock(NetWorker *w) { port_mutex_lock(w->lock); }
 static void unlock(NetWorker *w) { port_mutex_unlock(w->lock); }
 
+/* pf_path_join() truncates silently; a truncated cache path must never reach
+ * the Memory Stick, so require the last component to land intact.  The join
+ * copies components in order, so a full trailing name also proves the
+ * directory part was not cut. */
+static int path_join_checked(char *dst, size_t cap, const char *dir,
+                             const char *name)
+{
+    size_t n = pf_path_join(dst, cap, dir, name);
+    size_t nlen = strlen(name);
+    return n >= nlen && strcmp(dst + n - nlen, name) == 0;
+}
+
+/* Lock-free cancellation checks.  The flags are written by the UI thread and
+ * polled here while the worker is blocked in a fetch, so every access goes
+ * through the atomics (SEQ_CST, which is at least acquire on load). */
+static int job_cancelled(NetWorker *w)
+{
+    return pf_atomic_load(&w->stop) || pf_atomic_load(&w->stream_abort);
+}
+
+static int stream_paused(NetWorker *w)
+{
+    return job_cancelled(w) || pf_atomic_load(&w->cache_seek_req);
+}
+
 static void refresh_vpn_stats(NetWorker *w)
 {
     WgStats vs;
@@ -187,7 +214,7 @@ static void refresh_vpn_stats(NetWorker *w)
         w->vpn_sample_ms = now;
         w->vpn_sample_rx = vs.rx_bytes;
         w->vpn_sample_tx = vs.tx_bytes;
-    } else if ((uint32_t)(now - w->vpn_sample_ms) >= 1000u) {
+    } else if (pf_elapsed_ms_at_least(w->vpn_sample_ms, now, 1000u)) {
         uint32_t dt = (uint32_t)(now - w->vpn_sample_ms);
         uint64_t drx = vs.rx_bytes >= w->vpn_sample_rx
                      ? vs.rx_bytes - w->vpn_sample_rx : 0;
@@ -707,7 +734,9 @@ void nw_request_cache_seek(NetWorker *w, int req, long long ticks)
     lock(w);
     w->cache_seek_req_id = req;
     w->cache_seek_ticks = ticks;
-    w->cache_seek_req = 1;
+    /* Release (SEQ_CST) so the id/ticks above are visible to a worker that
+     * acquire-loads the flag.  The worker still reads the pair under lock. */
+    pf_atomic_store(&w->cache_seek_req, 1);
     unlock(w);
     port_sema_post(w->wake);
 }
@@ -723,7 +752,8 @@ void nw_wait_reports(NetWorker *w, int timeout_ms)
         pending = w->report_count;
         unlock(w);
         if (pending <= 0) return;
-        if ((int32_t)(port_now_ms() - start) >= timeout_ms) return;
+        if (pf_elapsed_ms_at_least(start, port_now_ms(), (uint32_t)timeout_ms))
+            return;
         port_sleep_ms(10);
     }
 }
@@ -846,7 +876,7 @@ static int image_jobs_pending(NetWorker *w)
 
 static void job_browse(NetWorker *w)
 {
-    if (w->browse_paused) {
+    if (pf_atomic_load(&w->browse_paused)) {
         /* Image jobs already queued will free the buffers when they finish;
          * freeing now would leave them with dangling pointers. */
         if (!image_jobs_pending(w)) {
@@ -863,7 +893,7 @@ void nw_set_browse(NetWorker *w, int browsing)
 {
     NetJob j;
     if (!w) return;
-    w->browse_paused = browsing ? 0 : 1;
+    pf_atomic_store(&w->browse_paused, browsing ? 0 : 1);
     memset(&j, 0, sizeof(j));
     j.kind = NJ_BROWSE;
     enqueue(w, &j);
@@ -1149,11 +1179,9 @@ static int append_segment(NetWorker *w, PfVideoStream *stream,
                     PfResult ar;
                     do {
                         ar = pf_astream_add(astream, &afrag.samples[ak]);
-                        if (ar == PF_E_BUSY && !w->stop && !w->stream_abort &&
-                            !w->cache_seek_req)
+                        if (ar == PF_E_BUSY && !stream_paused(w))
                             port_sleep_ms(5);
-                    } while (ar == PF_E_BUSY && !w->stop && !w->stream_abort &&
-                             !w->cache_seek_req);
+                    } while (ar == PF_E_BUSY && !stream_paused(w));
                     if (ar != PF_OK) break;
                 }
             }
@@ -1162,11 +1190,9 @@ static int append_segment(NetWorker *w, PfVideoStream *stream,
             PfResult ar;
             do {
                 ar = pf_vstream_add(stream, &frag.samples[k]);
-                if (ar == PF_E_BUSY && !w->stop && !w->stream_abort &&
-                    !w->cache_seek_req)
+                if (ar == PF_E_BUSY && !stream_paused(w))
                     port_sleep_ms(10);
-            } while (ar == PF_E_BUSY && !w->stop && !w->stream_abort &&
-                     !w->cache_seek_req);
+            } while (ar == PF_E_BUSY && !stream_paused(w));
             if (ar != PF_OK) break;
         }
         off += adv;
@@ -1199,8 +1225,8 @@ static PfResult stream_fetch_window(NetWorker *w, const char *url,
         PfResult r;
         PortNetState ns;
 
-        if (w->stop || w->stream_abort) return PF_E_CANCEL;
-        if (deadline_ms && (uint32_t)(port_now_ms() - began) >= deadline_ms)
+        if (job_cancelled(w)) return PF_E_CANCEL;
+        if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
         if (vpn_started() && ns == PORT_NET_CONNECTED)
@@ -1248,8 +1274,8 @@ static PfResult stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
         PortNetState ns;
         int buffered = stream ? (int)pf_vstream_buffered_ms(stream) : 0;
 
-        if (w->stop || w->stream_abort) return PF_E_CANCEL;
-        if (deadline_ms && (uint32_t)(port_now_ms() - began) >= deadline_ms)
+        if (job_cancelled(w)) return PF_E_CANCEL;
+        if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
         /* Keep WireGuard's own retries alive while we wait; this job owns the
@@ -1339,7 +1365,7 @@ static int stream_feed_one(StreamFeedCtx *c)
     if (!pf_cache_read(c->cache, *c->read_idx, w->fseg, NW_SEG_CAP, &len)) {
         static uint32_t last_fail;
         uint32_t now = port_now_ms();
-        if (!last_fail || (uint32_t)(now - last_fail) >= 2000) {
+        if (!last_fail || pf_elapsed_ms_at_least(last_fail, now, 2000)) {
             last_fail = now;
             pf_logf("cache: read failed at segment %d", *c->read_idx);
         }
@@ -1352,7 +1378,7 @@ static int stream_feed_one(StreamFeedCtx *c)
         return 0;
     append_segment(w, c->stream, c->astream, c->video_id, c->audio_id,
                    w->fseg, len);
-    if (w->cache_seek_req) return 0;
+    if (pf_atomic_load(&w->cache_seek_req)) return 0;
     if (!*c->started && c->stream->write_samples > 0) {
         lock(w);
         memset(&w->video, 0, sizeof(w->video));
@@ -1449,7 +1475,7 @@ static void job_stream(NetWorker *w, NetJob *j)
         stream_fail(w, j->req, "out of memory for the video buffer");
         return;
     }
-    w->stream_abort = 0;
+    pf_atomic_store(&w->stream_abort, 0);
 
     stream_stage(w, 0, 0, "");
     ret = api_fetch_path_prefix(&w->api, base, w->text, NW_TEXT_CAP - 1, &len,
@@ -1525,25 +1551,32 @@ static void job_stream(NetWorker *w, NetJob *j)
     if (w->buffer_mode == PF_BUFFER_SD && w->cache_mb > 0) {
         uint32_t cap_mb = (uint32_t)PF_CLAMP(w->cache_mb, 64, 2048);
         uint32_t cap = cap_mb * 1024u * 1024u;
-        snprintf(cache_path, sizeof(cache_path), "%s/playback.pak",
-                 port_cache_dir());
-        if (pf_cache_open(&w->cache_store, cache_path, cap, w->seg, len)) {
+        int path_ok = path_join_checked(cache_path, sizeof(cache_path),
+                                        port_cache_dir(), "playback.pak");
+        if (path_ok && pf_cache_open(&w->cache_store, cache_path, cap, w->seg,
+                                     len)) {
             cache = &w->cache_store;
             lock(w);
             w->cache_active = 1;
             w->cache_base_ticks = stream_start_ticks;
             w->cache_start_ticks = stream_start_ticks;
             w->cache_end_ticks = stream_start_ticks;
-            w->cache_seek_req = 0;
+            pf_atomic_store(&w->cache_seek_req, 0);
             unlock(w);
             pf_logf("cache: %u MB at %s", (unsigned)cap_mb, cache_path);
+        } else if (!path_ok) {
+            lock(w);
+            w->cache_active = 0;
+            pf_atomic_store(&w->cache_seek_req, 0);
+            unlock(w);
+            pf_logf("cache: cache path is too long; using RAM only");
         } else {
             pf_logf("cache: cannot open %s; using RAM only", cache_path);
         }
     } else {
         lock(w);
         w->cache_active = 0;
-        w->cache_seek_req = 0;
+        pf_atomic_store(&w->cache_seek_req, 0);
         unlock(w);
     }
 
@@ -1586,7 +1619,7 @@ static void job_stream(NetWorker *w, NetJob *j)
         int want_seek = 0;
         long long seek_ticks = 0;
         int seek_req_id = 0;
-        if (w->stop || w->stream_abort) break;
+        if (job_cancelled(w)) break;
         {
             NetJob subjob;
             if (take_pending_subtitle(w, &subjob)) {
@@ -1598,12 +1631,12 @@ static void job_stream(NetWorker *w, NetJob *j)
         }
         drain_reports(w);
 
-        if (w->cache_seek_req) {
+        if (pf_atomic_load(&w->cache_seek_req)) {
             lock(w);
-            if (w->cache_seek_req) {
+            if (pf_atomic_load(&w->cache_seek_req)) {
                 seek_ticks = w->cache_seek_ticks;
                 seek_req_id = w->cache_seek_req_id;
-                w->cache_seek_req = 0;
+                pf_atomic_store(&w->cache_seek_req, 0);
                 want_seek = 1;
             }
             unlock(w);
@@ -1614,7 +1647,7 @@ static void job_stream(NetWorker *w, NetJob *j)
                 static uint32_t cache_log_at;
                 uint32_t now = port_now_ms();
                 if (!cache_log_at ||
-                    (uint32_t)(now - cache_log_at) >= 5000) {
+                    pf_elapsed_ms_at_least(cache_log_at, now, 5000)) {
                     cache_log_at = now;
                     pf_logf("cache: %d segs, %u/%u KB, read %d, ring %d ms, "
                             "end %u ms", cache->count,
@@ -1658,7 +1691,7 @@ static void job_stream(NetWorker *w, NetJob *j)
             while (stream_feed_one(&feedctx))
                 ;
             buffered = (int)pf_vstream_buffered_ms(stream);
-            if (w->cache_seek_req) continue;
+            if (pf_atomic_load(&w->cache_seek_req)) continue;
             if (cache_write_failed && read_idx >= cache->count) {
                 /* The card cannot take more (full or I/O error).  Everything
                  * downloaded so far has been fed, so continue from the network
@@ -1670,7 +1703,7 @@ static void job_stream(NetWorker *w, NetJob *j)
                 deep = 0;
                 lock(w);
                 w->cache_active = 0;
-                w->cache_seek_req = 0;
+                pf_atomic_store(&w->cache_seek_req, 0);
                 unlock(w);
                 continue;
             }
@@ -1923,10 +1956,10 @@ static void job_stream(NetWorker *w, NetJob *j)
         cache = NULL;
         lock(w);
         w->cache_active = 0;
-        w->cache_seek_req = 0;
+        pf_atomic_store(&w->cache_seek_req, 0);
         unlock(w);
     }
-    if (w->stream_abort || w->stop) {
+    if (job_cancelled(w)) {
         pf_vstream_abort(stream);
         if (astream) pf_astream_abort(astream);
     } else if (interrupted) {
@@ -2040,7 +2073,7 @@ static void job_image(NetWorker *w, NetJob *j)
                       NW_POSTER_W, NW_POSTER_TEX_H, w->img565, wpx, hpx);
     }
     post_image(w, j->req, j->slot, ok, j->id, backdrop);
-    if (w->browse_paused) image_buffers_free(w);
+    if (pf_atomic_load(&w->browse_paused)) image_buffers_free(w);
 }
 
 static void job_mark(NetWorker *w, NetJob *j)
@@ -2067,7 +2100,8 @@ static void job_ping(NetWorker *w)
     r = api_public_info(&w->api, err, sizeof(err));
     if (r != PF_OK) {
         uint32_t now = port_now_ms();
-        if (!w->ping_log_ms || (uint32_t)(now - w->ping_log_ms) >= 60000u) {
+        if (!w->ping_log_ms ||
+            pf_elapsed_ms_at_least(w->ping_log_ms, now, 60000u)) {
             w->ping_log_ms = now;
             pf_logf("keepalive: %s", err[0] ? err : "request failed");
         }
@@ -2241,8 +2275,8 @@ static void worker_main(void *arg)
         int have = 0;
         int apply_config = 0;
         int clear_auth = 0;
+        if (pf_atomic_load(&w->stop)) break;
         lock(w);
-        if (w->stop) { unlock(w); break; }
         if (w->config_pending) {
             config = w->pending_config;
             clear_auth = w->pending_clear_auth;
@@ -2321,11 +2355,17 @@ NetWorker *nw_start(const Settings *settings,
     {
         /* A crash or power loss leaves the previous playback cache behind. */
         char stale[340];
-        snprintf(stale, sizeof(stale), "%s/playback.pak", port_cache_dir());
-        port_fs_remove(stale);
+        if (path_join_checked(stale, sizeof(stale), port_cache_dir(),
+                              "playback.pak"))
+            port_fs_remove(stale);
+        else
+            pf_logf("cache: stale playback path is too long; skipping removal");
     }
-    snprintf(w->cache_path, sizeof(w->cache_path), "%s/posters.pak", port_cache_dir());
-    {
+    if (!path_join_checked(w->cache_path, sizeof(w->cache_path),
+                           port_cache_dir(), "posters.pak")) {
+        w->cache_path[0] = 0;
+        pf_logf("cache: cache path is too long; running without a poster cache");
+    } else {
         uint32_t max_bytes = (uint32_t)PF_CLAMP(settings->cache_mb, 2, 128) * 1024u * 1024u;
         w->cache = poster_cache_open(w->cache_path, max_bytes);
         if (!w->cache) pf_logf("cache: could not open %s (continuing without)", w->cache_path);
@@ -2360,9 +2400,10 @@ fail:
 void nw_stop(NetWorker *w)
 {
     if (!w) return;
-    lock(w);
-    w->stop = 1;
-    unlock(w);
+    /* Publish the exit request before anything that can wake the worker: the
+     * loop re-checks the flag after every wake-up, so a lost semaphore post
+     * cannot keep it alive.  SEQ_CST store (release). */
+    pf_atomic_store(&w->stop, 1);
     /* A WireGuard handshake blocks the worker for its full timeout; cancel it
      * so the join below does not have to wait for the whole retry window. */
     vpn_cancel();
@@ -2508,7 +2549,7 @@ void nw_video_release(NetWorker *w)
 {
     if (!w) return;
     lock(w);
-    w->stream_abort = 1;
+    pf_atomic_store(&w->stream_abort, 1);
     if (w->psmf) pf_vstream_abort((PfVideoStream *)w->psmf);
     if (w->abuf) pf_astream_abort((PfAudioStream *)w->abuf);
     /* Keep the allocation for the next stream: a download may still be

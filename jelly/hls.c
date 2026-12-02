@@ -2,24 +2,10 @@
 #include "jelly/hls.h"
 
 /* Longest playlist line we keep: Jellyfin's segment URIs repeat the full
- * transcode query string.  Longer lines are truncated, but the rest of the
- * line is still skipped so it cannot be mistaken for the next entry. */
-#define HLS_LINE_MAX 2048
-
-static int line_next(const char **p, char *line, size_t cap)
-{
-    const char *s = *p;
-    size_t n = 0;
-    if (!*s) return 0;
-    while (*s && *s != '\n' && *s != '\r') {
-        if (n + 1 < cap) line[n++] = *s;
-        s++;
-    }
-    while (*s == '\r' || *s == '\n') s++;
-    line[n] = 0;
-    *p = s;
-    return 1;
-}
+ * transcode query string, so the line buffer matches the URI limit.  Longer
+ * lines are truncated, but the rest of the line is still skipped so it cannot
+ * be mistaken for the next entry. */
+#define HLS_LINE_MAX PF_HLS_URI_MAX
 
 int pf_hls_variant(const char *text, char *buf, size_t cap)
 {
@@ -28,7 +14,7 @@ int pf_hls_variant(const char *text, char *buf, size_t cap)
     int want = 0;
     if (!text || !buf || cap == 0) return 0;
     buf[0] = 0;
-    while (line_next(&p, line, sizeof(line))) {
+    while (pf_line_next(&p, line, sizeof(line))) {
         if (!strncmp(line, "#EXT-X-STREAM-INF", 17)) { want = 1; continue; }
         if (line[0] == '#') continue;
         if (want && line[0]) {
@@ -46,22 +32,11 @@ int pf_hls_media(const char *text, PfHlsMedia *out)
     int pending_ms = 0;
     if (!text || !out) return 0;
     memset(out, 0, sizeof(*out));
-    while (line_next(&p, line, sizeof(line))) {
+    while (pf_line_next(&p, line, sizeof(line))) {
         if (!strncmp(line, "#EXTINF:", 8)) {
-            const char *v = line + 8;
-            double sec = 0;
-            int intpart = 0, frac = 0, fraclen = 0;
-            while (*v >= '0' && *v <= '9') intpart = intpart * 10 + (*v++ - '0');
-            if (*v == '.') {
-                v++;
-                while (*v >= '0' && *v <= '9' && fraclen < 3) {
-                    frac = frac * 10 + (*v++ - '0');
-                    fraclen++;
-                }
-            }
-            while (fraclen < 3) { frac *= 10; fraclen++; }
-            sec = intpart + frac / 1000.0;
-            pending_ms = (int)(sec * 1000.0);
+            long long ms = 0;
+            pf_extinf_ms(line, &ms);
+            pending_ms = (int)ms;
             continue;
         }
         if (!strncmp(line, "#EXT-X-MAP:", 11)) {
@@ -95,19 +70,11 @@ int pf_hls_segment_at(const char *text, int index, char *uri, size_t cap,
     int pending = 0, seen = 0;
     if (uri && cap) uri[0] = 0;
     if (!text || index < 0) return 0;
-    while (line_next(&p, line, sizeof(line))) {
+    while (pf_line_next(&p, line, sizeof(line))) {
         if (!strncmp(line, "#EXTINF:", 8)) {
-            int i = 8, intpart = 0, frac = 0, n = 0;
-            while (line[i] >= '0' && line[i] <= '9') intpart = intpart * 10 + (line[i++] - '0');
-            if (line[i] == '.') {
-                i++;
-                while (line[i] >= '0' && line[i] <= '9' && n < 3) {
-                    frac = frac * 10 + (line[i++] - '0');
-                    n++;
-                }
-            }
-            while (n++ < 3) frac *= 10;
-            pending = intpart * 1000 + frac;
+            long long dur_ms = 0;
+            pf_extinf_ms(line, &dur_ms);
+            pending = (int)dur_ms;
             continue;
         }
         if (line[0] == '#') continue;
@@ -133,20 +100,11 @@ int pf_hls_cursor_next(PfHlsCursor *c, char *uri, size_t cap, int *ms)
     char line[HLS_LINE_MAX];
     if (!c) return 0;
     if (uri && cap) uri[0] = 0;
-    while (line_next(&c->p, line, sizeof(line))) {
+    while (pf_line_next(&c->p, line, sizeof(line))) {
         if (!strncmp(line, "#EXTINF:", 8)) {
-            const char *v = line + 8;
-            int intpart = 0, frac = 0, fraclen = 0;
-            while (*v >= '0' && *v <= '9') intpart = intpart * 10 + (*v++ - '0');
-            if (*v == '.') {
-                v++;
-                while (*v >= '0' && *v <= '9' && fraclen < 3) {
-                    frac = frac * 10 + (*v++ - '0');
-                    fraclen++;
-                }
-            }
-            while (fraclen++ < 3) frac *= 10;
-            c->pending_ms = intpart * 1000 + frac;
+            long long dur_ms = 0;
+            pf_extinf_ms(line, &dur_ms);
+            c->pending_ms = (int)dur_ms;
             continue;
         }
         if (line[0] == '#') continue;
@@ -162,22 +120,6 @@ int pf_hls_cursor_next(PfHlsCursor *c, char *uri, size_t cap, int *ms)
 int pf_hls_has_endlist(const char *text)
 {
     return text && strstr(text, "#EXT-X-ENDLIST") != NULL;
-}
-
-static int extinf_ms(const char *line)
-{
-    const char *v = line + 8;
-    int intpart = 0, frac = 0, fraclen = 0;
-    while (*v >= '0' && *v <= '9') intpart = intpart * 10 + (*v++ - '0');
-    if (*v == '.') {
-        v++;
-        while (*v >= '0' && *v <= '9' && fraclen < 3) {
-            frac = frac * 10 + (*v++ - '0');
-            fraclen++;
-        }
-    }
-    while (fraclen++ < 3) frac *= 10;
-    return intpart * 1000 + frac;
 }
 
 void pf_hls_window_init(PfHlsWindow *w, char *arena, size_t cap,
@@ -200,7 +142,9 @@ int pf_hls_window_line(PfHlsWindow *w, const char *line)
 
     if (!w || !line) return 1;
     if (!strncmp(line, "#EXTINF:", 8)) {
-        w->pending_ms = extinf_ms(line);
+        long long ms = 0;
+        pf_extinf_ms(line, &ms);
+        w->pending_ms = (int)ms;
         return 1;
     }
     if (!strncmp(line, "#EXT-X-MAP:", 11)) {
@@ -263,59 +207,7 @@ const char *pf_hls_window_uri(const PfHlsWindow *w, int i)
     return w->arena + w->off[i];
 }
 
-static void resolve_path(const char *base, const char *uri, char *out,
-                         size_t cap)
-{
-    const char *slash;
-    size_t dir_len;
-    if (uri[0] == '/') {
-        pf_strlcpy(out, uri, cap);
-        return;
-    }
-    slash = strrchr(base, '/');
-    if (!slash) { pf_strlcpy(out, uri, cap); return; }
-    dir_len = (size_t)(slash - base) + 1;
-    if (dir_len >= cap) dir_len = cap - 1;
-    memcpy(out, base, dir_len);
-    pf_strlcpy(out + dir_len, uri, cap - dir_len);
-}
-
 void pf_hls_resolve(const char *base, const char *uri, char *out, size_t cap)
 {
-    const char *scheme, *host_end, *slice;
-    if (!out || cap == 0) return;
-    out[0] = 0;
-    if (!uri || !uri[0]) return;
-    if (!strncmp(uri, "http://", 7) || !strncmp(uri, "https://", 8)) {
-        pf_strlcpy(out, uri, cap);
-        return;
-    }
-    if (!base || !base[0]) { pf_strlcpy(out, uri, cap); return; }
-    scheme = strstr(base, "://");
-    if (!scheme) {
-        resolve_path(base, uri, out, cap);
-        return;
-    }
-    host_end = scheme + 3;
-    slice = strchr(host_end, '/');
-    if (uri[0] == '/') {
-        size_t host_len = slice ? (size_t)(slice - base) : strlen(base);
-        if (host_len >= cap) host_len = cap - 1;
-        memcpy(out, base, host_len);
-        pf_strlcpy(out + host_len, uri, cap - host_len);
-        return;
-    }
-    slice = strrchr(host_end, '/');
-    if (!slice) {
-        pf_strlcpy(out, base, cap);
-        pf_strlcat(out, "/", cap);
-        pf_strlcat(out, uri, cap);
-        return;
-    }
-    {
-        size_t dir_len = (size_t)(slice - base) + 1;
-        if (dir_len >= cap) dir_len = cap - 1;
-        memcpy(out, base, dir_len);
-        pf_strlcpy(out + dir_len, uri, cap - dir_len);
-    }
+    pf_url_resolve(base, uri, out, cap);
 }

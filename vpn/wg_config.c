@@ -38,23 +38,6 @@ static int parse_ipv4(const char *s, WgIp *out)
     return 1;
 }
 
-static int hex16(const char *s, size_t n, unsigned *out)
-{
-    unsigned v = 0;
-    size_t i;
-    if (n == 0 || n > 4) return 0;
-    for (i = 0; i < n; i++) {
-        char c = s[i];
-        v <<= 4;
-        if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
-        else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
-        else return 0;
-    }
-    *out = v;
-    return 1;
-}
-
 /* Minimal IPv6 parser, enough for configs exported by wg-quick. */
 static int parse_ipv6(const char *s, WgIp *out)
 {
@@ -69,13 +52,16 @@ static int parse_ipv6(const char *s, WgIp *out)
     }
     while (*p) {
         const char *start = p;
-        unsigned v;
+        size_t n;
         while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') ||
                (*p >= 'A' && *p <= 'F')) p++;
         if (p == start) break;
-        if (!hex16(start, (size_t)(p - start), &v)) return 0;
+        n = (size_t)(p - start);
+        /* The scan above only accepts hex digits, so pf_hex_u32() cannot stop
+         * early; a 16-bit group may not be longer than four digits. */
+        if (n > 4) return 0;
         if (count >= 8) return 0;
-        words[count++] = (uint16_t)v;
+        words[count++] = (uint16_t)pf_hex_u32(start, n);
         if (*p == ':') {
             p++;
             if (*p == ':') {
@@ -196,16 +182,6 @@ int wg_config_route_peer(const WgConfig *cfg, const uint8_t *dest, int family)
 }
 
 /* --------------------------------------------------------------- config */
-static char *trim(char *s)
-{
-    char *e;
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
-    e = s + strlen(s);
-    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' ||
-                     e[-1] == '\n')) *--e = 0;
-    return s;
-}
-
 static void strip_comment(char *s)
 {
     char quote = 0;
@@ -226,7 +202,7 @@ static int add_ip_list(WgIp *list, int *count, int max, char *value)
     while (p && *p) {
         char *comma = strpbrk(p, ", \t");
         if (comma) *comma = 0;
-        p = trim(p);
+        p = pf_trim(p);
         if (*p) {
             WgIp ip;
             if (!wg_ip_parse(p, &ip)) return 0;
@@ -307,7 +283,10 @@ static int decode_key(const char *b64, uint8_t out[32], const char *what,
 PfResult wg_config_parse(WgConfig *cfg, const char *text, size_t len,
                          char *err, size_t errcap)
 {
-    size_t pos = 0;
+    const char *cursor = text;
+    const char *prev;
+    size_t breaks = 0;           /* line separators before the current line */
+    char line[512];
     int section = 0;             /* 0 none, 1 interface, 2 peer */
     int have_private = 0;
     int have_address = 0;
@@ -321,22 +300,24 @@ PfResult wg_config_parse(WgConfig *cfg, const char *text, size_t len,
     if (err && errcap) err[0] = 0;
     if (!err) { err = local_err; errcap = sizeof(local_err); }
 
-    while (pos < len) {
-        size_t start = pos, n;
-        char line[512];
+    /* pf_line_next() reads to the terminating NUL (every caller passes a
+     * NUL-terminated blob) and drops the empty lines inside a CR/LF run, so
+     * the separators it consumed are counted to keep "Line N" diagnostics on
+     * the same physical line as a line-by-line splitter would. */
+    while ((prev = cursor), (size_t)(cursor - text) < len &&
+           pf_line_next(&cursor, line, sizeof(line)))
+    {
+        const char *p;
+        size_t n;
         char *s, *eq;
-        line_no++;
-        while (pos < len && text[pos] != '\n') pos++;
-        n = pos - start;
-        if (pos < len) pos++;
-        if (n >= sizeof(line)) n = sizeof(line) - 1;
-        memcpy(line, text + start, n);
-        line[n] = 0;
-        if (line_no == 1 && (unsigned char)line[0] == 0xEF) {
-            memmove(line, line + 3, strlen(line + 3) + 1);
-        }
+        line_no = (int)breaks + 1;
+        for (p = prev; p < cursor; p++)
+            if (*p == '\n' || (*p == '\r' && p[1] != '\n')) breaks++;
+        n = strlen(line);
+        if (line_no == 1 && n >= 3 && (unsigned char)line[0] == 0xEF)
+            memmove(line, line + 3, n - 3 + 1);
         strip_comment(line);
-        s = trim(line);
+        s = pf_trim(line);
         if (!*s) continue;
         if (*s == '[') {
             if (!strcasecmp(s, "[Interface]")) {
@@ -365,8 +346,8 @@ PfResult wg_config_parse(WgConfig *cfg, const char *text, size_t len,
         }
         *eq = 0;
         {
-            char *key = trim(s);
-            char *val = trim(eq + 1);
+            char *key = pf_trim(s);
+            char *val = pf_trim(eq + 1);
             if (section == 1) {
                 if (!strcasecmp(key, "PrivateKey")) {
                     if (!decode_key(val, cfg->private_key, "PrivateKey", err, errcap))

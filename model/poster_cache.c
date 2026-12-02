@@ -48,10 +48,19 @@ static void write_header(PosterCache *c)
     pf_put_le32(p + 28, 0);
 }
 
+/* Sibling file next to the pack ("<path>.bak", "<path>.tmp").  .bak/.tmp are
+ * suffixes, not path components, so this stays a bounded append and reports
+ * truncation instead of handing a cut path to the filesystem. */
+static int cache_sibling_path(char *path, size_t cap, const char *base,
+                              const char *suffix)
+{
+    int n = snprintf(path, cap, "%s%s", base, suffix);
+    return n >= 0 && (size_t)n < cap;
+}
+
 static int cache_backup_path(char *path, size_t cap, const char *cache_path)
 {
-    int n = snprintf(path, cap, "%s.bak", cache_path);
-    return n >= 0 && (size_t)n < cap;
+    return cache_sibling_path(path, cap, cache_path, ".bak");
 }
 
 /* A PSP can lose power between moving the old pack aside and installing the
@@ -128,7 +137,10 @@ PosterCache *poster_cache_open(const char *path, uint32_t max_bytes)
     if (!c) return NULL;
     memset(c, 0, sizeof(*c));
     c->fd = -1;
-    pf_strlcpy(c->path, path, sizeof(c->path));
+    /* The pack path doubles as the base for its .bak/.tmp siblings, so a cut
+     * copy would rename files next to the wrong pack.  Disable instead. */
+    if (pf_strlcpy(c->path, path, sizeof(c->path)) >= sizeof(c->path))
+        return disable_cache(c);
     if (max_bytes < 2u * 1024u * 1024u) max_bytes = 2u * 1024u * 1024u;
     c->max_bytes = max_bytes;
 
@@ -241,8 +253,8 @@ static int compact(PosterCache *c)
     entries = (PfCacheEntry *)pf_mem_alloc(sizeof(*entries) * count);
     if (!entries) return 0;
 
-    snprintf(tmp, sizeof(tmp), "%s.tmp", c->path);
-    if (!cache_backup_path(backup, sizeof(backup), c->path)) {
+    if (!cache_backup_path(backup, sizeof(backup), c->path) ||
+        !cache_sibling_path(tmp, sizeof(tmp), c->path, ".tmp")) {
         pf_mem_free(entries);
         return 0;
     }

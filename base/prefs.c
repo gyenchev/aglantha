@@ -70,17 +70,19 @@ int pf_prefs_erase(PfPrefs *p, const char *key)
 
 void pf_prefs_parse(PfPrefs *p, const char *text, size_t len)
 {
-    size_t pos = 0;
+    const char *cursor = text;
     char line[PF_PREF_KEY_MAX + PF_PREF_VAL_MAX + 8];
-    while (pos < len) {
-        size_t start = pos, n;
+    if (!p || !text) return;
+    while (cursor && (size_t)(cursor - text) < len) {
+        const char *raw = cursor;
+        size_t n;
         char *s, *eq;
-        while (pos < len && text[pos] != '\n') pos++;
-        n = pos - start;
-        if (pos < len) pos++;
-        if (n >= sizeof(line)) continue;
-        memcpy(line, text + start, n);
-        line[n] = 0;
+        if (!pf_line_next(&cursor, line, sizeof(line))) break;
+        n = strlen(line);
+        /* A line that did not fit the buffer is skipped whole, like the old
+         * parser did, instead of being read as a truncated value. */
+        if (n + 1 == sizeof(line) && raw[n] && raw[n] != '\r' && raw[n] != '\n')
+            continue;
         s = pf_trim(line);
         if (!*s || *s == '#' || *s == ';') continue;
         eq = strchr(s, '=');
@@ -121,20 +123,21 @@ PfResult pf_prefs_load(PfPrefs *p, const char *path)
 PfResult pf_prefs_save(const PfPrefs *p, const char *path)
 {
     static char buf[20000];
-    size_t n = 0;
+    PfStr s;
     int i;
     if (!p || !path) return PF_E_ARG;
-    n += (size_t)snprintf(buf + n, sizeof(buf) - n, "# Aglantha preferences\n");
-    for (i = 0; i < p->count && n < sizeof(buf) - 400; i++) {
-        const char *v = p->entries[i].value;
+    pf_str_init(&s, buf, sizeof(buf));
+    pf_str_put(&s, "# Aglantha preferences\n");
+    for (i = 0; i < p->count && !s.overflow; i++) {
         /* Values are single-line; newlines would break the format. */
         char clean[PF_PREF_VAL_MAX];
-        pf_strlcpy(clean, v, sizeof(clean));
+        pf_strlcpy(clean, p->entries[i].value, sizeof(clean));
         pf_sanitize(clean);
-        n += (size_t)snprintf(buf + n, sizeof(buf) - n, "%s=%s\n",
-                              p->entries[i].key, clean);
+        pf_str_printf(&s, "%s=%s\n", p->entries[i].key, clean);
     }
-    return port_fs_write_file_atomic(path, buf, n) == 0 ? PF_OK : PF_E_IO;
+    /* Never write a partial file: the caller keeps the old one. */
+    if (s.overflow) return PF_E_MEM;
+    return port_fs_write_file_atomic(path, buf, s.len) == 0 ? PF_OK : PF_E_IO;
 }
 
 int pf_prefs_changed(const PfPrefs *p) { return p ? p->dirty : 0; }

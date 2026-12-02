@@ -35,21 +35,7 @@ static int collection_from_string(const char *s)
 
 uint32_t jelly_iso_to_unix(const char *iso)
 {
-    int y = 0, mo = 1, d = 1, h = 0, mi = 0, se = 0;
-    int64_t days, era, yoe, doy, doe;
-    if (!iso) return 0;
-    if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &mo, &d, &h, &mi, &se) < 3)
-        return 0;
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
-    /* days from civil (valid for Gregorian dates) */
-    y -= mo <= 2;
-    era = (y >= 0 ? y : y - 399) / 400;
-    yoe = y - era * 400;
-    doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    days = era * 146097 + doe - 719468;
-    if (days < 0) return 0;
-    return (uint32_t)(days * 86400 + h * 3600 + mi * 60 + se);
+    return pf_iso8601_to_unix(iso);
 }
 
 static void copy_id(char *dst, size_t cap, const PfJson *obj, const char *key)
@@ -155,7 +141,8 @@ void jelly_parse_item(const PfJson *node, Item *out)
 void jelly_parse_items(const PfJson *root, Item *dst, int cap, int *count, int *total)
 {
     const PfJson *arr;
-    int n = 0, i;
+    const PfJson *node;
+    int n = 0;
     if (count) *count = 0;
     if (total) *total = 0;
     if (!root || !dst) return;
@@ -167,9 +154,8 @@ void jelly_parse_items(const PfJson *root, Item *dst, int cap, int *count, int *
         if (total) *total = (int)pf_json_int(pf_json_get(root, "TotalRecordCount"),
                                              pf_json_count(arr));
     }
-    for (i = 0; i < pf_json_count(arr) && n < cap; i++) {
-        const PfJson *node = pf_json_at(arr, i);
-        if (!node) continue;
+    if (arr && arr->type != PF_JSON_ARRAY && arr->type != PF_JSON_OBJECT) arr = NULL;
+    for (node = arr ? arr->v.kids.first : NULL; node && n < cap; node = node->next) {
         jelly_parse_item(node, &dst[n]);
         if (!dst[n].id[0]) continue;
         n++;

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vpn/blake2s.h"
+#include "base/bytes.h"
 
 #include <string.h>
 
@@ -44,10 +45,7 @@ static void compress(WgBlake2s *ctx, const uint8_t block[64], int last)
     uint32_t m[16];
     int i;
     for (i = 0; i < 16; i++)
-        m[i] = (uint32_t)block[i * 4] |
-               ((uint32_t)block[i * 4 + 1] << 8) |
-               ((uint32_t)block[i * 4 + 2] << 16) |
-               ((uint32_t)block[i * 4 + 3] << 24);
+        m[i] = pf_rd_le32(block + i * 4);
     for (i = 0; i < 8; i++) { v[i] = ctx->h[i]; v[i + 8] = blake2s_iv[i]; }
     v[12] ^= ctx->t[0];
     v[13] ^= ctx->t[1];
@@ -120,12 +118,8 @@ void wg_blake2s_final(WgBlake2s *ctx, uint8_t *out)
     add_counter(ctx, (uint32_t)ctx->buflen);
     memset(ctx->buf + ctx->buflen, 0, 64 - ctx->buflen);
     compress(ctx, ctx->buf, 1);
-    for (i = 0; i < 8; i++) {
-        full[i * 4] = (uint8_t)(ctx->h[i]);
-        full[i * 4 + 1] = (uint8_t)(ctx->h[i] >> 8);
-        full[i * 4 + 2] = (uint8_t)(ctx->h[i] >> 16);
-        full[i * 4 + 3] = (uint8_t)(ctx->h[i] >> 24);
-    }
+    for (i = 0; i < 8; i++)
+        pf_wr_le32(full + i * 4, ctx->h[i]);
     memcpy(out, full, ctx->outlen > 32 ? 32 : ctx->outlen);
 }
 
