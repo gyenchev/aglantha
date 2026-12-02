@@ -4,35 +4,6 @@
 
 #include <stdlib.h>
 
-static int type_from_string(const char *s)
-{
-    if (!s) return PF_ITEM_UNKNOWN;
-    if (!strcasecmp(s, "Movie")) return PF_ITEM_MOVIE;
-    if (!strcasecmp(s, "Series")) return PF_ITEM_SERIES;
-    if (!strcasecmp(s, "Season")) return PF_ITEM_SEASON;
-    if (!strcasecmp(s, "Episode")) return PF_ITEM_EPISODE;
-    if (!strcasecmp(s, "BoxSet")) return PF_ITEM_BOXSET;
-    if (!strcasecmp(s, "Folder") || !strcasecmp(s, "CollectionFolder")) return PF_ITEM_FOLDER;
-    if (!strcasecmp(s, "UserView")) return PF_ITEM_VIEW;
-    if (!strcasecmp(s, "Video") || !strcasecmp(s, "MusicVideo")) return PF_ITEM_VIDEO;
-    if (!strcasecmp(s, "TvChannel") || !strcasecmp(s, "LiveTvProgram")) return PF_ITEM_OTHER;
-    return PF_ITEM_OTHER;
-}
-
-static int collection_from_string(const char *s)
-{
-    if (!s || !s[0]) return PF_COLL_NONE;
-    if (!strcasecmp(s, "movies")) return PF_COLL_MOVIES;
-    if (!strcasecmp(s, "tvshows")) return PF_COLL_TVSHOWS;
-    if (!strcasecmp(s, "music")) return PF_COLL_MUSIC;
-    if (!strcasecmp(s, "books")) return PF_COLL_BOOKS;
-    if (!strcasecmp(s, "photos")) return PF_COLL_PHOTOS;
-    if (!strcasecmp(s, "livetv")) return PF_COLL_LIVETV;
-    if (!strcasecmp(s, "boxsets")) return PF_COLL_BOXSETS;
-    if (!strcasecmp(s, "playlists")) return PF_COLL_PLAYLISTS;
-    return PF_COLL_UNKNOWN;
-}
-
 uint32_t jelly_iso_to_unix(const char *iso)
 {
     return pf_iso8601_to_unix(iso);
@@ -79,8 +50,8 @@ void jelly_parse_item(const PfJson *node, Item *out)
     out->episode_number = (int)pf_json_int(pf_json_get(node, "IndexNumber"), 0);
     out->community_rating = (int)(pf_json_double(pf_json_get(node, "CommunityRating"), 0.0) * 100.0);
     out->date_created = jelly_iso_to_unix(pf_json_str(pf_json_get(node, "DateCreated"), ""));
-    out->type = (uint8_t)type_from_string(pf_json_str(pf_json_get(node, "Type"), ""));
-    out->collection = (uint8_t)collection_from_string(pf_json_str(
+    out->type = (uint8_t)item_type_from_wire(pf_json_str(pf_json_get(node, "Type"), ""));
+    out->collection = (uint8_t)item_collection_from_wire(pf_json_str(
         pf_json_get(node, "CollectionType"), ""));
     out->is_folder = (uint8_t)pf_json_bool(pf_json_get(node, "IsFolder"), 0);
     out->can_play = pf_streq_ci(pf_json_str(pf_json_get(node, "MediaType"), ""), "Video");

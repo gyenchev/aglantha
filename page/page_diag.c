@@ -72,7 +72,7 @@ void page_diag_draw(App *a)
                  st.vpn_enabled ? st.vpn_state : "off",
                  st.vpn_error[0] ? " · " : "",
                  st.vpn_error[0] ? st.vpn_error : "",
-                 st.vpn_peer_count, st.pending, st.jobs_done);
+                 st.vpn.peer_count, st.pending, st.jobs_done);
         text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20);
         y += lh + 2;
     }

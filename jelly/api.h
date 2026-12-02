@@ -2,6 +2,7 @@
 #ifndef JELLY_API_H
 #define JELLY_API_H
 
+#include "base/session.h"
 #include "model/item.h"
 #include "model/settings.h"
 #include "jelly/hls.h"
@@ -10,11 +11,7 @@
 
 typedef struct ApiCtx {
     PfConnConfig conn;
-    char token[300];
-    char user_id[40];
-    char server_name[96];
-    char server_version[32];
-    char device_id[48];
+    PfSessionInfo session;   /* token, user id, server identity */
     int  last_http;
     void (*on_auth)(void *ud, struct ApiCtx *ctx);
     void *on_auth_ud;

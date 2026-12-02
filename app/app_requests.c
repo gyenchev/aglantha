@@ -153,34 +153,28 @@ void app_mark(App *a, const Item *item, int favorite, int value)
     (void)p;
 }
 
+/* A mark reply updates every row that shows the same item.  Item ids are
+ * unique inside a list, so the first match is the only match. */
+static void app_mark_list(Item *items, int count, const char *id, int played,
+                          int favorite, long long position)
+{
+    int i = item_find(items, count, id);
+    if (i >= 0) item_apply_mark(&items[i], played, favorite, position);
+}
+
 static void app_update_item(App *a, const char *id, int played, int favorite,
                             long long position)
 {
     int i;
     if (!id) return;
-    if (a->detail.item.id[0] && !strcmp(a->detail.item.id, id)) {
-        if (played >= 0) a->detail.item.played = (uint8_t)played;
-        if (favorite >= 0) a->detail.item.favorite = (uint8_t)favorite;
-        if (position >= 0) a->detail.item.position_ticks = position;
-    }
-    for (i = 0; i < a->home.resume_count; i++)
-        if (!strcmp(a->home.resume[i].id, id)) {
-            if (played >= 0) a->home.resume[i].played = (uint8_t)played;
-            if (favorite >= 0) a->home.resume[i].favorite = (uint8_t)favorite;
-            if (position >= 0) a->home.resume[i].position_ticks = position;
-        }
-    for (i = 0; i < a->home.nextup_count; i++)
-        if (!strcmp(a->home.nextup[i].id, id)) {
-            if (played >= 0) a->home.nextup[i].played = (uint8_t)played;
-            if (favorite >= 0) a->home.nextup[i].favorite = (uint8_t)favorite;
-            if (position >= 0) a->home.nextup[i].position_ticks = position;
-        }
-    for (i = 0; i < a->home.latest_count; i++)
-        if (!strcmp(a->home.latest[i].id, id)) {
-            if (played >= 0) a->home.latest[i].played = (uint8_t)played;
-            if (favorite >= 0) a->home.latest[i].favorite = (uint8_t)favorite;
-            if (position >= 0) a->home.latest[i].position_ticks = position;
-        }
+    if (a->detail.item.id[0] && !strcmp(a->detail.item.id, id))
+        item_apply_mark(&a->detail.item, played, favorite, position);
+    app_mark_list(a->home.resume, a->home.resume_count, id, played, favorite,
+                  position);
+    app_mark_list(a->home.nextup, a->home.nextup_count, id, played, favorite,
+                  position);
+    app_mark_list(a->home.latest, a->home.latest_count, id, played, favorite,
+                  position);
     /* Jellyfin cascades a show/season played state to its children; mirror
      * that in the rows on screen. */
     if (played >= 0 && a->detail.item.id[0] && !strcmp(a->detail.item.id, id)) {
@@ -192,23 +186,10 @@ static void app_update_item(App *a, const char *id, int played, int favorite,
                 a->seasons[i].played = (uint8_t)played;
         }
     }
-    for (i = 0; i < a->season_count; i++)
-        if (!strcmp(a->seasons[i].id, id)) {
-            if (played >= 0) a->seasons[i].played = (uint8_t)played;
-            if (favorite >= 0) a->seasons[i].favorite = (uint8_t)favorite;
-        }
-    for (i = 0; i < a->episode_count; i++)
-        if (!strcmp(a->episodes[i].id, id)) {
-            if (played >= 0) a->episodes[i].played = (uint8_t)played;
-            if (favorite >= 0) a->episodes[i].favorite = (uint8_t)favorite;
-            if (position >= 0) a->episodes[i].position_ticks = position;
-        }
-    for (i = 0; i < a->list.count; i++)
-        if (!strcmp(a->list.items[i].id, id)) {
-            if (played >= 0) a->list.items[i].played = (uint8_t)played;
-            if (favorite >= 0) a->list.items[i].favorite = (uint8_t)favorite;
-            if (position >= 0) a->list.items[i].position_ticks = position;
-        }
+    /* Season rows have no playback position. */
+    app_mark_list(a->seasons, a->season_count, id, played, favorite, -1);
+    app_mark_list(a->episodes, a->episode_count, id, played, favorite, position);
+    app_mark_list(a->list.items, a->list.count, id, played, favorite, position);
 }
 
 void app_handle_error(App *a, const NwError *e)

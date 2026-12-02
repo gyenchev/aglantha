@@ -92,7 +92,7 @@ void pf_active_encoding_path(const ApiCtx *ctx, const char *play_session_id,
     char api_path[300];
     snprintf(api_path, sizeof(api_path), "/Videos/ActiveEncodings");
     pf_conn_path(&ctx->conn, api_path, buf, cap);
-    pf_url_add(buf, cap, "deviceId", ctx->device_id);
+    pf_url_add(buf, cap, "deviceId", ctx->session.device_id);
     pf_url_add(buf, cap, "playSessionId", play_session_id ? play_session_id : "");
 }
 
@@ -108,7 +108,7 @@ int pf_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
     if (pf_device_profile_json(p, profile, sizeof(profile)) < 0) return -1;
     pf_str_init(&out, buf, cap);
     pf_str_put(&out, "{\"UserId\":\"");
-    pf_json_escape(&out, ctx->user_id);
+    pf_json_escape(&out, ctx->session.user_id);
     pf_str_printf(&out, "\",\"StartTimeTicks\":%lld,\"IsPlayback\":true,", position_ticks);
     pf_str_printf(&out, "\"AutoOpenLiveStream\":true,\"MaxStreamingBitrate\":%d,",
                   p->max_bitrate);

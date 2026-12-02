@@ -979,7 +979,7 @@ static void test_profile(void)
         memset(&ctx, 0, sizeof(ctx));
         pf_conn_defaults(&ctx.conn);
         pf_conn_set_url(&ctx.conn, "http://h:8096");
-        pf_strlcpy(ctx.user_id, "u1", sizeof(ctx.user_id));
+        pf_strlcpy(ctx.session.user_id, "u1", sizeof(ctx.session.user_id));
         memset(&it, 0, sizeof(it));
         pf_strlcpy(it.id, "abc", sizeof(it.id));
         pf_playback_info_path(&ctx, "abc", path, sizeof(path));

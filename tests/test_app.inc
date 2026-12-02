@@ -867,10 +867,10 @@ static void test_integration(void)
     api_init(&ctx, &s);
     err[0] = 0;
     CHECK_INT(api_public_info(&ctx, err, sizeof(err)), PF_OK);
-    printf("integration: %s %s (%s)\n", ctx.server_name, ctx.server_version,
+    printf("integration: %s %s (%s)\n", ctx.session.server_name, ctx.session.server_version,
            source ? source : "environment");
     CHECK_INT(api_authenticate(&ctx, err, sizeof(err)), PF_OK);
-    CHECK(ctx.token[0] != 0);
+    CHECK(ctx.session.token[0] != 0);
     {
         PfResult hr = api_home(&ctx, &home, API_HOME_LIBS | API_HOME_RESUME |
                                API_HOME_NEXTUP | API_HOME_LATEST, err, sizeof(err));

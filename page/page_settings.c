@@ -93,22 +93,6 @@ static const SettingsTab settings_tabs[TAB_COUNT] = {
     { "System", tab_system_rows, (int)PF_ARRAY_LEN(tab_system_rows) }
 };
 
-static const char *audio_langs[] = {
-    "", "eng", "jpn", "spa", "fre", "ger",
-    "rus", "ukr", "bel", "bul", "srp", "mkd", "kaz"
-};
-static const char *sub_langs[] = {
-    "off", "eng", "jpn", "spa", "fre", "ger",
-    "rus", "ukr", "bel", "bul", "srp", "mkd", "kaz"
-};
-static const int bitrates[] = { 300, 500, 700, 1000, 1500, 2000, 2800, 3500 };
-static const int cache_sizes[] = { 4, 8, 16, 24, 32, 64, 128 };
-static const int video_cache_sizes[] = { 128, 256, 512, 1024, 2048 };
-static const int seek_repeat_values[] = { 0, 100, 150, 200, 300, 500 };
-static const int sub_delay_values[] = { -2000, -1500, -1000, -500, 0, 500,
-                                        1000, 1500, 2000 };
-static const int cpu_speeds[] = { 222, 266, 333 };
-
 static int settings_rows_y(void)
 {
     const UiMetrics *m = ui_metrics();
@@ -184,36 +168,15 @@ static int active_row(const App *a, int index)
     return tab_row_at(a, active_tab(a), index);
 }
 
-static const char *code_label(const char *code)
-{
-    if (!code || !code[0]) return "Default";
-    if (!strcmp(code, "off")) return "Off";
-    if (!strcmp(code, "eng")) return "English";
-    if (!strcmp(code, "jpn")) return "Japanese";
-    if (!strcmp(code, "spa")) return "Spanish";
-    if (!strcmp(code, "fre")) return "French";
-    if (!strcmp(code, "ger")) return "German";
-    if (!strcmp(code, "rus")) return "Russian";
-    if (!strcmp(code, "ukr")) return "Ukrainian";
-    if (!strcmp(code, "bel")) return "Belarusian";
-    if (!strcmp(code, "bul")) return "Bulgarian";
-    if (!strcmp(code, "srp")) return "Serbian";
-    if (!strcmp(code, "mkd")) return "Macedonian";
-    if (!strcmp(code, "kaz")) return "Kazakh";
-    return code;
-}
-
 static void cycle_index(int *value, int count, int dir)
 {
     *value = (*value + dir + count) % count;
 }
 
-static int find_str_index(const char * const *values, int count, const char *value)
+static const char *option_label(const SettingsOptions *options, int value)
 {
-    int i;
-    for (i = 0; i < count; i++)
-        if (!strcmp(values[i], value ? value : "")) return i;
-    return 0;
+    return settings_option_label(options,
+                                 settings_find_index(options, value));
 }
 
 static int find_int_index(const int *values, int count, int value)
@@ -294,7 +257,9 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         *index = a->cfg.theme;
         return 1;
     case SR_UI_SIZE:
-        *steps = 3; *index = a->cfg.ui_size; return 1;
+        *steps = settings_option_count(&settings_ui_sizes);
+        *index = settings_find_index(&settings_ui_sizes, a->cfg.ui_size);
+        return 1;
     case SR_FONT:
         *steps = g_font_files_count + 1;
         *index = settings_font_index(a);
@@ -316,8 +281,9 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
     case SR_LIB_VIEW:
         *steps = 2; *index = a->cfg.library_view ? 1 : 0; return 1;
     case SR_AUDIO:
-        *steps = (int)PF_ARRAY_LEN(audio_langs);
-        *index = find_str_index(audio_langs, *steps, a->cfg.audio_lang);
+        *steps = settings_lang_count(&settings_audio_langs);
+        *index = settings_lang_index(&settings_audio_langs,
+                                     a->cfg.audio_lang);
         return 1;
     case SR_BOOST:
         *steps = PF_AUDIO_BOOST_COUNT;
@@ -325,8 +291,8 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
                                 a->cfg.audio_boost_db);
         return 1;
     case SR_SUBS:
-        *steps = (int)PF_ARRAY_LEN(sub_langs);
-        *index = find_str_index(sub_langs, *steps, a->cfg.sub_lang);
+        *steps = settings_lang_count(&settings_sub_langs);
+        *index = settings_lang_index(&settings_sub_langs, a->cfg.sub_lang);
         return 1;
     case SR_SUB_RENDER:
         *steps = PF_SUB_RENDER_COUNT;
@@ -349,37 +315,37 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         *index = a->cfg.sub_background ? 1 : 0;
         return 1;
     case SR_SUB_DELAY:
-        *steps = (int)PF_ARRAY_LEN(sub_delay_values);
-        *index = find_int_index(sub_delay_values, *steps,
-                                a->cfg.sub_delay_ms);
+        *steps = settings_option_count(&settings_sub_delays);
+        *index = settings_find_index(&settings_sub_delays,
+                                     a->cfg.sub_delay_ms);
         return 1;
     case SR_BITRATE:
-        *steps = (int)PF_ARRAY_LEN(bitrates);
-        *index = find_int_index(bitrates, *steps, a->cfg.bitrate_kbps);
+        *steps = settings_option_count(&settings_bitrates);
+        *index = settings_find_index(&settings_bitrates, a->cfg.bitrate_kbps);
         return 1;
     case SR_VIDEO_BUFFER:
         *steps = PF_BUFFER_COUNT;
         *index = a->cfg.video_buffer == PF_BUFFER_SD ? 1 : 0;
         return 1;
     case SR_VIDEO_CACHE:
-        *steps = (int)PF_ARRAY_LEN(video_cache_sizes);
-        *index = find_int_index(video_cache_sizes, *steps,
-                                a->cfg.video_cache_mb);
+        *steps = settings_option_count(&settings_video_caches);
+        *index = settings_find_index(&settings_video_caches,
+                                     a->cfg.video_cache_mb);
         return 1;
     case SR_SEEK_REPEAT:
-        *steps = (int)PF_ARRAY_LEN(seek_repeat_values);
-        *index = find_int_index(seek_repeat_values, *steps,
-                                a->cfg.seek_repeat_ms);
+        *steps = settings_option_count(&settings_seek_repeats);
+        *index = settings_find_index(&settings_seek_repeats,
+                                     a->cfg.seek_repeat_ms);
         return 1;
     case SR_CPU:
-        *steps = (int)PF_ARRAY_LEN(cpu_speeds);
-        *index = find_int_index(cpu_speeds, *steps, a->cfg.cpu_mhz);
+        *steps = settings_option_count(&settings_cpu_speeds);
+        *index = settings_find_index(&settings_cpu_speeds, a->cfg.cpu_mhz);
         return 1;
     case SR_LOGGING:
         *steps = 2; *index = a->cfg.logging ? 1 : 0; return 1;
     case SR_CACHE:
-        *steps = (int)PF_ARRAY_LEN(cache_sizes);
-        *index = find_int_index(cache_sizes, *steps, a->cfg.cache_mb);
+        *steps = settings_option_count(&settings_poster_caches);
+        *index = settings_find_index(&settings_poster_caches, a->cfg.cache_mb);
         return 1;
     case SR_VPN:
         *steps = 2; *index = a->cfg.vpn_enabled ? 1 : 0; return 1;
@@ -439,8 +405,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         pf_strlcpy(label, "VPN details", lcap);
         if (!a->cfg.vpn_enabled) pf_strlcpy(value, "Off · select to open", vcap);
         else if (st.vpn_up) {
-            uint32_t age = st.vpn_handshake_ms
-                         ? (port_now_ms() - st.vpn_handshake_ms) / 1000u : 0;
+            uint32_t age = st.vpn.handshake_ms
+                         ? (port_now_ms() - st.vpn.handshake_ms) / 1000u : 0;
             snprintf(value, vcap, "Connected · %lus · open", (unsigned long)age);
         } else if (st.vpn_error[0]) pf_strlcpy(value, "Error · open", vcap);
         else pf_strlcpy(value, "Connecting · open", vcap);
@@ -455,8 +421,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_UI_SIZE:
         pf_strlcpy(label, "UI size", lcap);
-        pf_strlcpy(value, a->cfg.ui_size >= 2 ? "Extra small" :
-                          (a->cfg.ui_size == 1 ? "Small" : "Default"), vcap);
+        pf_strlcpy(value, option_label(&settings_ui_sizes, a->cfg.ui_size),
+                   vcap);
         break;
     case SR_FONT:
         pf_strlcpy(label, "Font", lcap);
@@ -497,7 +463,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_AUDIO:
         pf_strlcpy(label, "Preferred audio", lcap);
-        pf_strlcpy(value, code_label(a->cfg.audio_lang), vcap);
+        pf_strlcpy(value, settings_lang_label(&settings_audio_langs,
+                                              a->cfg.audio_lang), vcap);
         break;
     case SR_BOOST:
         pf_strlcpy(label, "Volume boost", lcap);
@@ -505,7 +472,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_SUBS:
         pf_strlcpy(label, "Preferred subtitles", lcap);
-        pf_strlcpy(value, code_label(a->cfg.sub_lang), vcap);
+        pf_strlcpy(value, settings_lang_label(&settings_sub_langs,
+                                              a->cfg.sub_lang), vcap);
         break;
     case SR_SUB_RENDER:
         pf_strlcpy(label, "Subtitle render", lcap);
@@ -529,11 +497,13 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_SUB_DELAY:
         pf_strlcpy(label, "Subtitle delay", lcap);
-        snprintf(value, vcap, "%+d ms", a->cfg.sub_delay_ms);
+        pf_strlcpy(value, option_label(&settings_sub_delays,
+                                       a->cfg.sub_delay_ms), vcap);
         break;
     case SR_BITRATE:
         pf_strlcpy(label, "Video bitrate", lcap);
-        snprintf(value, vcap, "%d kbps", a->cfg.bitrate_kbps);
+        pf_strlcpy(value, option_label(&settings_bitrates, a->cfg.bitrate_kbps),
+                   vcap);
         break;
     case SR_VIDEO_BUFFER:
         pf_strlcpy(label, "Playback buffer", lcap);
@@ -541,14 +511,13 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_VIDEO_CACHE:
         pf_strlcpy(label, "Buffer size", lcap);
-        snprintf(value, vcap, "%d MB (SD)", a->cfg.video_cache_mb);
+        snprintf(value, vcap, "%s (SD)",
+                 option_label(&settings_video_caches, a->cfg.video_cache_mb));
         break;
     case SR_SEEK_REPEAT:
         pf_strlcpy(label, "Seek repeat", lcap);
-        if (a->cfg.seek_repeat_ms <= 0)
-            pf_strlcpy(value, "Off", vcap);
-        else
-            snprintf(value, vcap, "%d ms", a->cfg.seek_repeat_ms);
+        pf_strlcpy(value, option_label(&settings_seek_repeats,
+                                       a->cfg.seek_repeat_ms), vcap);
         break;
     case SR_CPU:
         pf_strlcpy(label, "CPU clock", lcap);
@@ -560,7 +529,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_CACHE:
         pf_strlcpy(label, "Poster cache", lcap);
-        snprintf(value, vcap, "%d MB (restart)", a->cfg.cache_mb);
+        snprintf(value, vcap, "%s (restart)",
+                 option_label(&settings_poster_caches, a->cfg.cache_mb));
         break;
     case SR_CLEAR_CACHE:
         pf_strlcpy(label, "Clear poster cache", lcap);
@@ -617,7 +587,8 @@ static void settings_cycle(App *a, int row, int dir)
         cycle_index(&a->cfg.theme, PF_THEME_COUNT, dir);
         break;
     case SR_UI_SIZE:
-        cycle_index(&a->cfg.ui_size, 3, dir);
+        cycle_index(&a->cfg.ui_size,
+                    settings_option_count(&settings_ui_sizes), dir);
         app_apply_ui_scale(a);
         break;
     case SR_FONT:
@@ -633,13 +604,17 @@ static void settings_cycle(App *a, int row, int dir)
     case SR_FILTER: cycle_index(&a->cfg.filter_mode, PF_FILTER_COUNT, dir); break;
     case SR_LIB_TITLES: a->cfg.library_titles = !a->cfg.library_titles; break;
     case SR_LIB_VIEW: a->cfg.library_view = !a->cfg.library_view; break;
-    case SR_AUDIO:
-        for (i = 0; i < (int)PF_ARRAY_LEN(audio_langs); i++)
-            if (!strcmp(audio_langs[i], a->cfg.audio_lang)) break;
-        if (i == (int)PF_ARRAY_LEN(audio_langs)) i = 0;
-        i = (i + dir + (int)PF_ARRAY_LEN(audio_langs)) % (int)PF_ARRAY_LEN(audio_langs);
-        pf_strlcpy(a->cfg.audio_lang, audio_langs[i], sizeof(a->cfg.audio_lang));
+    case SR_AUDIO: {
+        int count = settings_lang_count(&settings_audio_langs);
+        i = settings_lang_index(&settings_audio_langs, a->cfg.audio_lang);
+        if (count > 0) {
+            i = (i + dir + count) % count;
+            pf_strlcpy(a->cfg.audio_lang,
+                       settings_lang_code(&settings_audio_langs, i),
+                       sizeof(a->cfg.audio_lang));
+        }
         break;
+    }
     case SR_BOOST:
         for (i = 0; i < PF_AUDIO_BOOST_COUNT; i++)
             if (pf_audio_boost_steps[i] == a->cfg.audio_boost_db) break;
@@ -648,13 +623,17 @@ static void settings_cycle(App *a, int row, int dir)
         a->cfg.audio_boost_db = pf_audio_boost_steps[i];
         port_audio_set_boost_db(a->cfg.audio_boost_db);
         break;
-    case SR_SUBS:
-        for (i = 0; i < (int)PF_ARRAY_LEN(sub_langs); i++)
-            if (!strcmp(sub_langs[i], a->cfg.sub_lang)) break;
-        if (i == (int)PF_ARRAY_LEN(sub_langs)) i = 0;
-        i = (i + dir + (int)PF_ARRAY_LEN(sub_langs)) % (int)PF_ARRAY_LEN(sub_langs);
-        pf_strlcpy(a->cfg.sub_lang, sub_langs[i], sizeof(a->cfg.sub_lang));
+    case SR_SUBS: {
+        int count = settings_lang_count(&settings_sub_langs);
+        i = settings_lang_index(&settings_sub_langs, a->cfg.sub_lang);
+        if (count > 0) {
+            i = (i + dir + count) % count;
+            pf_strlcpy(a->cfg.sub_lang,
+                       settings_lang_code(&settings_sub_langs, i),
+                       sizeof(a->cfg.sub_lang));
+        }
         break;
+    }
     case SR_SUB_RENDER:
         cycle_index(&a->cfg.sub_render, PF_SUB_RENDER_COUNT, dir);
         break;
@@ -671,46 +650,30 @@ static void settings_cycle(App *a, int row, int dir)
         a->cfg.sub_background = !a->cfg.sub_background;
         break;
     case SR_SUB_DELAY:
-        for (i = 0; i < (int)PF_ARRAY_LEN(sub_delay_values); i++)
-            if (sub_delay_values[i] == a->cfg.sub_delay_ms) break;
-        if (i == (int)PF_ARRAY_LEN(sub_delay_values)) i = 4;
-        i = (i + dir + (int)PF_ARRAY_LEN(sub_delay_values)) %
-            (int)PF_ARRAY_LEN(sub_delay_values);
-        a->cfg.sub_delay_ms = sub_delay_values[i];
+        a->cfg.sub_delay_ms = settings_option_cycle(&settings_sub_delays,
+                                                    a->cfg.sub_delay_ms, dir);
         break;
     case SR_BITRATE:
-        for (i = 0; i < (int)PF_ARRAY_LEN(bitrates); i++)
-            if (bitrates[i] == a->cfg.bitrate_kbps) break;
-        if (i == (int)PF_ARRAY_LEN(bitrates)) i = 6;
-        i = (i + dir + (int)PF_ARRAY_LEN(bitrates)) % (int)PF_ARRAY_LEN(bitrates);
-        a->cfg.bitrate_kbps = bitrates[i];
+        a->cfg.bitrate_kbps = settings_option_cycle(&settings_bitrates,
+                                                    a->cfg.bitrate_kbps, dir);
         break;
     case SR_VIDEO_BUFFER:
         a->cfg.video_buffer = a->cfg.video_buffer == PF_BUFFER_SD
             ? PF_BUFFER_RAM : PF_BUFFER_SD;
         break;
     case SR_VIDEO_CACHE:
-        for (i = 0; i < (int)PF_ARRAY_LEN(video_cache_sizes); i++)
-            if (video_cache_sizes[i] == a->cfg.video_cache_mb) break;
-        if (i == (int)PF_ARRAY_LEN(video_cache_sizes)) i = 2;
-        i = (i + dir + (int)PF_ARRAY_LEN(video_cache_sizes)) %
-            (int)PF_ARRAY_LEN(video_cache_sizes);
-        a->cfg.video_cache_mb = video_cache_sizes[i];
+        a->cfg.video_cache_mb = settings_option_cycle(&settings_video_caches,
+                                                      a->cfg.video_cache_mb,
+                                                      dir);
         break;
     case SR_SEEK_REPEAT:
-        for (i = 0; i < (int)PF_ARRAY_LEN(seek_repeat_values); i++)
-            if (seek_repeat_values[i] == a->cfg.seek_repeat_ms) break;
-        if (i == (int)PF_ARRAY_LEN(seek_repeat_values)) i = 3;
-        i = (i + dir + (int)PF_ARRAY_LEN(seek_repeat_values)) %
-            (int)PF_ARRAY_LEN(seek_repeat_values);
-        a->cfg.seek_repeat_ms = seek_repeat_values[i];
+        a->cfg.seek_repeat_ms = settings_option_cycle(&settings_seek_repeats,
+                                                      a->cfg.seek_repeat_ms,
+                                                      dir);
         break;
     case SR_CPU:
-        for (i = 0; i < (int)PF_ARRAY_LEN(cpu_speeds); i++)
-            if (cpu_speeds[i] == a->cfg.cpu_mhz) break;
-        if (i == (int)PF_ARRAY_LEN(cpu_speeds)) i = 0;
-        i = (i + dir + (int)PF_ARRAY_LEN(cpu_speeds)) % (int)PF_ARRAY_LEN(cpu_speeds);
-        a->cfg.cpu_mhz = cpu_speeds[i];
+        a->cfg.cpu_mhz = settings_option_cycle(&settings_cpu_speeds,
+                                               a->cfg.cpu_mhz, dir);
         port_cpu_set(a->cfg.cpu_mhz);
         break;
     case SR_LOGGING:
@@ -718,11 +681,8 @@ static void settings_cycle(App *a, int row, int dir)
         pf_log_set_enabled(a->cfg.logging);
         break;
     case SR_CACHE:
-        for (i = 0; i < (int)PF_ARRAY_LEN(cache_sizes); i++)
-            if (cache_sizes[i] == a->cfg.cache_mb) break;
-        if (i == (int)PF_ARRAY_LEN(cache_sizes)) i = 1;
-        i = (i + dir + (int)PF_ARRAY_LEN(cache_sizes)) % (int)PF_ARRAY_LEN(cache_sizes);
-        a->cfg.cache_mb = cache_sizes[i];
+        a->cfg.cache_mb = settings_option_cycle(&settings_poster_caches,
+                                                a->cfg.cache_mb, dir);
         break;
     case SR_VPN:
         a->cfg.vpn_enabled = !a->cfg.vpn_enabled;
@@ -874,18 +834,18 @@ static void settings_draw_vpn_stats(App *a, const Theme *t, int top)
     ui_panel(t, x, top, w, h, t->panel, t->accent_dim);
     if (!st.vpn_enabled) {
         pf_strlcpy(line, "VPN is off", sizeof(line));
-    } else if (st.vpn_endpoint[0]) {
-        snprintf(line, sizeof(line), "Endpoint %s:%d", st.vpn_endpoint,
-                 st.vpn_endpoint_port);
+    } else if (st.vpn.endpoint_host[0]) {
+        snprintf(line, sizeof(line), "Endpoint %s:%d", st.vpn.endpoint_host,
+                 st.vpn.endpoint_port);
     } else {
         pf_strlcpy(line, "No endpoint configured", sizeof(line));
     }
     text_draw_max(x + 8, top + 3, line, 1, t->text_dim, w - 16);
-    pf_format_size(rx, sizeof(rx), st.vpn_rx_bytes);
-    pf_format_size(tx, sizeof(tx), st.vpn_tx_bytes);
+    pf_format_size(rx, sizeof(rx), st.vpn.rx_bytes);
+    pf_format_size(tx, sizeof(tx), st.vpn.tx_bytes);
     if (st.vpn_up) {
-        uint32_t hs = st.vpn_handshake_ms
-                    ? (now - st.vpn_handshake_ms) / 1000u : 0;
+        uint32_t hs = st.vpn.handshake_ms
+                    ? (now - st.vpn.handshake_ms) / 1000u : 0;
         snprintf(line, sizeof(line), "RX %s · TX %s · handshake %lus", rx, tx,
                  (unsigned long)hs);
         text_draw_max(x + 8, top + 3 + line_h, line, 1, t->good, w - 16);

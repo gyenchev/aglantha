@@ -47,20 +47,21 @@ static void app_handle_session(App *a, const NwSessionEvent *ev)
         else app_go_connect(a, ev->err[0] ? ev->err : "Sign-in failed");
         return;
     }
-    pf_strlcpy(a->cfg.token, ev->token, sizeof(a->cfg.token));
-    pf_strlcpy(a->cfg.user_id, ev->user_id, sizeof(a->cfg.user_id));
-    pf_strlcpy(a->cfg.conn.server_name, ev->server_name, sizeof(a->cfg.conn.server_name));
-    pf_strlcpy(a->cfg.server_version, ev->server_version, sizeof(a->cfg.server_version));
+    pf_strlcpy(a->cfg.token, ev->session.token, sizeof(a->cfg.token));
+    pf_strlcpy(a->cfg.user_id, ev->session.user_id, sizeof(a->cfg.user_id));
+    pf_strlcpy(a->cfg.conn.server_name, ev->session.server_name,
+               sizeof(a->cfg.conn.server_name));
+    pf_strlcpy(a->cfg.server_version, ev->session.server_version,
+               sizeof(a->cfg.server_version));
     if (ev->user[0]) pf_strlcpy(a->cfg.conn.user, ev->user, sizeof(a->cfg.conn.user));
-    a->cfg.conn.server_name[0] = 0;
-    pf_strlcpy(a->cfg.conn.server_name, ev->server_name, sizeof(a->cfg.conn.server_name));
     a->cfg.setup_done = 1;
     a->cfg.dirty = 1;
     app_save_settings(a);
     a->auth_state = LOADED;
     a->auth_err[0] = 0;
     app_signal_network_ok(a);
-    pf_logf("auth: session established as %s (%s)", ev->user, ev->server_name);
+    pf_logf("auth: session established as %s (%s)", ev->user,
+            ev->session.server_name);
     if (p && p->id == PAGE_CONNECT) {
         app_replace_bottom(a, PAGE_HOME);
         app_toast(a, "Signed in", 0);

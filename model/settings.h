@@ -53,6 +53,55 @@ typedef enum {
     PF_SUB_POS_COUNT
 } PfSubPosition;
 
+/* Option tables shared by the settings and player pages.  value is the stored
+ * integer and label is the exact string the UI shows for it. */
+typedef struct SettingsOption {
+    int         value;
+    const char *label;
+} SettingsOption;
+
+typedef struct SettingsOptions {
+    const SettingsOption *items;
+    int                   count;
+} SettingsOptions;
+
+/* Language choices carry a Jellyfin code plus its display label. */
+typedef struct SettingsLang {
+    const char *code;
+    const char *label;
+} SettingsLang;
+
+typedef struct SettingsLangs {
+    const SettingsLang *items;
+    int                 count;
+} SettingsLangs;
+
+extern const SettingsOptions settings_bitrates;
+extern const SettingsOptions settings_poster_caches;
+extern const SettingsOptions settings_video_caches;
+extern const SettingsOptions settings_seek_repeats;
+extern const SettingsOptions settings_sub_delays;
+extern const SettingsOptions settings_cpu_speeds;
+extern const SettingsOptions settings_ui_sizes;
+extern const SettingsLangs   settings_audio_langs;
+extern const SettingsLangs   settings_sub_langs;
+
+int         settings_option_count(const SettingsOptions *options);
+int         settings_option_value(const SettingsOptions *options, int index);
+const char *settings_option_label(const SettingsOptions *options, int index);
+/* Index of value, or 0 when the table does not contain it. */
+int         settings_find_index(const SettingsOptions *options, int value);
+/* Next/previous value, wrapping at the ends. */
+int         settings_option_cycle(const SettingsOptions *options, int value,
+                                  int dir);
+
+int         settings_lang_count(const SettingsLangs *langs);
+const char *settings_lang_code(const SettingsLangs *langs, int index);
+/* Display label for code; unknown codes are shown unchanged, "" is Default. */
+const char *settings_lang_label(const SettingsLangs *langs, const char *code);
+/* Index of code, or 0 when the table does not contain it. */
+int         settings_lang_index(const SettingsLangs *langs, const char *code);
+
 typedef struct Settings {
     PfConnConfig conn;
     char token[300];
@@ -108,6 +157,9 @@ typedef struct Settings {
 void     settings_defaults(Settings *s);
 PfResult settings_load(Settings *s, const char *path);
 PfResult settings_save(Settings *s, const char *path);
+/* Repair hand-edited values after loading: out-of-range enums are clamped,
+ * numbers snap to the nearest offered option.  Valid values are untouched. */
+void     settings_sanitize(Settings *s);
 void     settings_ensure_device_id(Settings *s);
 void     settings_set_conn(Settings *s, const PfConnConfig *c);
 const char *settings_sort_name(int mode);
