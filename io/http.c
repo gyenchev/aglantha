@@ -143,27 +143,35 @@ static PfResult read_body_n(int fd, uint8_t *out, size_t cap, size_t *len,
     return PF_OK;
 }
 
+/* Reads one chunk-size line (extensions allowed) and, for the terminating
+ * zero chunk, the trailer lines.  *size == 0 means the body is complete. */
+static PfResult read_chunk_frame(int fd, uint32_t deadline, char *line,
+                                 size_t cap, unsigned long *size)
+{
+    char *semi;
+    PfResult r = read_line(fd, line, cap, deadline);
+    if (r != PF_OK) return r;
+    semi = strchr(line, ';');
+    if (semi) *semi = 0;
+    if (!parse_size(line, 16, size)) return PF_E_PARSE;
+    if (*size != 0) return PF_OK;
+    for (;;) {
+        r = read_line(fd, line, cap, deadline);
+        if (r != PF_OK) return r;
+        if (!line[0]) break;
+    }
+    return PF_OK;
+}
+
 static PfResult read_chunked(int fd, uint8_t *out, size_t cap, size_t *len,
                              uint32_t deadline, int *truncated, int prefix)
-{    for (;;) {
+{
+    for (;;) {
         char line[64];
         unsigned long size = 0;
-        PfResult r = read_line(fd, line, sizeof(line), deadline);
+        PfResult r = read_chunk_frame(fd, deadline, line, sizeof(line), &size);
         if (r != PF_OK) return r;
-        {
-            char *semi = strchr(line, ';');
-            if (semi) *semi = 0;
-            if (!parse_size(line, 16, &size)) return PF_E_PARSE;
-        }
-        if (size == 0) {
-            /* trailer */
-            for (;;) {
-                r = read_line(fd, line, sizeof(line), deadline);
-                if (r != PF_OK) return r;
-                if (!line[0]) break;
-            }
-            return PF_OK;
-        }
+        if (size == 0) return PF_OK;
         if (*len + size > cap) {
             if (!prefix) { *truncated = 1; return PF_E_MEM; }
             *truncated = 1;
@@ -258,21 +266,9 @@ static PfResult read_chunked_lines(int fd, uint32_t deadline, LineSink *s)
     for (;;) {
         char line[64];
         unsigned long size = 0;
-        PfResult r = read_line(fd, line, sizeof(line), deadline);
+        PfResult r = read_chunk_frame(fd, deadline, line, sizeof(line), &size);
         if (r != PF_OK) return r;
-        {
-            char *semi = strchr(line, ';');
-            if (semi) *semi = 0;
-            if (!parse_size(line, 16, &size)) return PF_E_PARSE;
-        }
-        if (size == 0) {
-            for (;;) {
-                r = read_line(fd, line, sizeof(line), deadline);
-                if (r != PF_OK) return r;
-                if (!line[0]) break;
-            }
-            return PF_OK;
-        }
+        if (size == 0) return PF_OK;
         r = read_lines_feed(fd, (size_t)size, 0, deadline, s);
         if (r != PF_OK) return r;
         if (s->stopped) return PF_OK;
@@ -296,7 +292,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                           char *err, size_t errcap, int depth)
 {
     int fd;
-    char req[4096];
+    PfStr req;
+    char req_buf[4096];
     char headers[PF_HTTP_MAX_HEADER];
     size_t hn = 0;
     uint32_t deadline;
@@ -305,7 +302,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     PfResult status;
 
     memset(res, 0, sizeof(*res));
+    headers[0] = 0;
     if (out && cap > 0) out[0] = 0;
+    if (!out && cap > 0) return PF_E_ARG;
     if (!conn || !conn->host[0] || !method || !path) return PF_E_ARG;
     /* A streamed playlist may be several megabytes; the per-receive timeout
      * still catches a dead connection. */
@@ -317,32 +316,29 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         return PF_E_UNSUPPORTED;
     }
 
+    pf_str_init(&req, req_buf, sizeof(req_buf));
+    pf_str_printf(&req,
+                  "%s %s HTTP/1.1\r\n"
+                  "Host: %s:%d\r\n"
+                  "User-Agent: aglantha/%s\r\n"
+                  "Accept: */*\r\n"
+                  "Connection: close\r\n"
+                  "%s",
+                  method, path, conn->host, conn->port, PF_VERSION,
+                  extra_headers ? extra_headers : "");
+    if (body_len > 0)
+        pf_str_printf(&req, "Content-Length: %lu\r\n\r\n", (unsigned long)body_len);
+    else
+        pf_str_put(&req, "\r\n");
+    if (req.overflow) {
+        snprintf(err, errcap, "request does not fit in one buffer");
+        return PF_E_MEM;
+    }
+
     fd = pf_net_connect(conn->host, conn->port, connect_timeout_ms(), err, errcap);
     if (fd < 0) return (PfResult)fd;
 
-    if (body_len > 0) {
-        snprintf(req, sizeof(req),
-                 "%s %s HTTP/1.1\r\n"
-                 "Host: %s:%d\r\n"
-                 "User-Agent: aglantha/%s\r\n"
-                 "Accept: */*\r\n"
-                 "Connection: close\r\n"
-                 "%s"
-                 "Content-Length: %lu\r\n\r\n",
-                 method, path, conn->host, conn->port, PF_VERSION,
-                 extra_headers ? extra_headers : "", (unsigned long)body_len);
-    } else {
-        snprintf(req, sizeof(req),
-                 "%s %s HTTP/1.1\r\n"
-                 "Host: %s:%d\r\n"
-                 "User-Agent: aglantha/%s\r\n"
-                 "Accept: */*\r\n"
-                 "Connection: close\r\n"
-                 "%s\r\n",
-                 method, path, conn->host, conn->port, PF_VERSION,
-                 extra_headers ? extra_headers : "");
-    }
-    r = pf_net_send(fd, req, strlen(req), 6000);
+    r = pf_net_send(fd, req_buf, req.len, 6000);
     if (r < 0) {
         pf_net_close(fd);
         snprintf(err, errcap, "could not send request");
@@ -425,26 +421,40 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     if ((res->status == 301 || res->status == 302 || res->status == 303 ||
          res->status == 307 || res->status == 308) && res->location[0] && depth < 2) {
         PfConnConfig next;
+        char base_url[2048];
+        char location[1024];
         char next_path[512];
         const char *next_headers = extra_headers;
-        uint8_t *ignore = NULL;
-        (void)ignore;
+        const char *next_method = "GET";
+        const void *next_body = NULL;
+        size_t next_body_len = 0;
+        int n;
         pf_net_close(fd);
-        if (pf_has_prefix(res->location, "http://") ||
-            pf_has_prefix(res->location, "https://")) {
-            next = *conn;
-            if (pf_conn_set_url(&next, res->location) != PF_OK) {
-                snprintf(err, errcap, "unsupported redirect");
-                return PF_E_NET;
-            }
-            pf_strlcpy(next_path, next.base_path[0] ? next.base_path : "/", sizeof(next_path));
-            next.base_path[0] = 0;
-            if (!same_origin(conn, &next)) next_headers = NULL;
-        } else {
-            next = *conn;
-            pf_strlcpy(next_path, res->location, sizeof(next_path));
+        /* Resolve the Location against the URL we actually requested so that
+         * both root-relative and path-relative redirects work. */
+        n = snprintf(base_url, sizeof(base_url), "http://%s:%d%s",
+                     conn->host, conn->port, path);
+        if (n < 0 || (size_t)n >= sizeof(base_url)) {
+            snprintf(err, errcap, "redirect target is too large");
+            return PF_E_MEM;
         }
-        return http_once(&next, "GET", next_path, next_headers, NULL, 0,
+        pf_url_resolve(base_url, res->location, location, sizeof(location));
+        next = *conn;
+        if (pf_conn_set_url(&next, location) != PF_OK) {
+            snprintf(err, errcap, "unsupported redirect");
+            return PF_E_NET;
+        }
+        pf_strlcpy(next_path, next.base_path[0] ? next.base_path : "/", sizeof(next_path));
+        next.base_path[0] = 0;
+        if (!same_origin(conn, &next)) next_headers = NULL;
+        /* 307/308 keep the original method and body; 301/302/303 become GET. */
+        if (res->status == 307 || res->status == 308) {
+            next_method = method;
+            next_body = body;
+            next_body_len = body_len;
+        }
+        return http_once(&next, next_method, next_path, next_headers,
+                         next_body, next_body_len,
                          out, cap, prefix, line_fn, line_ctx, res, err, errcap,
                          depth + 1);
     }

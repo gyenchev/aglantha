@@ -89,14 +89,6 @@ static uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b)
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
-static int hexval(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 static int ci_prefix(const char *s, const char *e, const char *prefix)
 {
     while (*prefix) {
@@ -148,7 +140,7 @@ static int parse_color(const char *s, const char *e, uint16_t *out)
     if (s < e && *s == '#') {
         s++;
         while (s < e && n < 6) {
-            int h = hexval(*s);
+            int h = pf_hex_nibble(*s);
             if (h < 0) break;
             v = (v << 4) | (uint32_t)h;
             n++;
@@ -197,7 +189,7 @@ static void parse_ass_tag(PfSubtitle *st, const char *s, const char *e,
                 int n = 0;
                 const char *q = s + 2;
                 while (q < e && n < 8) {
-                    int h = hexval(*q);
+                    int h = pf_hex_nibble(*q);
                     if (h < 0) break;
                     v = (v << 4) | (uint32_t)h;
                     n++;
@@ -254,87 +246,10 @@ static void parse_html_tag(PfSubtitle *st, const char *s, const char *e,
 
 /* ------------------------------------------------------------- encodings */
 
-/* Windows-1251 bytes 0x80..0xFF. */
-static const uint16_t cp1251_hi[128] = {
-    0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021,
-    0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
-    0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-    0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
-    0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7,
-    0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
-    0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7,
-    0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
-    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
-    0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
-    0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
-    0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
-    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
-    0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
-    0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
-    0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F
-};
-
-static int utf8_valid(const unsigned char *s, size_t n)
-{
-    size_t i = 0;
-    while (i < n) {
-        unsigned c = s[i];
-        if (c < 0x80) { i++; continue; }
-        if ((c & 0xE0) == 0xC0) {
-            if (i + 1 >= n || (s[i + 1] & 0xC0) != 0x80) return 0;
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            if (i + 2 >= n || (s[i + 1] & 0xC0) != 0x80 ||
-                (s[i + 2] & 0xC0) != 0x80) return 0;
-            i += 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            if (i + 3 >= n || (s[i + 1] & 0xC0) != 0x80 ||
-                (s[i + 2] & 0xC0) != 0x80 || (s[i + 3] & 0xC0) != 0x80) return 0;
-            i += 4;
-        } else {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static size_t utf8_encode(char *out, uint32_t cp)
-{
-    if (cp < 0x80) { out[0] = (char)cp; return 1; }
-    if (cp < 0x800) {
-        out[0] = (char)(0xC0 | (cp >> 6));
-        out[1] = (char)(0x80 | (cp & 0x3F));
-        return 2;
-    }
-    out[0] = (char)(0xE0 | (cp >> 12));
-    out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    out[2] = (char)(0x80 | (cp & 0x3F));
-    return 3;
-}
-
 /* Worst case for the CP1251 path: a byte >= 0x80 can map to a code point
- * above U+07FF (0x82 -> U+201A, 0x88 -> U+20AC), which utf8_encode() writes
- * as three bytes.  ASCII and unchanged UTF-8 never grow past 1 byte/char. */
+ * above U+07FF (0x82 -> U+201A, 0x88 -> U+20AC), which is three UTF-8 bytes.
+ * ASCII never grows, so this bounds the whole conversion. */
 #define CP1251_MAX_UTF8_BYTES 3
-
-static char *to_utf8(const char *data, size_t len, size_t *out_len)
-{
-    const unsigned char *s = (const unsigned char *)data;
-    char *out;
-    size_t i, o = 0;
-    *out_len = len;
-    if (utf8_valid(s, len)) return NULL;
-    if (len > (SIZE_MAX - 1) / CP1251_MAX_UTF8_BYTES) return NULL;
-    out = (char *)malloc(len * CP1251_MAX_UTF8_BYTES + 1);
-    if (!out) return NULL;
-    for (i = 0; i < len; i++) {
-        uint32_t cp = s[i] >= 0x80 ? cp1251_hi[s[i] - 0x80] : s[i];
-        o += utf8_encode(out + o, cp);
-    }
-    out[o] = 0;
-    *out_len = o;
-    return out;
-}
 
 /* --------------------------------------------------------------- parser */
 
@@ -507,10 +422,21 @@ PfResult pf_subtitle_parse(PfSubtitle *st, const char *data, size_t len)
         src += 3;
         len -= 3;
     }
-    conv = to_utf8(src, len, &conv_len);
-    if (conv) {
-        src = conv;
-        len = conv_len;
+    /* Only convert when the bytes are not already UTF-8.  A CP1251 byte can
+     * map to a code point above U+07FF, which is three UTF-8 bytes, so the
+     * buffer below is the Phase-0 worst case for the converted text. */
+    if (!pf_utf8_valid(src, len) &&
+        len <= (SIZE_MAX - 1) / CP1251_MAX_UTF8_BYTES) {
+        size_t cap = len * CP1251_MAX_UTF8_BYTES + 1;
+        conv = (char *)malloc(cap);
+        if (conv && pf_cp1251_to_utf8((const uint8_t *)src, len, conv, cap,
+                                      &conv_len) == PF_OK) {
+            src = conv;
+            len = conv_len;
+        } else {
+            free(conv);
+            conv = NULL;
+        }
     }
 
     p = src;

@@ -12,10 +12,19 @@ void pf_device_profile_default(PfDeviceProfile *p, const Settings *s)
     p->audio_channels = 2;
 }
 
+/* Returns the built length, or -1 when the buffer was too small. */
+static int body_length(PfStr *s)
+{
+    if (!s->buf || s->cap == 0 || s->overflow) return -1;
+    return (int)s->len;
+}
+
 int pf_device_profile_json(const PfDeviceProfile *p, char *buf, size_t cap)
 {
+    PfStr s;
     if (!p || !buf) return 0;
-    return snprintf(buf, cap,
+    pf_str_init(&s, buf, cap);
+    pf_str_printf(&s,
         "{"
         "\"Name\":\"PSP (Aglantha)\","
         "\"MaxStreamingBitrate\":%d,"
@@ -57,6 +66,7 @@ int pf_device_profile_json(const PfDeviceProfile *p, char *buf, size_t cap)
         p->max_bitrate, p->max_bitrate,
         p->audio_channels, p->max_width, p->max_height, p->max_bitrate,
         p->audio_channels, p->audio_rate);
+    return body_length(&s);
 }
 
 void pf_playback_info_path(const ApiCtx *ctx, const char *item_id, char *buf, size_t cap)
@@ -93,56 +103,62 @@ int pf_playback_info_body(const PfDeviceProfile *p, const ApiCtx *ctx,
                           char *buf, size_t cap)
 {
     char profile[4096];
+    PfStr out;
     if (!p || !ctx || !item || !buf) return 0;
-    char idx[96];
-    char *q = idx;
-    size_t left = sizeof(idx);
-    pf_device_profile_json(p, profile, sizeof(profile));
-    idx[0] = 0;
+    if (pf_device_profile_json(p, profile, sizeof(profile)) < 0) return -1;
+    pf_str_init(&out, buf, cap);
+    pf_str_put(&out, "{\"UserId\":\"");
+    pf_json_escape(&out, ctx->user_id);
+    pf_str_printf(&out, "\",\"StartTimeTicks\":%lld,\"IsPlayback\":true,", position_ticks);
+    pf_str_printf(&out, "\"AutoOpenLiveStream\":true,\"MaxStreamingBitrate\":%d,",
+                  p->max_bitrate);
+    pf_str_put(&out, "\"AllowAudioStreamCopy\":false,");
+    pf_str_put(&out, "\"MediaSourceId\":\"");
+    pf_json_escape(&out, media_source_id ? media_source_id : item->id);
+    pf_str_put(&out, "\",\"PlaySessionId\":\"");
+    pf_json_escape(&out, play_session_id ? play_session_id : "");
+    pf_str_put(&out, "\",");
     /* -2 means "let the server choose" (its per-user settings are synced);
      * -1 is an explicit subtitle Off / no audio override. */
-    if (audio_stream != -2) {
-        int n = snprintf(q, left, "\"AudioStreamIndex\":%d,", audio_stream);
-        if (n > 0 && (size_t)n < left) { q += n; left -= (size_t)n; }
-    }
-    if (sub_stream != -2) {
-        snprintf(q, left, "\"SubtitleStreamIndex\":%d,", sub_stream);
-    }
-    return snprintf(buf, cap,
-        "{\"UserId\":\"%s\",\"StartTimeTicks\":%lld,\"IsPlayback\":true,"
-        "\"AutoOpenLiveStream\":true,\"MaxStreamingBitrate\":%d,"
-        "\"AllowAudioStreamCopy\":false,"
-        "\"MediaSourceId\":\"%s\",\"PlaySessionId\":\"%s\","
-        "%s"
-        "\"DeviceProfile\":%s}",
-        ctx->user_id, position_ticks, p->max_bitrate,
-        media_source_id ? media_source_id : item->id,
-        play_session_id ? play_session_id : "", idx, profile);
+    if (audio_stream != -2)
+        pf_str_printf(&out, "\"AudioStreamIndex\":%d,", audio_stream);
+    if (sub_stream != -2)
+        pf_str_printf(&out, "\"SubtitleStreamIndex\":%d,", sub_stream);
+    pf_str_printf(&out, "\"DeviceProfile\":%s}", profile);
+    return body_length(&out);
 }
 
 int pf_playback_report_body(const PfPlaybackReport *report, char *buf,
                             size_t cap)
 {
-    char audio[16], sub[16];
+    PfStr out;
     if (!report || !buf) return 0;
-    if (report->audio_stream >= 0)
-        snprintf(audio, sizeof(audio), "%d", report->audio_stream);
-    else
-        pf_strlcpy(audio, "null", sizeof(audio));
-    if (report->sub_stream >= -1)
-        snprintf(sub, sizeof(sub), "%d", report->sub_stream);
-    else
-        pf_strlcpy(sub, "null", sizeof(sub));
-    return snprintf(buf, cap,
-        "{\"ItemId\":\"%s\",\"MediaSourceId\":\"%s\","
-        "\"PlaySessionId\":\"%s\",\"PositionTicks\":%lld,"
-        "\"PlaybackStartTimeTicks\":%lld,\"IsPaused\":%s,\"IsMuted\":false,"
-        "\"VolumeLevel\":100,\"CanSeek\":true,\"PlayMethod\":\"%s\","
-        "\"AudioStreamIndex\":%s,\"SubtitleStreamIndex\":%s%s}",
-        report->item_id, report->media_source_id, report->play_session_id,
+    pf_str_init(&out, buf, cap);
+    pf_str_put(&out, "{\"ItemId\":\"");
+    pf_json_escape(&out, report->item_id);
+    pf_str_put(&out, "\",\"MediaSourceId\":\"");
+    pf_json_escape(&out, report->media_source_id);
+    pf_str_put(&out, "\",\"PlaySessionId\":\"");
+    pf_json_escape(&out, report->play_session_id);
+    pf_str_printf(&out,
+        "\",\"PositionTicks\":%lld,\"PlaybackStartTimeTicks\":%lld,"
+        "\"IsPaused\":%s,\"IsMuted\":false,\"VolumeLevel\":100,"
+        "\"CanSeek\":true,\"PlayMethod\":\"%s\",",
         report->position_ticks, report->start_time_ticks,
         report->paused ? "true" : "false",
-        report->direct ? "DirectPlay" : "Transcode", audio, sub,
-        report->kind == 2
-            ? (report->failed ? ",\"Failed\":true" : ",\"Failed\":false") : "");
+        report->direct ? "DirectPlay" : "Transcode");
+    pf_str_put(&out, "\"AudioStreamIndex\":");
+    if (report->audio_stream >= 0)
+        pf_str_printf(&out, "%d", report->audio_stream);
+    else
+        pf_str_put(&out, "null");
+    pf_str_put(&out, ",\"SubtitleStreamIndex\":");
+    if (report->sub_stream >= -1)
+        pf_str_printf(&out, "%d", report->sub_stream);
+    else
+        pf_str_put(&out, "null");
+    if (report->kind == 2)
+        pf_str_put(&out, report->failed ? ",\"Failed\":true" : ",\"Failed\":false");
+    pf_str_put(&out, "}");
+    return body_length(&out);
 }

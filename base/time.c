@@ -9,9 +9,14 @@ uint32_t pf_elapsed_us(uint32_t start, uint32_t now)
     return (uint32_t)(now - start);
 }
 
+uint32_t pf_elapsed_ms(uint32_t start, uint32_t now)
+{
+    return (uint32_t)(now - start);
+}
+
 int pf_elapsed_ms_at_least(uint32_t start, uint32_t now, uint32_t ms)
 {
-    return pf_elapsed_us(start, now) >= ms * 1000u;
+    return pf_elapsed_ms(start, now) >= ms;
 }
 
 int pf_deadline_reached(uint32_t start, uint32_t now, uint32_t timeout_ms)

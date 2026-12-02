@@ -34,17 +34,31 @@ size_t pf_url_encode(char *dst, size_t cap, const char *src)
     return n;
 }
 
+static size_t url_encoded_len(const char *s)
+{
+    size_t n = 0;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        n += url_safe(c) ? 1u : 3u;
+    }
+    return n;
+}
+
 int pf_url_add(char *buf, size_t cap, const char *key, const char *value)
 {
     size_t n = strlen(buf);
+    size_t need;
     char enc[512];
-    int need_sep;
-    if (n >= cap) return PF_E_ARG;
+    int need_sep, w;
+    if (!buf || !key || n >= cap) return PF_E_ARG;
     need_sep = strchr(buf, '?') != NULL;
-    pf_url_encode(enc, sizeof(enc), value ? value : "");
-    return snprintf(buf + n, cap - n, "%c%s=%s", need_sep ? '&' : '?', key, enc) >= 0
-               ? PF_OK
-               : PF_E_ARG;
+    if (!value) value = "";
+    need = url_encoded_len(value);
+    if (need >= sizeof(enc)) return PF_E_MEM;
+    pf_url_encode(enc, sizeof(enc), value);
+    w = snprintf(buf + n, cap - n, "%c%s=%s", need_sep ? '&' : '?', key, enc);
+    if (w < 0 || (size_t)w >= cap - n) return PF_E_MEM;
+    return PF_OK;
 }
 
 int pf_url_add_int(char *buf, size_t cap, const char *key, long long value)

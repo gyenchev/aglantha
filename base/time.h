@@ -6,8 +6,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Wrap-safe 32-bit microsecond clock helpers. */
+/* Wrap-safe 32-bit clock helpers.  The `_ms` variants take millisecond ticks
+ * from port_now_ms(); pf_elapsed_us() is for microsecond clocks and returns
+ * the raw tick delta. */
 uint32_t pf_elapsed_us(uint32_t start, uint32_t now);
+uint32_t pf_elapsed_ms(uint32_t start, uint32_t now);
 int      pf_elapsed_ms_at_least(uint32_t start, uint32_t now, uint32_t ms);
 int      pf_deadline_reached(uint32_t start, uint32_t now, uint32_t timeout_ms);
 

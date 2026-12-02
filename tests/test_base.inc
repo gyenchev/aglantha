@@ -1397,6 +1397,16 @@ static void test_shared(void)
         CHECK_INT(pf_url_get_int(ub, "start", -1), 5);
         CHECK_INT(pf_url_get_int(ub, "api_key", -1), -1);
         CHECK_INT(pf_url_get_int("?Xstart=9", "start", -1), -1);
+        {
+            /* A query value that cannot fit must fail, not truncate. */
+            char big[600];
+            memset(big, 'a', sizeof(big) - 1);
+            big[sizeof(big) - 1] = 0;
+            pf_strlcpy(ub, "/P", sizeof(ub));
+            CHECK_INT(pf_url_add(ub, sizeof(ub), "k", big), PF_E_MEM);
+            CHECK_STR(ub, "/P");
+            CHECK_INT(pf_url_add(ub, 6, "k", "v"), PF_E_MEM);
+        }
 
         pf_url_resolve("http://host:8096/videos/x/master.m3u8?api=1",
                        "http://other/s.m4s", ob, sizeof(ob));
@@ -1436,9 +1446,11 @@ static void test_shared(void)
         CHECK_INT(pf_parse_hms_ms("", &ms), 0);
 
         CHECK_INT(pf_elapsed_us(0xFFFFFF00u, 0x00000100u), 512u);
+        CHECK_INT(pf_elapsed_ms(0xFFFFFF00u, 0x00000100u), 512u);
         CHECK_INT(pf_elapsed_ms_at_least(0xFFFFF000u, 0x00001000u, 8), 1);
         CHECK_INT(pf_deadline_reached(0xFFFFF000u, 0x00001000u, 8), 1);
-        CHECK_INT(pf_deadline_reached(100, 200, 1), 0);
+        CHECK_INT(pf_deadline_reached(100, 200, 1), 1);
+        CHECK_INT(pf_deadline_reached(100, 200, 101), 0);
     }
 
     /* --- UTF-8 / CP1251 ------------------------------------------------- */

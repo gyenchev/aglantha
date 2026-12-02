@@ -1969,7 +1969,7 @@ static void app_poll_worker(App *a)
                 int stage = 0;
                 nw_video_progress(a->worker, &a->video_ms, &a->video_target,
                                   &stage, NULL, 0);
-                if ((uint32_t)(now - last_log) >= 2000) {
+                if (pf_deadline_reached(last_log, now, 2000)) {
                     last_log = now;
                     pf_logf("player: buffering %d/%d ms, stage %d",
                             a->video_ms, a->video_target, stage);
@@ -2170,7 +2170,7 @@ static void app_net_poll(App *a)
         a->netconf_save_profile = 0;
         app_save_connected_profile(a);
     }
-    if ((int32_t)(now - a->last_net_poll) < NET_POLL_MS) return;
+    if (!pf_deadline_reached(a->last_net_poll, now, NET_POLL_MS)) return;
     a->last_net_poll = now;
     if (a->worker) {
         NwStats st;
@@ -2203,7 +2203,7 @@ static void app_net_poll(App *a)
         /* Sleep and Wi-Fi drops leave APCTL idle; kick the connection again.
          * The worker is often the only other thread and cannot do it while
          * it is serving playback. */
-        if ((int32_t)(now - a->last_net_retry) >= 2000) {
+        if (pf_deadline_reached(a->last_net_retry, now, 2000)) {
             a->last_net_retry = now;
             port_net_ensure(0);
         }
@@ -2217,23 +2217,34 @@ static void app_net_poll(App *a)
      * and playback progress already carry traffic; this covers browsing. */
     if (a->worker && a->cfg.conn.host[0] && !a->net_down &&
         a->video_state != 1 && a->video_state != 2 &&
-        (int32_t)(now - a->last_ping_ms) >= KEEPALIVE_MS) {
+        pf_deadline_reached(a->last_ping_ms, now, KEEPALIVE_MS)) {
         a->last_ping_ms = now;
         nw_request_ping(a->worker);
     }
 }
 
+/* Joins a data-dir file name.  A result that does not fit is dropped (dst
+ * emptied) so a truncated name is never opened; returns 0 in that case. */
+static int app_join_path(char *dst, size_t cap, const char *dir, const char *name)
+{
+    if (pf_path_join(dst, cap, dir, name) < cap) return 1;
+    dst[0] = 0;
+    return 0;
+}
+
 PfResult app_init(App *a, const char *data_dir)
 {
-    char path[320];
+    char path[320] = "";
     char nick[64];
     int had_settings = 0;
+    int paths_ok;
     memset(a, 0, sizeof(*a));
     a->held_dir = -1;
     pf_strlcpy(a->data_dir, data_dir && data_dir[0] ? data_dir : port_data_dir(),
                sizeof(a->data_dir));
     port_fs_mkdir(a->data_dir);
-    snprintf(a->settings_path, sizeof(a->settings_path), "%s/settings.txt", a->data_dir);
+    paths_ok = app_join_path(a->settings_path, sizeof(a->settings_path),
+                             a->data_dir, "settings.txt");
     port_nickname(nick, sizeof(nick));
     settings_defaults(&a->cfg);
     if (settings_load(&a->cfg, a->settings_path) == PF_OK) {
@@ -2254,15 +2265,18 @@ PfResult app_init(App *a, const char *data_dir)
         const char *wg = getenv("WIREGUARD_CONFIG");
         if (wg && *wg)
             pf_strlcpy(a->cfg.vpn_config_path, wg, sizeof(a->cfg.vpn_config_path));
-        else
-            snprintf(a->cfg.vpn_config_path, sizeof(a->cfg.vpn_config_path),
-                     "%s/wireguard.conf", a->data_dir);
+        else if (!app_join_path(a->cfg.vpn_config_path,
+                                sizeof(a->cfg.vpn_config_path),
+                                a->data_dir, "wireguard.conf"))
+            paths_ok = 0;
     }
-    snprintf(path, sizeof(path), "%s/aglantha.log", a->data_dir);
+    if (!app_join_path(path, sizeof(path), a->data_dir, "aglantha.log"))
+        paths_ok = 0;
     pf_log_init(path, a->cfg.logging);
     pf_logf("Aglantha %s on %s (%s)", PF_VERSION, port_platform_name(),
             port_on_psp() ? "PSP" : "host");
     pf_logf("data dir: %s", a->data_dir);
+    if (!paths_ok) pf_logf("warning: data dir too long, some paths were dropped");
 
     port_cpu_set(a->cfg.cpu_mhz);
     pf_logf("cpu: %d MHz", port_cpu_mhz());
@@ -2299,13 +2313,13 @@ PfResult app_init(App *a, const char *data_dir)
     a->run = 1;
 
     if (!had_settings && !a->cfg.conn.host[0] && !getenv("AGLANTHA_NO_AUTOCONN")) {
-        char f1[320];
+        char f1[320] = "";
         const char *files[4];
         const char *source = NULL;
         PfConnConfig c;
         int n = 0;
-        snprintf(f1, sizeof(f1), "%s/jellyfin.txt", a->data_dir);
-        files[n++] = f1;
+        if (app_join_path(f1, sizeof(f1), a->data_dir, "jellyfin.txt"))
+            files[n++] = f1;
         files[n++] = "run/jellyfin.txt";
         files[n++] = ".jellyfin";
         files[n++] = "jellyfin.txt";
@@ -2707,7 +2721,7 @@ void app_frame(App *a, const PortInput *in)
             a->last_save_ms = now;
         }
         a->fps_frames++;
-        if ((int32_t)(now - a->fps_start_ms) >= 1000) {
+        if (pf_deadline_reached(a->fps_start_ms, now, 1000)) {
             /* Keep the live number for the diagnostics page; do not write it
              * to the Memory Stick every second.  An idle app must not touch
              * the card just because logging is enabled. */

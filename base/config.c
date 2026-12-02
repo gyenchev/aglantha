@@ -76,7 +76,14 @@ PfResult pf_conn_set_url(PfConnConfig *c, const char *url)
 
 void pf_conn_base_url(const PfConnConfig *c, char *buf, size_t cap)
 {
-    snprintf(buf, cap, "http://%s:%d%s", c->host, c->port, c->base_path);
+    PfStr s;
+    int ipv6;
+    if (!c) return;
+    /* IPv6 literals are stored without brackets; a URL needs them back. */
+    ipv6 = strchr(c->host, ':') != NULL;
+    pf_str_init(&s, buf, cap);
+    pf_str_printf(&s, "http://%s%s%s:%d%s", ipv6 ? "[" : "", c->host,
+                  ipv6 ? "]" : "", c->port, c->base_path);
 }
 
 void pf_conn_path(const PfConnConfig *c, const char *api_path, char *buf, size_t cap)
@@ -127,7 +134,6 @@ PfResult pf_conn_load_file(PfConnConfig *c, const char *path, int *found)
     if (!v) v = pf_prefs_get(&p, "server", NULL);
     if (v) {
         const char *port = pf_prefs_get(&p, "port", NULL);
-        char full[400];
         if (strchr(v, ':') || strchr(v, '/')) {
             pf_conn_set_url(c, v);
         } else {
@@ -137,7 +143,6 @@ PfResult pf_conn_load_file(PfConnConfig *c, const char *path, int *found)
             int pv = pf_parse_int(port, 0);
             if (pv > 0 && pv <= 65535) c->port = pv;
         }
-        (void)full;
     }
     pf_strlcpy(c->user, pf_prefs_get(&p, "user", pf_prefs_get(&p, "username", "")), sizeof(c->user));
     pf_strlcpy(c->password, pf_prefs_get(&p, "password", pf_prefs_get(&p, "pw", "")), sizeof(c->password));

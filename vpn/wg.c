@@ -204,38 +204,6 @@ static int ts_save(void)
     return port_fs_write_file_atomic(path, buf, (size_t)n) == PF_OK ? 0 : -1;
 }
 
-static uint32_t get32le(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
-
-static void put32le(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-
-static uint64_t get64le(const uint8_t *p)
-{
-    uint64_t v = 0;
-    int i;
-    for (i = 7; i >= 0; i--) v = (v << 8) | p[i];
-    return v;
-}
-
-static void put64le(uint8_t *p, uint64_t v)
-{
-    int i;
-    for (i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (i * 8));
-}
-
-static void put64be(uint8_t *p, uint64_t v)
-{
-    int i;
-    for (i = 0; i < 8; i++) p[i] = (uint8_t)(v >> ((7 - i) * 8));
-}
-
 static void set_error(WgTunnel *t, const char *msg)
 {
     if (!t || !msg) return;
@@ -244,9 +212,12 @@ static void set_error(WgTunnel *t, const char *msg)
     pf_logf("wg: %s", msg);
 }
 
+/* Wrap-safe millisecond comparisons over port_now_ms() ticks.  `due` stays
+ * local because it is a signed future/past test: elapsed(now, deadline, 0)
+ * is always true when the deadline is in the future, this is not. */
 static int elapsed(uint32_t now, uint32_t then, uint32_t ms)
 {
-    return (uint32_t)(now - then) >= ms;
+    return pf_elapsed_ms_at_least(then, now, ms);
 }
 
 static int aged(uint32_t now, uint32_t then, uint32_t ms)
@@ -325,7 +296,7 @@ static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12],
             pf_logf("wg: timestamp %llu was not persisted",
                     (unsigned long long)sec);
     }
-    put64be(out, sec + 0x400000000000000aULL);
+    pf_wr_be64(out, sec + 0x400000000000000aULL);
     out[8] = (uint8_t)(nsec >> 24);
     out[9] = (uint8_t)(nsec >> 16);
     out[10] = (uint8_t)(nsec >> 8);
@@ -526,8 +497,8 @@ static int send_initiation(WgTunnel *t, WgPeer *p)
     wg_kdf2(c, key, ck, dh, 32);
 
     memset(msg, 0, sizeof(msg));
-    put32le(msg, 1);
-    put32le(msg + 4, idx);
+    pf_wr_le32(msg, 1);
+    pf_wr_le32(msg + 4, idx);
     memcpy(msg + 8, eph_pub, 32);
     wg_aead_encrypt(msg + 40, msg + 72, key, 0, h, 32, t->cfg.local_public, 32);
     wg_hash2(h, h, 32, msg + 40, 48);
@@ -584,8 +555,8 @@ static int process_response(WgTunnel *t, WgPeer *p, const uint8_t *msg,
     WgKeypair kp;
     uint32_t now = now_ms();
 
-    if (len != WG_RESP_LEN || get32le(msg) != 2) return 0;
-    if (!p->hs_pending || get32le(msg + 8) != p->hs_local_index) return 0;
+    if (len != WG_RESP_LEN || pf_rd_le32(msg) != 2) return 0;
+    if (!p->hs_pending || pf_rd_le32(msg + 8) != p->hs_local_index) return 0;
     wg_hash2(mac_key, WG_MAC1_LABEL, 8, t->cfg.local_public, 32);
     wg_mac(mac, mac_key, 32, msg, 60);
     if (!wg_verify16(mac, msg + 60)) {
@@ -620,7 +591,7 @@ static int process_response(WgTunnel *t, WgPeer *p, const uint8_t *msg,
     kp.valid = 1;
     kp.initiator = 1;
     kp.local_index = p->hs_local_index;
-    kp.remote_index = get32le(msg + 4);
+    kp.remote_index = pf_rd_le32(msg + 4);
     memcpy(kp.send_key, send, 32);
     memcpy(kp.recv_key, recv, 32);
     kp.created_ms = now;
@@ -655,8 +626,8 @@ static int process_cookie(WgTunnel *t, const uint8_t *msg, size_t len,
     int i;
     WgPeer *p = NULL;
     uint32_t idx;
-    if (len != WG_COOKIE_LEN || get32le(msg) != 3) return 0;
-    idx = get32le(msg + 4);
+    if (len != WG_COOKIE_LEN || pf_rd_le32(msg) != 3) return 0;
+    idx = pf_rd_le32(msg + 4);
     for (i = 0; i < t->cfg.peer_count; i++) {
         WgPeer *q = &t->peers[i];
         if (q->hs_local_index == idx ||
@@ -704,9 +675,9 @@ static int send_transport(WgTunnel *t, WgPeer *p, WgKeypair *kp,
     pad = (WG_PAD - (plen % WG_PAD)) % WG_PAD;
     if (len || pad) memset(plain + plen, 0, pad);
     plen += pad;
-    put32le(pkt, 4);
-    put32le(pkt + 4, kp->remote_index);
-    put64le(pkt + 8, kp->send_counter);
+    pf_wr_le32(pkt, 4);
+    pf_wr_le32(pkt + 4, kp->remote_index);
+    pf_wr_le64(pkt + 8, kp->send_counter);
     wg_aead_encrypt(pkt + WG_DATA_HDR, tag, kp->send_key, kp->send_counter,
                     NULL, 0, plain, plen);
     memcpy(pkt + WG_DATA_HDR + plen, tag, 16);
@@ -833,7 +804,7 @@ static int process_data(WgTunnel *t, const uint8_t *msg, size_t len,
 {
     WgPeer *p = NULL;
     WgKeypair *kp = NULL;
-    uint32_t idx = get32le(msg + 4);
+    uint32_t idx = pf_rd_le32(msg + 4);
     uint64_t counter;
     uint8_t plain[WG_MAX_PACKET];
     size_t plen, inner;
@@ -849,7 +820,7 @@ static int process_data(WgTunnel *t, const uint8_t *msg, size_t len,
         else if (q->next.valid && q->next.local_index == idx) { p = q; kp = &q->next; }
     }
     if (!p || !kp) return 0;
-    counter = get64le(msg + 8);
+    counter = pf_rd_le64(msg + 8);
     if (counter >= WG_REJECT_AFTER_MESSAGES ||
         aged(now_ms(), kp->created_ms, WG_REJECT_AFTER_MS)) {
         p->drops++;
@@ -929,7 +900,7 @@ static int handle_packet(WgTunnel *t, const uint8_t *msg, size_t len,
 {
     uint32_t type;
     if (len < 4) return 0;
-    type = get32le(msg);
+    type = pf_rd_le32(msg);
     if (type == 1 || type == 2 || type == 3)
         pf_logf("diag: rx type=%u len=%u from=%08x:%d",
                 (unsigned)type, (unsigned)len, from_addr, from_port);
@@ -943,11 +914,11 @@ static int handle_packet(WgTunnel *t, const uint8_t *msg, size_t len,
         int i;
         for (i = 0; i < t->cfg.peer_count; i++) {
             WgPeer *p = &t->peers[i];
-            if (p->hs_pending && get32le(msg + 8) == p->hs_local_index)
+            if (p->hs_pending && pf_rd_le32(msg + 8) == p->hs_local_index)
                 return process_response(t, p, msg, len);
         }
         pf_logf("diag: rx response index=%08x has no pending match",
-                get32le(msg + 8));
+                pf_rd_le32(msg + 8));
         return 0;
     }
     if (type == 3) return process_cookie(t, msg, len, from_addr, from_port);

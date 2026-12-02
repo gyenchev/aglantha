@@ -9,29 +9,13 @@ typedef struct {
     size_t total;
 } Box;
 
-static uint32_t be32(const unsigned char *p)
-{
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8) | p[3];
-}
-
-static uint16_t be16(const unsigned char *p)
-{
-    return (uint16_t)((p[0] << 8) | p[1]);
-}
-
-static uint64_t be64(const unsigned char *p)
-{
-    return ((uint64_t)be32(p) << 32) | be32(p + 4);
-}
-
 /* True when the length-prefixed sample carries an IDR slice.  Fragment sample
  * flags are unreliable across servers, but the NAL type never is. */
 static int sample_has_idr(const unsigned char *p, int size)
 {
     size_t off = 0;
     while (off + 4 <= (size_t)size) {
-        uint32_t len = be32(p + off);
+        uint32_t len = pf_rd_be32(p + off);
         off += 4;
         if (len == 0 || off + len > (size_t)size) break;
         if ((p[off] & 0x1f) == 5) return 1;
@@ -46,11 +30,11 @@ static int box_at(const unsigned char *buf, size_t len, size_t off, Box *out,
     uint32_t size, t;
     size_t hdr = 8;
     if (off + 8 > len) return 0;
-    size = be32(buf + off);
-    t = be32(buf + off + 4);
+    size = pf_rd_be32(buf + off);
+    t = pf_rd_be32(buf + off + 4);
     if (size == 1) {
         if (off + 16 > len) return 0;
-        size = (uint32_t)be64(buf + off + 8);
+        size = (uint32_t)pf_rd_be64(buf + off + 8);
         hdr = 16;
     } else if (size == 0) {
         size = (uint32_t)(len - off);
@@ -85,7 +69,7 @@ static void parse_avcc(const unsigned char *p, size_t len, PfMp4Track *t)
     count = p[5] & 0x1f;
     off = 6;
     for (i = 0; i < count && off + 2 <= len; i++) {
-        int n = be16(p + off);
+        int n = pf_rd_be16(p + off);
         off += 2;
         if (n <= 0 || off + (size_t)n > len) break;
         if (i == 0 && n <= PF_MP4_MAX_SPS) {
@@ -97,7 +81,7 @@ static void parse_avcc(const unsigned char *p, size_t len, PfMp4Track *t)
     if (off < len) {
         int n = p[off++];
         if (n > 0 && off + 2 <= len) {
-            int pl = be16(p + off);
+            int pl = pf_rd_be16(p + off);
             off += 2;
             if (pl > 0 && pl <= PF_MP4_MAX_PPS && off + (size_t)pl <= len) {
                 memcpy(t->pps, p + off, (size_t)pl);
@@ -136,16 +120,16 @@ static void parse_stsd(const Box *stsd, PfMp4Track *t)
     p = stsd->data + 8;
     left = stsd->len - 8;
     while (left >= 8) {
-        uint32_t size = be32(p);
-        uint32_t type = be32(p + 4);
+        uint32_t size = pf_rd_be32(p);
+        uint32_t type = pf_rd_be32(p + 4);
         if (size < 8 || size > left) break;
         if (type == 0x61766331 || type == 0x61766333) {      /* avc1 / avc3 */
             Box c;
             t->is_video = 1;
             pf_strlcpy(t->codec, "h264", sizeof(t->codec));
             if (size >= 36) {
-                t->width = be16(p + 32);
-                t->height = be16(p + 34);
+                t->width = pf_rd_be16(p + 32);
+                t->height = pf_rd_be16(p + 34);
             }
             if (size > 86 && find_child(p + 86, size - 86, 0x61766343, &c))
                 parse_avcc(c.data, c.len, t);
@@ -154,8 +138,8 @@ static void parse_stsd(const Box *stsd, PfMp4Track *t)
             t->is_video = 0;
             pf_strlcpy(t->codec, "aac", sizeof(t->codec));
             if (size >= 36) {
-                t->channels = be16(p + 24);
-                t->sample_rate = (int)(be32(p + 32) >> 16);
+                t->channels = pf_rd_be16(p + 24);
+                t->sample_rate = (int)(pf_rd_be32(p + 32) >> 16);
             }
             if (size > 36 && find_child(p + 36, size - 36, 0x65736473, &c))
                 parse_esds(c.data, c.len, t);
@@ -173,25 +157,25 @@ static void parse_trak(const Box *trak, PfMp4Track *out)
     if (find_child(trak->data, trak->len, 0x746b6864, &tkhd)) {
         uint32_t version = tkhd.len ? tkhd.data[0] : 0;
         size_t off = version == 1 ? 20 : 12;
-        if (off + 4 <= tkhd.len) t.track_id = (int)be32(tkhd.data + off);
+        if (off + 4 <= tkhd.len) t.track_id = (int)pf_rd_be32(tkhd.data + off);
         if (version == 1) {
             if (tkhd.len >= 96) {
-                t.width = (int)(be32(tkhd.data + 88) >> 16);
-                t.height = (int)(be32(tkhd.data + 92) >> 16);
+                t.width = (int)(pf_rd_be32(tkhd.data + 88) >> 16);
+                t.height = (int)(pf_rd_be32(tkhd.data + 92) >> 16);
             }
         } else if (tkhd.len >= 84) {
-            t.width = (int)(be32(tkhd.data + 76) >> 16);
-            t.height = (int)(be32(tkhd.data + 80) >> 16);
+            t.width = (int)(pf_rd_be32(tkhd.data + 76) >> 16);
+            t.height = (int)(pf_rd_be32(tkhd.data + 80) >> 16);
         }
     }
     if (!find_child(trak->data, trak->len, 0x6d646961, &mdia)) return;
     if (find_child(mdia.data, mdia.len, 0x6d646864, &mdhd)) {
         uint32_t version = mdhd.len ? mdhd.data[0] : 0;
         size_t off = 4 + (version == 1 ? 16 : 8);
-        if (off + 4 <= mdhd.len) t.timescale = (int)be32(mdhd.data + off);
+        if (off + 4 <= mdhd.len) t.timescale = (int)pf_rd_be32(mdhd.data + off);
     }
     if (find_child(mdia.data, mdia.len, 0x68646c72, &hdlr) && hdlr.len >= 12) {
-        uint32_t handler = be32(hdlr.data + 8);
+        uint32_t handler = pf_rd_be32(hdlr.data + 8);
         if (handler == 0x76696465) t.is_video = 1;        /* vide */
         else if (handler == 0x736f756e) t.is_video = 0;   /* soun */
         else return;
@@ -285,29 +269,29 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
             uint32_t bt;
             if (!box_at(traf.data, traf.len, toff, &b, &bt)) break;
             if (bt == 0x74666864) {                              /* tfhd */
-                uint32_t flags = b.len >= 4 ? be32(b.data) & 0xffffff : 0;
+                uint32_t flags = b.len >= 4 ? pf_rd_be32(b.data) & 0xffffff : 0;
                 size_t p = 4;
                 if (p + 4 > b.len) break;
-                track_id = (int)be32(b.data + p);
+                track_id = (int)pf_rd_be32(b.data + p);
                 p += 4;
                 if (flags & 0x1) p += 8;
                 if (flags & 0x2) p += 4;
                 if ((flags & 0x8) && p + 4 <= b.len) {
-                    traf_default_duration = be32(b.data + p);
+                    traf_default_duration = pf_rd_be32(b.data + p);
                     p += 4;
                 }
                 if ((flags & 0x10) && p + 4 <= b.len) {
-                    traf_default_size = be32(b.data + p);
+                    traf_default_size = pf_rd_be32(b.data + p);
                     p += 4;
                 }
                 if ((flags & 0x20) && p + 4 <= b.len)
-                    traf_default_flags = be32(b.data + p);
+                    traf_default_flags = pf_rd_be32(b.data + p);
             } else if (bt == 0x7472756e) {                        /* trun */
                 if (wanted_track && track_id && track_id != wanted_track) {
                     toff += b.total;
                     continue;
                 }
-                uint32_t version_flags = b.len >= 4 ? be32(b.data) : 0;
+                uint32_t version_flags = b.len >= 4 ? pf_rd_be32(b.data) : 0;
                 uint32_t flags = version_flags & 0xffffff;
                 size_t p = 4;
                 uint32_t count, i;
@@ -315,11 +299,11 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
                 uint64_t data_pos;
                 size_t moof_off = (size_t)(moof_start - buf);
                 if (p + 4 > b.len) break;
-                count = be32(b.data + p);
+                count = pf_rd_be32(b.data + p);
                 p += 4;
                 if (flags & 0x1) {
                     if (p + 4 > b.len) break;
-                    data_offset = (int32_t)be32(b.data + p);
+                    data_offset = (int32_t)pf_rd_be32(b.data + p);
                     p += 4;
                 }
                 if (flags & 0x4) p += 4;
@@ -340,9 +324,9 @@ PfResult pf_mp4_parse_fragment(const unsigned char *buf, size_t len,
                     uint32_t size = traf_default_size;
                     uint32_t sflags = traf_default_flags;
                     PfMp4Sample *s = &frag.samples[frag.sample_count];
-                    if ((flags & 0x100) && p + 4 <= b.len) { duration = be32(b.data + p); p += 4; }
-                    if ((flags & 0x200) && p + 4 <= b.len) { size = be32(b.data + p); p += 4; }
-                    if ((flags & 0x400) && p + 4 <= b.len) { sflags = be32(b.data + p); p += 4; }
+                    if ((flags & 0x100) && p + 4 <= b.len) { duration = pf_rd_be32(b.data + p); p += 4; }
+                    if ((flags & 0x200) && p + 4 <= b.len) { size = pf_rd_be32(b.data + p); p += 4; }
+                    if ((flags & 0x400) && p + 4 <= b.len) { sflags = pf_rd_be32(b.data + p); p += 4; }
                     if (flags & 0x800) p += 4;
                     if (size == 0 || size > (uint32_t)INT_MAX) break;
                     if (data_pos > (uint64_t)len ||
@@ -377,8 +361,18 @@ typedef struct {
 } W;
 
 static void w8(W *w, unsigned v) { if (w->n < w->cap) w->b[w->n++] = (unsigned char)v; else w->fail = 1; }
-static void w16(W *w, unsigned v) { w8(w, v >> 8); w8(w, v); }
-static void w32(W *w, uint32_t v) { w8(w, v >> 24); w8(w, v >> 16); w8(w, v >> 8); w8(w, v); }
+static void w16(W *w, unsigned v)
+{
+    if (w->n + 2 > w->cap) { w->fail = 1; return; }
+    pf_wr_be16(w->b + w->n, (uint16_t)v);
+    w->n += 2;
+}
+static void w32(W *w, uint32_t v)
+{
+    if (w->n + 4 > w->cap) { w->fail = 1; return; }
+    pf_wr_be32(w->b + w->n, v);
+    w->n += 4;
+}
 static void wmem(W *w, const void *p, size_t n)
 {
     if (w->n + n > w->cap) { w->fail = 1; return; }
@@ -395,10 +389,7 @@ static size_t wbegin(W *w, const char *type)
 static void wend(W *w, size_t at)
 {
     if (w->fail) return;
-    w->b[at + 0] = (unsigned char)((w->n - at) >> 24);
-    w->b[at + 1] = (unsigned char)((w->n - at) >> 16);
-    w->b[at + 2] = (unsigned char)((w->n - at) >> 8);
-    w->b[at + 3] = (unsigned char)(w->n - at);
+    pf_wr_be32(w->b + at, (uint32_t)(w->n - at));
 }
 
 size_t pf_mp4_write_classic(const PfMp4Track *track, const PfMp4Fragment *frag,
@@ -595,10 +586,7 @@ size_t pf_mp4_write_classic(const PfMp4Track *track, const PfMp4Fragment *frag,
     if (w.fail) return 0;
     {
         uint32_t payload = (uint32_t)(w.n + 8);
-        w.b[stco_entry + 0] = (unsigned char)(payload >> 24);
-        w.b[stco_entry + 1] = (unsigned char)(payload >> 16);
-        w.b[stco_entry + 2] = (unsigned char)(payload >> 8);
-        w.b[stco_entry + 3] = (unsigned char)payload;
+        pf_wr_be32(w.b + stco_entry, payload);
     }
     mdat = wbegin(&w, "mdat");
     for (i = 0; i < (unsigned)frag->sample_count; i++)

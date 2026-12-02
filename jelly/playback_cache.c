@@ -6,12 +6,35 @@
 #define PF_PBC_MAGIC 0x43425050u   /* "PPBC" */
 #define PF_PBC_VERSION 1u
 
-typedef struct PfPlaybackCacheHeader {
-    uint32_t magic;
-    uint32_t version;
+/* The file starts with this fixed header, written field by field in little
+ * endian order so the layout does not depend on the host ABI or alignment.
+ * 0: magic, 4: version, 8: init segment length, 12: segment count (unused;
+ * the live segment table is rebuilt in RAM on every playback). */
+#define PF_PBC_HEADER_SIZE 16u
+
+/* Forgets every live segment, as if the cache file had just been created. */
+static void cache_reset_segments(PfPlaybackCache *c)
+{
+    c->count = 0;
+    c->bytes_ahead = 0;
+    c->start = 0;
+    c->write_pos = 0;
+}
+
+/* A cache file written by an incompatible or interrupted build must not be
+ * read at segment offsets it did not produce: treat it as an empty cache. */
+static int cache_header_ok(PfPlaybackCache *c)
+{
+    uint8_t h[PF_PBC_HEADER_SIZE];
     uint32_t init_len;
-    uint32_t count;
-} PfPlaybackCacheHeader;
+    if (c->data_off < PF_PBC_HEADER_SIZE) return 0;
+    if (port_fs_seek(c->fd, 0, 0) != 0) return 0;
+    if (port_fs_read(c->fd, h, (int)sizeof(h)) != (int)sizeof(h)) return 0;
+    init_len = c->data_off - PF_PBC_HEADER_SIZE;
+    return pf_rd_le32(h) == PF_PBC_MAGIC &&
+           pf_rd_le32(h + 4) == PF_PBC_VERSION &&
+           pf_rd_le32(h + 8) == init_len;
+}
 
 const PfPlaybackCacheSegment *pf_cache_at(const PfPlaybackCache *c, int index)
 {
@@ -41,7 +64,7 @@ static int cache_close_fd(PfPlaybackCache *c)
 int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
                   const void *init, size_t init_len)
 {
-    PfPlaybackCacheHeader h;
+    uint8_t h[PF_PBC_HEADER_SIZE];
     if (!c || !path || !init || init_len == 0) return 0;
     memset(c, 0, sizeof(*c));
     c->fd = -1;
@@ -50,17 +73,17 @@ int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
     c->fd = port_fs_open(path, PORT_OPEN_READ | PORT_OPEN_WRITE |
                          PORT_OPEN_CREATE | PORT_OPEN_TRUNC, 0777);
     if (c->fd < 0) return 0;
-    h.magic = PF_PBC_MAGIC;
-    h.version = PF_PBC_VERSION;
-    h.init_len = (uint32_t)init_len;
-    h.count = 0;
-    if (port_fs_write(c->fd, &h, (int)sizeof(h)) != (int)sizeof(h) ||
+    pf_wr_le32(h, PF_PBC_MAGIC);
+    pf_wr_le32(h + 4, PF_PBC_VERSION);
+    pf_wr_le32(h + 8, (uint32_t)init_len);
+    pf_wr_le32(h + 12, 0);
+    if (port_fs_write(c->fd, h, (int)sizeof(h)) != (int)sizeof(h) ||
         port_fs_write(c->fd, init, (int)init_len) != (int)init_len) {
         port_fs_close(c->fd);
         c->fd = -1;
         return 0;
     }
-    c->data_off = (uint32_t)(sizeof(h) + init_len);
+    c->data_off = (uint32_t)(PF_PBC_HEADER_SIZE + init_len);
     return cache_close_fd(c) == PF_OK;
 }
 
@@ -71,6 +94,10 @@ int pf_cache_reopen(PfPlaybackCache *c)
     if (!cache_open_fd(c)) {
         pf_logf("cache: reopen failed for %s", c->path);
         return 0;
+    }
+    if (!cache_header_ok(c)) {
+        pf_logf("cache: bad header in %s, starting empty", c->path);
+        cache_reset_segments(c);
     }
     return 1;
 }

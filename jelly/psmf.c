@@ -359,10 +359,7 @@ static size_t annexb_size(const PfMp4Sample *s, const PfMp4Track *t, int key)
     size_t off = 0, n = AUD_SIZE;
     if (key && !sample_has_params(s)) n += param_size(t);
     while (off + 4 <= (size_t)s->size) {
-        uint32_t len = ((uint32_t)s->data[off] << 24) |
-                       ((uint32_t)s->data[off + 1] << 16) |
-                       ((uint32_t)s->data[off + 2] << 8) |
-                       s->data[off + 3];
+        uint32_t len = pf_rd_be32(s->data + off);
         off += 4;
         if (len == 0 || off + len > (size_t)s->size) break;
         n += nal_size(s->data + off, (int)len);
@@ -383,10 +380,7 @@ static size_t annexb_write(const PfMp4Sample *s, const PfMp4Track *t, int key,
     if (key && !sample_has_params(s))
         n += param_write(t, out + n, cap - n);
     while (off + 4 <= (size_t)s->size) {
-        uint32_t len = ((uint32_t)s->data[off] << 24) |
-                       ((uint32_t)s->data[off + 1] << 16) |
-                       ((uint32_t)s->data[off + 2] << 8) |
-                       s->data[off + 3];
+        uint32_t len = pf_rd_be32(s->data + off);
         size_t wlen;
         off += 4;
         if (len == 0 || off + len > (size_t)s->size) break;
@@ -404,8 +398,7 @@ static int sample_has_params(const PfMp4Sample *s)
 {
     uint32_t len;
     if (s->size < 5) return 0;
-    len = ((uint32_t)s->data[0] << 24) | ((uint32_t)s->data[1] << 16) |
-          ((uint32_t)s->data[2] << 8) | s->data[3];
+    len = pf_rd_be32(s->data);
     if (len == 0 || (int)(len + 4) > s->size) return 0;
     return (s->data[4] & 0x1f) == 7;
 }
@@ -428,20 +421,6 @@ static size_t param_write(const PfMp4Track *t, uint8_t *out, size_t cap)
     return n;
 }
 
-static void put_be32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
-}
-static void put_be16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
-static void put_be48(uint8_t *p, uint32_t v)
-{
-    uint64_t x = v;
-    p[0] = (uint8_t)(x >> 40); p[1] = (uint8_t)(x >> 32);
-    p[2] = (uint8_t)(x >> 24); p[3] = (uint8_t)(x >> 16);
-    p[4] = (uint8_t)(x >> 8);  p[5] = (uint8_t)x;
-}
-
 /* --------------------------------------------------------------- muxer */
 
 static void write_header(PfPsmf *m, size_t stream_size, uint32_t start,
@@ -451,23 +430,23 @@ static void write_header(PfPsmf *m, size_t stream_size, uint32_t start,
     memset(h, 0, PF_PSMF_HEADER_SIZE);
     memcpy(h, "PSMF", 4);
     memcpy(h + 4, "0014", 4);
-    put_be32(h + 8, PF_PSMF_HEADER_SIZE);
-    put_be32(h + 12, (uint32_t)stream_size);
+    pf_wr_be32(h + 8, PF_PSMF_HEADER_SIZE);
+    pf_wr_be32(h + 12, (uint32_t)stream_size);
 
-    put_be32(h + 0x50, 0x3E);
-    put_be48(h + 0x54, start);
-    put_be48(h + 0x5A, end);
-    put_be32(h + 0x60, PF_PSMF_MUX_RATE);
-    put_be32(h + 0x64, start);
+    pf_wr_be32(h + 0x50, 0x3E);
+    pf_wr_be48(h + 0x54, start);
+    pf_wr_be48(h + 0x5A, end);
+    pf_wr_be32(h + 0x60, PF_PSMF_MUX_RATE);
+    pf_wr_be32(h + 0x64, start);
     h[0x68] = 1;                       /* video streams */
     h[0x69] = 1;                       /* audio streams (none) */
-    put_be32(h + 0x6A, 0x24);
-    put_be32(h + 0x70, start);
-    put_be16(h + 0x74, 0);
-    put_be32(h + 0x76, end);
-    put_be16(h + 0x7A, 1);
-    put_be32(h + 0x7C, 0x12);
-    put_be16(h + 0x80, 1);
+    pf_wr_be32(h + 0x6A, 0x24);
+    pf_wr_be32(h + 0x70, start);
+    pf_wr_be16(h + 0x74, 0);
+    pf_wr_be32(h + 0x76, end);
+    pf_wr_be16(h + 0x7A, 1);
+    pf_wr_be32(h + 0x7C, 0x12);
+    pf_wr_be16(h + 0x80, 1);
     h[0x82] = 0xE0;                    /* video stream id */
     h[0x83] = 0x00;
     h[0x84] = 0x20;
