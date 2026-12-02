@@ -49,6 +49,7 @@ enum {
     SR_LOGGING,
     SR_CACHE,
     SR_CLEAR_CACHE,
+    SR_UPDATE,
     SR_DIAG,
     SR_QUIT,
     SR_BACK,
@@ -80,7 +81,7 @@ static const int tab_playback_rows[] = {
 };
 static const int tab_system_rows[] = {
     SR_THEME, SR_UI_SIZE, SR_FONT, SR_CPU, SR_LOGGING, SR_CACHE,
-    SR_CLEAR_CACHE, SR_DIAG, SR_QUIT
+    SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
 };
 
 typedef struct SettingsTab {
@@ -566,6 +567,10 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         pf_strlcpy(label, "Clear poster cache", lcap);
         pf_strlcpy(value, UI_BTN_CROSS, vcap);
         break;
+    case SR_UPDATE:
+        pf_strlcpy(label, "Software update", lcap);
+        pf_strlcpy(value, "installed " PF_VERSION, vcap);
+        break;
     case SR_DIAG:
         pf_strlcpy(label, "Diagnostics", lcap);
         pf_strlcpy(value, ">", vcap);
@@ -768,6 +773,11 @@ static void settings_activate(App *a, int row)
         if (a->worker) nw_request_clear_cache(a->worker);
         app_toast(a, "Clearing poster cache", 0);
         break;
+    case SR_UPDATE: {
+        Page *p = app_push(a, PAGE_UPDATE, "Software update");
+        app_enter_page(a, p);
+        break;
+    }
     case SR_DIAG: {
         Page *p = app_push(a, PAGE_DIAGNOSTICS, "Diagnostics");
         app_enter_page(a, p);

@@ -108,6 +108,9 @@ void app_confirm_action(App *a)
         app_music_playlist_action(a, NW_PLAYLIST_DELETE, a->playlist_id, NULL,
                                   NULL, NULL);
         break;
+    case APP_CONFIRM_UPDATE:
+        app_update_install(a);
+        break;
     default:
         break;
     }

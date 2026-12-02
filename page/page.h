@@ -53,6 +53,10 @@ void page_vpn_enter(App *a);
 void page_vpn_draw(App *a);
 void page_vpn_input(App *a, PfKey key);
 
+void page_update_enter(App *a);
+void page_update_draw(App *a);
+void page_update_input(App *a, PfKey key);
+
 /* shared helpers */
 int  page_home_section_count(const App *a);
 int  page_home_section_items(const App *a, int section, const Item **items,

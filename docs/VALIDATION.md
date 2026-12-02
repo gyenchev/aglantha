@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-40 test groups, 3461 checks, 0 failures
+41 test groups, 3597 checks, 0 failures
 ```
 
 Covered:
@@ -34,6 +34,9 @@ Covered:
 - worker auth/home/detail/image/mark, cache hit after worker restart
 - bandwidth sample parsing, worker measurement, fallback and VPN paths, and
   the settings suggestion UI
+- GitHub release parsing (drafts/prereleases/assets/notes), PBP magic and size
+  validation, pending-file round-trip, staged commit success and rollback paths,
+  the streaming download against the fake server and the update page flow
 - WireGuard: BLAKE2s/HKDF/AEAD vectors, config parsing, timestamp monotonicity
   and crash invariants, local handshake and lwIP TCP/HTTP through a test peer,
   optional real-server tunnel probe
@@ -110,5 +113,7 @@ Browsing and networking only; PPSSPP does not implement the Media Engine path.
 - WireGuard outer IPv6 is impossible from a user-mode EBOOT, and the lwIP build
   routes IPv4 only.
 - PPSSPP cannot validate video playback, so playback regressions need hardware.
+- The self-update loadexec and the `EBOOT.PBP` rename/swap are host-tested only;
+  they still need a real CFW console run (`docs/UPDATE.md`).
 - The PSP network settings dialog cannot be opened while connected; the app asks
   and disconnects first (see `docs/USAGE.md`).

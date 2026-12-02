@@ -33,6 +33,10 @@ const char *port_cache_dir(void);     /* created at boot */
 int      port_wants_quit(void);
 void     port_exit_saved(void);       /* settings are on disk; leave promptly */
 int      port_suspend_resumed(void);  /* consumes the flag */
+/* Launches a staged EBOOT through the CFW loader (absolute path required).
+ * Normally does not return; a negative PfResult means the launch failed and
+ * the old build is still running.  Host builds report PF_E_UNSUPPORTED. */
+int      port_update_launch(const char *staged_path);
 /* Called from the power callback just before the system sleeps: the network is
  * still up, so the app can tell the server playback stopped.  The console
  * suspends once it returns, so the hook should be quick (a second is fine). */

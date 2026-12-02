@@ -13,6 +13,8 @@ WireGuard VPN client:
   autoplay, trickplay seek previews, live subtitles and a volume boost
 - **WireGuard VPN support** — a userspace client with lwIP, carrying the app's
   own traffic without a system-wide VPN
+- **in-app software update** — checks GitHub releases, stages a new EBOOT and
+  commits the swap from the staged build
 - a poster cache on the Memory Stick and a 60 FPS interface
 
 License: **GPL-3.0-or-later**. Third-party notices are at the end of this file.
@@ -33,7 +35,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **40 groups, 3461 checks, 0 failures**.
+`make test` reports **41 groups, 3597 checks, 0 failures**.
 
 ## Install
 
@@ -53,6 +55,11 @@ Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). An optional
 `settings.txt.secrets` and the poster cache also live there, so replacing only
 the EBOOT keeps them. `fonts/` is replaceable: drop in other `.ttf`/`.otf`
 faces and pick one in Settings → System → Font.
+
+Once installed, **Settings → System → Software update** checks GitHub and can
+install a newer EBOOT in place ([`docs/UPDATE.md`](docs/UPDATE.md)). The staged
+launch needs CFW with `SystemCtrlForUser` (ARK-4/5, PRO or LME). It updates the
+EBOOT only, so a font change still needs the zip.
 
 ## Building instructions
 
@@ -94,6 +101,7 @@ the commit and publishes the release with both attached.
 | [`docs/PLAYBACK.md`](docs/PLAYBACK.md) | stream pipeline, buffering, subtitles, OSD |
 | [`docs/MUSIC.md`](docs/MUSIC.md) | music browsing, audio queue, playlists, lyrics |
 | [`docs/API.md`](docs/API.md) | Jellyfin endpoints and device profile |
+| [`docs/UPDATE.md`](docs/UPDATE.md) | GitHub update source, staged self-commit, rollback |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | host simulator, fake server, PSPLink, releases |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | measured results and known gaps |
 | [`docs/HARDWARE-CHECKLIST.md`](docs/HARDWARE-CHECKLIST.md) | device checklist |
@@ -116,6 +124,12 @@ the commit and publishes the release with both attached.
 - Music streams are transcoded to MP3 and held in a 6 MB buffer; very long
   audiobooks are a follow-up. Background audio keeps playing while browsing,
   but a user-mode EBOOT cannot turn the PSP screen off.
+- The software update trusts GitHub over HTTPS and checks the asset size and PBP
+  magic; v1 has no signed-manifest verification. GitHub's unauthenticated API
+  allows 60 requests/hour, only stable releases and the EBOOT are updated, and
+  the staged launch needs CFW with `SystemCtrlForUser`. A post-commit crash
+  needs `EBOOT.PBP.bak` and a file manager; the PSP loadexec/swap path still
+  needs a real-console run.
 - No live TV, DVR, downloads or sync play.
 - The saved password and token are sealed to the console's WLAN MAC. That stops
   a Memory Stick being read on a PC, not a determined owner of the console. See

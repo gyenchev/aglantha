@@ -20,8 +20,11 @@ int64_t  port_fs_seek(int fd, int64_t offset, int whence);
 int      port_fs_close(int fd);
 /* Creates a directory; an existing directory is success (idempotent). */
 int      port_fs_mkdir(const char *path);
+int      port_fs_rmdir(const char *path);
 int      port_fs_remove(const char *path);
 int      port_fs_rename(const char *from, const char *to);
+/* Flushes the card's write cache before a staged launch or a rename commit. */
+void     port_fs_sync(void);
 /* Fills the 32-bit size/is_dir outputs.  Returns PF_E_UNSUPPORTED (or another
  * error) instead of truncating when the size does not fit 32 bits. */
 int      port_fs_stat(const char *path, uint32_t *size, int *is_dir);

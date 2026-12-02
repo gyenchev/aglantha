@@ -42,6 +42,11 @@ PfResult pf_http_request_prefix(const PfConnConfig *conn,
  * reading and close the connection; the request then succeeds. */
 typedef int (*PfHttpLineFn)(void *ctx, const char *line, size_t len);
 
+/* Called once per response body chunk, in order.  Return 0 to stop reading
+ * early; the request then succeeds with `truncated` set.  Used to stream a
+ * download to a file without buffering the whole body. */
+typedef int (*PfHttpDataFn)(void *ctx, const uint8_t *data, size_t len);
+
 /* Streams a response body line by line without buffering it.  Used for
  * playlists, which repeat a long query string per segment and can be many
  * megabytes for a feature film. */
@@ -50,6 +55,15 @@ PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
                            PfHttpLineFn fn, void *ctx,
                            PfHttpResult *result,
                            char *err, size_t errcap);
+
+/* Streams a binary response body to `fn` in 8 KB chunks; the whole body never
+ * sits in RAM.  Used by the update download so a multi-MB EBOOT fits on the
+ * PSP.  Supports chunked bodies and redirects. */
+PfResult pf_http_get_stream(const PfConnConfig *conn, const char *path,
+                            const char *extra_headers,
+                            PfHttpDataFn fn, void *ctx,
+                            PfHttpResult *result,
+                            char *err, size_t errcap);
 
 const char *pf_http_status_text(int status);
 /* Caps connect/receive time for the next requests (0 restores the defaults). */

@@ -51,7 +51,8 @@ typedef enum {
     PAGE_DIAGNOSTICS,
     PAGE_VPN,
     PAGE_SEARCH,
-    PAGE_NOW_PLAYING
+    PAGE_NOW_PLAYING,
+    PAGE_UPDATE
 } PageId;
 
 enum {
@@ -374,6 +375,23 @@ typedef struct App {
     int  vpn_test_req;
     char vpn_test_msg[160];
 
+    /* Settings -> Software update.  The list is parsed on the worker; the
+     * download stages staging/EBOOT.PBP and the UI launches it. */
+    int  update_state;      /* LoadState for the releases list */
+    int  update_req;
+    PfUpdateList update_list;
+    int  update_dl_state;   /* 0 idle, 1 downloading, 2 ready, 3 failed */
+    int  update_dl_req;
+    unsigned long update_dl_bytes;
+    unsigned long update_dl_total;
+    int  update_sel;        /* release index picked for install */
+    uint32_t update_launch_at;
+    int  update_launch_pending;
+    int  update_commit_done;
+    char update_err[API_ERR_MAX];
+    char update_staged[PF_UPDATE_PATH_MAX];
+    char update_version[PF_UPDATE_VERSION_MAX];
+
     int  bw_state;          /* APP_BW_* */
     int  bw_req;
     int  bw_kbps;
@@ -481,6 +499,14 @@ void     app_start_bandwidth(App *a);
 void     app_apply_bandwidth(App *a);
 /* Asks before replacing the Playback bitrate with the measured suggestion. */
 void     app_confirm_bandwidth(App *a);
+
+/* app_update.c — GitHub releases, staged download and the boot commit. */
+void     app_update_check(App *a);
+void     app_update_confirm(App *a);
+void     app_update_install(App *a);
+void     app_update_tick(App *a);
+void     app_update_boot_commit(App *a);
+void     app_take_update(App *a);
 
 enum {
     APP_EDIT_HOST = 1,

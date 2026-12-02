@@ -26,7 +26,8 @@ individual variants only when you want part of a feature. Add notes inline.
 | Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
 | Global search | `feature/global-search` | DIS-1 | ✅ ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | ✅ ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
-| UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
+| Software update | `feature/self-update` | UI-7 | 🚧 ([#45](https://github.com/gyenchev/aglantha/pull/45)) |
+| UI tools | `feature/ui-tools` | UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
 IPv6, 4K/HDR/HEVC/VP9/AV1 direct play, 5.1/AC3/DTS passthrough, Chromecast/DLNA,
@@ -234,7 +235,11 @@ video playback inside PPSSPP.
 - [ ] **UI-4 Screensaver / backdrop slideshow** — Idle screen with artwork and clock. `M`, Low
 - [ ] **UI-5 Clock/date overlay** — Optional in the header or player OSD. `S`, Low
 - [ ] **UI-6 In-app notifications** — Toasts for server events, downloads, errors (partly exists). `S`, Low
-- [X] **UI-7 Auto-update** — Check for a new EBOOT and update from the app. `L`, Low — 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39))
+- [X] **UI-7 Auto-update** — Check GitHub releases and install a new EBOOT from the app. `L`, Low — 🚧 ([#45](https://github.com/gyenchev/aglantha/pull/45))
+  - [X] Latest stable release, notes and a scrollable version list
+  - [X] Download the release's `EBOOT.PBP` over HTTPS with progress
+  - [X] Staged self-commit: launch the staged build, then swap the EBOOT
+  - [X] Automatic rollback to the old EBOOT if the staged launch never commits
 - [ ] **UI-8 Crash reporting** — Optional log upload/export after a crash. `M`, Low
 - [ ] **UI-9 Multiple settings profiles** — Per-user or per-server UI settings. `M`, Low
 - [ ] **UI-10 Performance mode** — Disable animations/blur for slow cards. `S`, Low
@@ -288,8 +293,8 @@ limits or require a subsystem the PSP cannot provide in a user-mode EBOOT.
 ## Known limitations and follow-ups
 
 Collected from the merged implementation PRs. Tick an item to mark it for a fix;
-add a note if the scope or priority changes. The auto-update / diagnostics PR
-(#39) is intentionally excluded from this list for now.
+add a note if the scope or priority changes. The diagnostics half of #39
+(UI-15) is intentionally excluded from this list for now.
 
 ### ACC-13 Bandwidth test ([#38](https://github.com/gyenchev/aglantha/pull/38))
 
@@ -368,6 +373,24 @@ add a note if the scope or priority changes. The auto-update / diagnostics PR
 - [ ] **PLAY-8 — Player screenshots use the host mock.** The simulator has no
   Media Engine, so the previews use `--mock-player`; the overlays are the
   production drawing code, but the frame behind them is black.
+
+### UI-7 Software update ([#45](https://github.com/gyenchev/aglantha/pull/45))
+
+- [ ] **UPD-1 — TLS-only trust for v1.** GitHub over HTTPS plus asset-size and
+  PBP-magic checks; there is no Ed25519/signed manifest. A future custom HTTP
+  feed needs signed manifests first.
+- [ ] **UPD-2 — GitHub's 60/hour unauthenticated limit.** The API can reject a
+  check with 403/429; the page shows GitHub's message and a retry.
+- [ ] **UPD-3 — Stable releases and EBOOT only.** Drafts and prereleases are
+  hidden; older stable versions are selectable. Fonts and other packaged files
+  still need the full zip.
+- [ ] **UPD-4 — CFW with `SystemCtrlForUser`.** ARK-4/5, PRO or LME is required
+  for the staged launch; the EBOOT links `-lpspsystemctrl_user`.
+- [ ] **UPD-5 — No boot-counter rollback after commit.** A post-commit startup
+  crash needs `EBOOT.PBP.bak` and a file manager or card reader.
+- [ ] **UPD-6 — Hardware run pending.** The list, streaming download and commit
+  are host-tested, but the PSP loadexec and the FAT rename/swap still need a
+  real-console test.
 
 ### Cross-cutting
 
