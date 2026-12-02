@@ -13,9 +13,16 @@
 #include "base/log.h"
 #include "port/port.h"
 
-static int stream_error_is_transient(PfResult r)
+static int stream_error_is_transient(NetWorker *w, PfResult r)
 {
-    return r == PF_E_NET || r == PF_E_TIMEOUT || r == PF_E_BUSY;
+    if (pf_result_is_transient(r)) return 1;
+    /* A 5xx or 429 on one segment is usually a busy server; retry it the
+     * same way as a dropped connection instead of failing playback. */
+    if (r == PF_E_HTTP) {
+        int status = w ? w->api.last_http : 0;
+        return status == 408 || status == 429 || status >= 500;
+    }
+    return 0;
 }
 
 /* Fetches one segment while riding out Wi-Fi and VPN outages.  The ring keeps
@@ -59,7 +66,7 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
                     pf_logf("stream: playlist fetch resumed");
                 return r;
             }
-            if (!stream_error_is_transient(r)) return r;
+            if (!stream_error_is_transient(w, r)) return r;
             if (!announced) {
                 pf_logf("stream: playlist paused: %s",
                         err[0] ? err : pf_result_str(r));
@@ -111,7 +118,7 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
                 }
                 return r;
             }
-            if (!stream_error_is_transient(r)) return r;
+            if (!stream_error_is_transient(w, r)) return r;
             if (!announced) {
                 pf_logf("stream: paused: %s", err[0] ? err : pf_result_str(r));
                 announced = 1;

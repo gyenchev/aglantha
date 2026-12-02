@@ -40,6 +40,8 @@ static void app_poll_worker(App *a)
     app_take_search(a);
     app_take_playback(a);
     app_take_subtitle(a);
+    app_take_extras(a);
+    app_take_trickplay(a);
     app_take_video(a);
     app_take_play_next(a);
     app_take_detail(a);
@@ -245,6 +247,9 @@ void app_frame(App *a, const PortInput *in)
     if (a->worker)
         nw_cache_usage(a->worker, &a->cache_used_bytes, &a->cache_cap_bytes);
     app_report_tick(a);
+    app_autoplay_tick(a);
+    app_update_segment(a);
+    app_adaptive_check(a);
     app_suspend_check(a);
     app_net_poll(a);
 

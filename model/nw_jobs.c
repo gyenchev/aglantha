@@ -5,6 +5,7 @@
 #include "io/http.h"
 #include "vpn/vpn.h"
 #include "jelly/image.h"
+#include "jelly/trickplay.h"
 #include "jelly/hls.h"
 #include "jelly/mp4.h"
 #include "jelly/videostream.h"
@@ -116,7 +117,10 @@ void nw_job_play_next(NetWorker *w, NetJob *j)
 {
     Item tmp;
     char err[API_ERR_MAX] = "";
-    PfResult r = api_play_next(&w->api, j->id, j->item_type, &tmp, err, sizeof(err));
+    PfResult r = j->item_type == PF_ITEM_EPISODE
+        ? api_next_episode(&w->api, j->id, j->parent, j->series, &tmp, err,
+                           sizeof(err))
+        : api_play_next(&w->api, j->id, j->item_type, &tmp, err, sizeof(err));
     if (r != PF_OK && r != PF_E_NOTFOUND) {
         pf_logf("play next failed: %s", err);
         nw_post_error(w, j->req, NJ_PLAY_NEXT, err);
@@ -138,13 +142,21 @@ void nw_job_playback(NetWorker *w, NetJob *j)
     Item item;
     PfPlaybackSource src;
     char err[API_ERR_MAX] = "";
-    PfResult r;
+    PfResult r = PF_E_NET;
+    int attempt;
 
     memset(&item, 0, sizeof(item));
     pf_strlcpy(item.id, j->id, sizeof(item.id));
-    r = api_playback_info(&w->api, &item, j->bitrate, j->ticks,
-                          j->audio_index, j->sub_index, &src, err,
-                          sizeof(err));
+    for (attempt = 0; attempt < 2; attempt++) {
+        r = api_playback_info(&w->api, &item, j->bitrate, j->ticks,
+                              j->audio_index, j->sub_index, &src, err,
+                              sizeof(err));
+        if (r == PF_OK || !pf_result_is_transient(r)) break;
+        pf_logf("playback: %s; retrying",
+                err[0] ? err : pf_result_str(r));
+        err[0] = 0;
+        port_sleep_ms(400);
+    }
     nw_lock(w);
     memset(&w->playback, 0, sizeof(w->playback));
     w->playback.req = j->req;
@@ -194,9 +206,120 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
     nw_post_subtitle(w, j->req, 1, w->subtext, len, NULL);
 }
 
-void nw_job_mark(NetWorker *w, NetJob *j)
+/* Chapters and intro/credits segments are nice-to-have: a failure is logged
+ * and leaves the player's arrays empty instead of interrupting playback. */
+void nw_job_extras(NetWorker *w, NetJob *j)
+{    NwExtrasEvent ev;
+    char err[API_ERR_MAX] = "";
+    PfResult r;
+    int chapters = 0, segments = 0;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.req = j->req;
+    r = api_chapters(&w->api, j->id, ev.chapters, PF_CHAPTER_MAX, &chapters,
+                     err, sizeof(err));
+    if (r != PF_OK) {
+        pf_logf("extras: chapters unavailable: %s",
+                err[0] ? err : pf_result_str(r));
+        err[0] = 0;
+    }
+    ev.chapter_count = chapters;
+    r = api_media_segments(&w->api, j->id, ev.segments, PF_SEGMENT_MAX,
+                           &segments, err, sizeof(err));
+    if (r != PF_OK) {
+        pf_logf("extras: media segments unavailable: %s",
+                err[0] ? err : pf_result_str(r));
+    }
+    ev.segment_count = segments;
+    ev.ok = 1;
+    pf_logf("extras: %d chapters, %d segments", chapters, segments);
+    nw_lock(w);
+    w->extras = ev;
+    w->extras_ready = 1;
+    nw_unlock(w);
+}
+
+/* One tile from Jellyfin trickplay: fetch (or take the cached preview),
+ * decode the JPEG, crop the still and scale it to 160x90 RGB565.  Decode is
+ * best effort: a tile larger than the platform decoder can handle simply
+ * leaves the seek preview off. */
+void nw_job_trickplay(NetWorker *w, NetJob *j)
 {
-    MarkResult mr;
+    char api_path[600], path[900], err[API_ERR_MAX] = "";
+    char key[PF_CACHE_KEY_MAX];
+    int ok = 0;
+    PfResult r;
+
+    if (!j->id[0] || j->tp_width <= 0 || j->tp_thumb_w <= 0 ||
+        j->tp_thumb_h <= 0) {
+        nw_post_trick(w, j->req, 0, j->tp_index, NULL, 0, 0, "No trickplay");
+        return;
+    }
+    if (!w->trick_px) {
+        w->trick_px = (uint16_t *)pf_mem_alloc(sizeof(uint16_t) *
+                                               PF_TRICK_PREVIEW_W *
+                                               PF_TRICK_PREVIEW_H);
+        if (!w->trick_px) {
+            nw_post_trick(w, j->req, 0, j->tp_index, NULL, 0, 0, "No memory");
+            return;
+        }
+    }
+    snprintf(key, sizeof(key), "tp:%s:%d:%d:%dx%d", j->id, j->tp_width,
+             j->tp_index, j->tp_tile_w, j->tp_tile_h);
+    if (w->cache && poster_cache_get(w->cache, key, w->trick_px,
+                                     PF_TRICK_PREVIEW_W, PF_TRICK_PREVIEW_H)) {
+        ok = 1;
+    } else {
+        size_t len = 0;
+        if (!w->trick_buf) {
+            w->trick_buf_cap = 512 * 1024;
+            w->trick_buf = (uint8_t *)pf_mem_alloc(w->trick_buf_cap);
+        }
+        if (!w->trick_buf) {
+            nw_post_trick(w, j->req, 0, j->tp_index, NULL, 0, 0, "No memory");
+            return;
+        }
+        snprintf(api_path, sizeof(api_path), "/Videos/%s/Trickplay/%d/%d.jpg",
+                 j->id, j->tp_width, j->tp_index);
+        pf_conn_path(&w->api.conn, api_path, path, sizeof(path));
+        if (j->parent[0])
+            pf_url_add(path, sizeof(path), "MediaSourceId", j->parent);
+        r = api_fetch_path(&w->api, path, w->trick_buf, w->trick_buf_cap, &len,
+                           err, sizeof(err));
+        if (r == PF_OK && len > 0) {
+            const uint8_t *rgba = NULL;
+            int iw = 0, ih = 0;
+            if (port_jpeg_decode(w->trick_buf, len, &rgba, &iw, &ih) == PF_OK &&
+                rgba && j->tp_sx + j->tp_thumb_w <= iw &&
+                j->tp_sy + j->tp_thumb_h <= ih) {
+                pf_image_scale_rect_565(rgba, iw, ih, j->tp_sx, j->tp_sy,
+                                        j->tp_thumb_w, j->tp_thumb_h,
+                                        w->trick_px, PF_TRICK_PREVIEW_W,
+                                        PF_TRICK_PREVIEW_H, 0x0000);
+                ok = 1;
+                if (w->cache) {
+                    poster_cache_put(w->cache, key, w->trick_px,
+                                     PF_TRICK_PREVIEW_W, PF_TRICK_PREVIEW_H);
+                    w->last_put_ms = port_now_ms();
+                    poster_cache_flush(w->cache);
+                    w->last_flush_ms = w->last_put_ms;
+                }
+            } else {
+                pf_strlcpy(err, "Trickplay tile is too large for the decoder",
+                           sizeof(err));
+            }
+        }
+        if (!ok)
+            pf_logf("trickplay: tile %d unavailable: %s", j->tp_index,
+                    err[0] ? err : pf_result_str(r));
+    }
+    nw_post_trick(w, j->req, ok, j->tp_index, ok ? w->trick_px : NULL,
+                  ok ? PF_TRICK_PREVIEW_W : 0,
+                  ok ? PF_TRICK_PREVIEW_H : 0, ok ? NULL : err);
+}
+
+void nw_job_mark(NetWorker *w, NetJob *j)
+{    MarkResult mr;
     char err[API_ERR_MAX] = "";
     int favorite = j->kind == NJ_MARK_FAV;
     PfResult r = favorite

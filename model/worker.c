@@ -106,6 +106,8 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_PLAY_NEXT: nw_job_play_next(w, j); break;
     case NJ_PLAYBACK: nw_job_playback(w, j); break;
     case NJ_SUBTITLE: nw_job_subtitle(w, j); break;
+    case NJ_EXTRAS: nw_job_extras(w, j); break;
+    case NJ_TRICKPLAY: nw_job_trickplay(w, j); break;
     case NJ_STREAM: nw_job_stream(w, j); break;
     case NJ_PING: nw_job_ping(w); break;
     case NJ_BANDWIDTH: nw_job_bandwidth(w, j); break;
@@ -258,6 +260,8 @@ fail:
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);
     pf_mem_free(w->subtext);
+    pf_mem_free(w->trick_px);
+    pf_mem_free(w->trick_buf);
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
@@ -291,6 +295,8 @@ void nw_stop(NetWorker *w)
     port_mutex_destroy(w->lock);
     port_sema_destroy(w->wake);
     if (w->subtitle_ready) pf_mem_free((void *)w->subtitle.data);
+    pf_mem_free(w->trick_px);
+    pf_mem_free(w->trick_buf);
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);

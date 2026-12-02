@@ -15,7 +15,7 @@ PORTABLE_SRC := \
 	jelly/api.c jelly/parse.c jelly/image.c jelly/jpegdim.c \
 	jelly/avclock.c jelly/playback.c \
 	jelly/playback_cache.c jelly/mp4.c jelly/hls.c jelly/videostream.c \
-	jelly/audiostream.c jelly/subtitle.c \
+	jelly/audiostream.c jelly/subtitle.c jelly/segments.c jelly/trickplay.c \
 	model/item.c model/settings.c model/poster_cache.c model/bandwidth.c model/worker.c \
 	model/nw_queue.c model/nw_jobs.c model/nw_stream.c \
 	model/nw_stream_fetch.c model/nw_image.c model/nw_report.c \

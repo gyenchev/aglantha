@@ -43,6 +43,24 @@ typedef struct PfPlaybackSource {
     int  track_count;            /* audio/subtitle tracks of this media source */
     int  audio_only;              /* decoded by the audio-only player */
     Track tracks[PF_TRACK_MAX];
+
+    /* Media-source and stream facts for the playback info sheet. */
+    char container[24];
+    int  source_bitrate;
+    char video_codec[16];
+    char video_profile[24];
+    int  video_bitrate;
+    char audio_codec[16];
+    int  audio_channels;
+    int  audio_bitrate;
+    int  audio_rate;
+    char reason[96];             /* first TranscodingReasons entry */
+    /* Trickplay tile geometry (0 = the server has none). */
+    int  tp_width;               /* width of one thumbnail in the URL */
+    int  tp_height;
+    int  tp_tile_w, tp_tile_h;   /* thumbnails per row / column */
+    int  tp_thumb_count;
+    int  tp_interval_ms;
 } PfPlaybackSource;
 
 #define PF_LYRIC_TEXT 160
@@ -106,6 +124,19 @@ PfResult api_detail(ApiCtx *ctx, const char *item_id, ItemDetail *out,
  * PF_E_NOTFOUND means there is nothing to play. */
 PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *out,
                        char *err, size_t errcap);
+/* Next episode after `item_id`: resolved from the series episode list, so it
+ * does not depend on the just-finished episode's watched state. */
+PfResult api_next_episode(ApiCtx *ctx, const char *item_id,
+                          const char *season_id, const char *series_id,
+                          Item *out, char *err, size_t errcap);
+/* Chapters of an item (`Fields=Chapters`), used when the player was opened
+ * without visiting the detail page.  Zero chapters is not an error. */
+PfResult api_chapters(ApiCtx *ctx, const char *item_id, Chapter *out, int cap,
+                      int *count, char *err, size_t errcap);
+/* Jellyfin MediaSegments: intro/outro/recap ranges.  Servers without the
+ * feature (or an item without segments) answer 404 and yield zero segments. */
+PfResult api_media_segments(ApiCtx *ctx, const char *item_id, PfSegment *out,
+                            int cap, int *count, char *err, size_t errcap);
 /* Asks PlaybackInfo for a PSP-compatible stream (H.264/AAC, 480x272) and
  * returns the URL / play session the player will read. */
 PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,

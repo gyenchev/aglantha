@@ -240,19 +240,7 @@ int jelly_parse_detail(const PfJson *root, ItemDetail *out)
         }
     }
     out->track_count = jelly_parse_tracks(streams, out->tracks, PF_TRACK_MAX);
-    {
-        const PfJson *chapters = pf_json_get(root, "Chapters");
-        int n = pf_json_count(chapters);
-        if (n > PF_CHAPTER_MAX) n = PF_CHAPTER_MAX;
-        for (i = 0; i < n; i++) {
-            const PfJson *ch = pf_json_at(chapters, i);
-            out->chapters[i].start_ticks =
-                pf_json_int(pf_json_get(ch, "StartPositionTicks"), 0);
-            pf_strlcpy(out->chapters[i].name,
-                       pf_json_str(pf_json_get(ch, "Name"), ""),
-                       sizeof(out->chapters[i].name));
-            out->chapter_count++;
-        }
-    }
+    out->chapter_count = jelly_parse_chapters(root, out->chapters,
+                                              PF_CHAPTER_MAX);
     return out->item.id[0] ? PF_OK : PF_E_PARSE;
 }

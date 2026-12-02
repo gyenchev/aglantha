@@ -37,6 +37,8 @@ enum {
 enum {
     VROW_QUALITY = 0,
     VROW_AUDIO,
+    VROW_SPEED,
+    VROW_CHAPTERS,
     VROW_BOOST,
     VROW_BUFFER,
     VROW_CACHE,
@@ -268,6 +270,8 @@ static void osd_label(const App *a, char *buf, size_t cap)
 
 /* ----------------------------------------------------------- osd drawing */
 
+/* ----------------------------------------------------------- osd drawing */
+
 static void draw_seek_rail(const App *a, const Theme *t, long long pos,
                            long long total)
 {
@@ -292,6 +296,19 @@ static void draw_seek_rail(const App *a, const Theme *t, long long pos,
     }
     if (pct > 0)
         port_rect(rail_x, rail_y, rail_w * pct / 100, 4, t->accent);
+    /* Chapter boundaries: a notch above and below the rail. */
+    if (total > 0) {
+        int i;
+        for (i = 0; i < a->chapter_count; i++) {
+            long long start = a->chapters[i].start_ticks;
+            int x;
+            if (start <= 0 || start >= total) continue;
+            x = rail_x + (int)((long long)rail_w * start / total);
+            if (x < rail_x + 1 || x >= rail_x + rail_w - 1) continue;
+            port_rect(x, rail_y - 2, 1, 2, t->text_faint);
+            port_rect(x, rail_y + 4, 1, 2, t->text_faint);
+        }
+    }
     {
         int px = rail_x + rail_w * pct / 100;
         if (px > rail_x + rail_w - 2) px = rail_x + rail_w - 2;
@@ -386,8 +403,44 @@ static void draw_deck(App *a, const Theme *t)
               t->text_faint);
 }
 
+static void draw_preview(App *a, const Theme *t)
+{
+    int w = PF_TRICK_PREVIEW_W, h = PF_TRICK_PREVIEW_H;
+    int x, y, thumb;
+    PortQuad q;
+
+    if (!a->trick_ok || a->playback.tp_interval_ms <= 0 ||
+        a->playback.tp_thumb_count <= 0)
+        return;
+    thumb = pf_trick_thumb_index(
+        a->video_seek_pending ? a->video_seek_ticks
+                              : app_video_position_ticks(a),
+        a->playback.tp_interval_ms, a->playback.tp_thumb_count);
+    if (thumb != a->trick_thumb) return;
+    x = (PORT_SCREEN_W - w) / 2;
+    y = OSD_Y - h - 10;
+    if (y < 4) y = 4;
+    port_rect_alpha(x - 3, y - 3, w + 6, h + 6, 0x0000, 190);
+    q.x = (int16_t)x;
+    q.y = (int16_t)y;
+    q.w = (int16_t)w;
+    q.h = (int16_t)h;
+    q.u0 = 0;
+    q.v0 = 0;
+    q.u1 = 65535;
+    q.v1 = 65535;
+    q.color = 0xFFFF;
+    q.alpha = 255;
+    port_draw_quads(PORT_TEX_PREVIEW, &q, 1);
+    port_rect(x - 1, y - 1, w + 2, 1, t->accent);
+    port_rect(x - 1, y + h, w + 2, 1, t->accent);
+    port_rect(x - 1, y, 1, h, t->accent);
+    port_rect(x + w, y, 1, h, t->accent);
+}
+
 static void draw_osd(App *a, const Theme *t)
 {
+    if (a->video_seek_pending || a->video_seeking) draw_preview(a, t);
     draw_deck(a, t);
     if (a->video_seeking)
         text_draw_center(0, PORT_SCREEN_H / 2 - 4, PORT_SCREEN_W,
@@ -413,8 +466,11 @@ static int panel_row_visible(const App *a, int row)
             return 1;
         }
     }
-    if (a->video_osd_panel == PF_OSD_PANEL_VIDEO)
-        return row != VROW_CACHE || a->cfg.video_buffer == PF_BUFFER_SD;
+    if (a->video_osd_panel == PF_OSD_PANEL_VIDEO) {
+        if (row == VROW_CACHE) return a->cfg.video_buffer == PF_BUFFER_SD;
+        if (row == VROW_CHAPTERS) return a->chapter_count > 0;
+        return 1;
+    }
     return 0;
 }
 
@@ -472,6 +528,7 @@ static const char *panel_title(const App *a)
 {
     if (a->video_osd_panel == PF_OSD_PANEL_SUBS) return "Subtitles";
     if (a->video_osd_panel == PF_OSD_PANEL_VIDEO) return "Video & audio";
+    if (a->video_osd_panel == PF_OSD_PANEL_CHAPTERS) return "Chapters";
     return "Playback info";
 }
 
@@ -544,6 +601,16 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
         *pending = a->video_pending_audio_set;
         break;
     }
+    case VROW_SPEED:
+        pf_strlcpy(label, "Playback speed", lcap);
+        snprintf(value, vcap, "%s · PSP fixed",
+                 settings_speed_name(a->cfg.playback_speed));
+        break;
+    case VROW_CHAPTERS:
+        pf_strlcpy(label, "Chapters", lcap);
+        snprintf(value, vcap, "%d", a->chapter_count);
+        *kind = 1;
+        break;
     case VROW_BOOST:
         pf_strlcpy(label, "Volume boost", lcap);
         pf_strlcpy(value, settings_boost_name(a->cfg.audio_boost_db), vcap);
@@ -581,27 +648,75 @@ static void panel_line(const Theme *t, int x, int y, int w,
     text_draw_max(x + 160, y + 4, value, 1, value_color, w - 202);
 }
 
+#define INFO_ROW_H 18
+
+static void info_cell(const Theme *t, int x, int y, int w, const char *label,
+                      const char *value, uint16_t value_color)
+{
+    text_draw_max(x, y + 3, label, 1, t->text_faint, 84);
+    text_draw_max(x + 88, y + 3, value, 1, value_color, w - 88);
+}
+
+static const char *reason_short(const char *reason)
+{
+    if (!reason) return "";
+    if (!strcmp(reason, "VideoCodecNotSupported")) return "Video codec";
+    if (!strcmp(reason, "AudioCodecNotSupported")) return "Audio codec";
+    if (!strcmp(reason, "ContainerNotSupported")) return "Container";
+    if (!strcmp(reason, "VideoProfileNotSupported")) return "Video profile";
+    if (!strcmp(reason, "AudioProfileNotSupported")) return "Audio profile";
+    if (!strcmp(reason, "VideoResolutionNotSupported")) return "Resolution";
+    return reason;
+}
+
 static void draw_info(App *a, const Theme *t, int x, int y, int w)
 {
-    char value[128];
+    char value[160];
     long long pos = app_video_position_ticks(a);
     long long ahead = 0;
+    int col_w = (w - 28) / 2;
+    int ry = y - 4;
 
     if (a->buffer_valid && a->buffer_end_ticks > pos)
         ahead = (a->buffer_end_ticks - pos) / 10000000LL;
 
-    snprintf(value, sizeof(value), "%s · %dx%d · %d.%dM",
-             a->playback.direct ? "Direct play" : "Transcode",
-             a->playback.width, a->playback.height,
-             a->playback.bitrate / 1000000,
-             (a->playback.bitrate % 1000000) / 100000);
-    panel_line(t, x, y, w, "Stream", value, t->text, 0);
+    snprintf(value, sizeof(value), "%s",
+             a->playback.direct ? "Direct play" : "Transcode");
+    info_cell(t, x, ry, col_w, "Stream", value, t->text);
+
+    snprintf(value, sizeof(value), "%s · %d.%dM",
+             a->playback.container[0] ? a->playback.container : "?",
+             a->playback.source_bitrate / 1000000,
+             (a->playback.source_bitrate % 1000000) / 100000);
+    info_cell(t, x + col_w + 28, ry, col_w, "Source", value, t->text_dim);
+    ry += INFO_ROW_H;
+
+    snprintf(value, sizeof(value), "%s%s%s",
+             a->playback.video_codec[0] ? a->playback.video_codec : "?",
+             a->playback.video_profile[0] ? " · " : "",
+             a->playback.video_profile);
+    info_cell(t, x, ry, col_w, "Video", value, t->text_dim);
+    if (a->playback.video_bitrate > 0)
+        snprintf(value, sizeof(value), "%dp · %d.%dM", a->playback.height,
+                 a->playback.video_bitrate / 1000000,
+                 (a->playback.video_bitrate % 1000000) / 100000);
+    else
+        snprintf(value, sizeof(value), "%dp", a->playback.height);
+    info_cell(t, x + col_w + 28, ry, col_w, "Video rate", value, t->text_dim);
+    ry += INFO_ROW_H;
+
+    snprintf(value, sizeof(value), "%s %dch %dk",
+             a->playback.audio_codec[0] ? a->playback.audio_codec : "?",
+             a->playback.audio_channels, a->playback.audio_rate / 1000);
+    info_cell(t, x, ry, col_w, "Audio", value, t->text_dim);
     {
         int cur = a->video_pending_audio_set
                 ? a->video_pending_audio : app_player_active_audio(a);
         audio_choice_label(a, cur, value, sizeof(value));
-        panel_line(t, x, y + PANEL_ROW_H, w, "Audio", value, t->text, 0);
+        info_cell(t, x + col_w + 28, ry, col_w, "Track", value, t->text_dim);
     }
+    ry += INFO_ROW_H;
+
     {
         int cur = a->video_pending_sub_set
                 ? a->video_pending_sub : app_player_active_sub(a);
@@ -610,52 +725,199 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         n = strlen(value);
         if (cur >= 0)
             snprintf(value + n, sizeof(value) - n, " · %s",
-                     a->sub_local_active ? "on device" : "burned in");
-        panel_line(t, x, y + PANEL_ROW_H * 2, w, "Subtitles", value,
-                   cur == -1 ? t->text_dim : t->text, 0);
+                     a->sub_local_active ? "device" : "burn");
+        info_cell(t, x, ry, col_w, "Subtitles", value,
+                  cur == -1 ? t->text_dim : t->text);
     }
-    if (a->ram_buffer_ms > 0) {
+    if (a->player_item.type == PF_ITEM_EPISODE)
+        snprintf(value, sizeof(value), "S%dE%d", a->player_item.season_number,
+                 a->player_item.episode_number);
+    else
+        snprintf(value, sizeof(value), "%s",
+                 item_type_name(a->player_item.type));
+    info_cell(t, x + col_w + 28, ry, col_w, "Item", value, t->text_dim);
+    ry += INFO_ROW_H;
+
+    if (a->ram_buffer_ms > 0)
         snprintf(value, sizeof(value), "%d s",
                  (a->ram_buffer_ms + 999) / 1000);
-    } else {
+    else
         snprintf(value, sizeof(value), "Buffering...");
-    }
-    panel_line(t, x, y + PANEL_ROW_H * 3, w, "RAM buffer", value, t->text, 0);
+    info_cell(t, x, ry, col_w, "RAM buffer", value, t->text);
 
     if (a->cache_cap_bytes > 0) {
         unsigned used_mb = (a->cache_used_bytes + 1048575u) / 1048576u;
         unsigned cap_mb = (a->cache_cap_bytes + 1048575u) / 1048576u;
-        if (a->cache_used_bytes == 0) {
+        if (a->cache_used_bytes == 0)
             snprintf(value, sizeof(value), "Starting...");
-        } else if (ahead >= 120) {
+        else if (ahead >= 120)
             snprintf(value, sizeof(value), "%lld min · %u/%u MB",
                      ahead / 60, used_mb, cap_mb);
-        } else {
+        else
             snprintf(value, sizeof(value), "%lld s · %u/%u MB",
                      ahead, used_mb, cap_mb);
-        }
-        panel_line(t, x, y + PANEL_ROW_H * 4, w, "SD buffer", value,
-                   a->cache_used_bytes ? t->accent : t->text_dim, 0);
+        info_cell(t, x + col_w + 28, ry, col_w, "SD buffer", value,
+                  a->cache_used_bytes ? t->accent : t->text_dim);
     } else {
-        panel_line(t, x, y + PANEL_ROW_H * 4, w, "SD buffer", "Off",
-                   t->text_faint, 0);
+        info_cell(t, x + col_w + 28, ry, col_w, "SD buffer", "Off",
+                  t->text_faint);
     }
+    ry += INFO_ROW_H;
 
     snprintf(value, sizeof(value), "%s",
              a->net_down ? "Wi-Fi lost"
                          : (a->vpn_enabled
                             ? (a->vpn_up ? "Wi-Fi · VPN up" : "Wi-Fi · VPN down")
                             : "Wi-Fi"));
-    panel_line(t, x, y + PANEL_ROW_H * 5, w, "Network", value,
-               a->net_down ? t->bad : t->text, 0);
-    snprintf(value, sizeof(value), "%d fps · %d frames", a->fps,
-             a->video_frames);
-    if (a->cfg.audio_boost_db > 0) {
-        size_t n = strlen(value);
-        snprintf(value + n, sizeof(value) - n, " · %s",
-                 settings_boost_name(a->cfg.audio_boost_db));
+    info_cell(t, x, ry, col_w, "Network", value,
+              a->net_down ? t->bad : t->text);
+
+    snprintf(value, sizeof(value), "%d ch · %d seg",
+             a->chapter_count, a->segment_count);
+    info_cell(t, x + col_w + 28, ry, col_w, "Extras", value, t->text_dim);
+    ry += INFO_ROW_H;
+
+    if (a->playback.reason[0]) {
+        info_cell(t, x, ry, w, "Transcode", reason_short(a->playback.reason),
+                  t->warn);
+        ry += INFO_ROW_H;
     }
-    panel_line(t, x, y + PANEL_ROW_H * 6, w, "Player", value, t->text_dim, 0);
+    snprintf(value, sizeof(value), "%d kbps · %.16s", a->cfg.bitrate_kbps,
+             a->playback.play_session_id);
+    info_cell(t, x, ry, w, "Session", value, t->text_dim);
+    ry += INFO_ROW_H;
+
+    snprintf(value, sizeof(value), "%d fps · %d frames%s", a->fps,
+             a->video_frames,
+             a->adapt_steps ? " · auto quality" : "");
+    info_cell(t, x, ry, w, "Player", value, t->text_dim);
+    (void)ry;
+}
+
+/* ------------------------------------------------------ chapters panel */
+
+#define CHAPTER_ROWS 8
+
+static int chapter_target(const App *a, int dir, long long *target)
+{
+    long long pos = app_video_position_ticks(a);
+    return pf_chapter_step(a->chapters, a->chapter_count, pos, dir,
+                           10 * 10000000LL, target) == 0;
+}
+
+static void chapter_jump(App *a, long long ticks)
+{
+    app_seek_playback(a, ticks);
+    a->video_osd_panel = PF_OSD_PANEL_NONE;
+    a->video_osd = 0;
+    a->video_panel_focus = VROW_CHAPTERS;
+    a->video_osd_at = port_now_ms();
+}
+
+static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
+{
+    int total = a->chapter_count + 2;
+    int focus = a->chapter_focus;
+    int first = a->chapter_scroll;
+    int current = pf_chapter_index_at(a->chapters, a->chapter_count,
+                                      app_video_position_ticks(a));
+    int i;
+
+    if (focus >= total) focus = total - 1;
+    if (focus < 0) focus = 0;
+    a->chapter_focus = focus;
+    if (focus < first) first = focus;
+    if (focus >= first + CHAPTER_ROWS) first = focus - CHAPTER_ROWS + 1;
+    if (first > total - CHAPTER_ROWS) first = total - CHAPTER_ROWS;
+    if (first < 0) first = 0;
+    a->chapter_scroll = first;
+
+    for (i = 0; i < CHAPTER_ROWS && first + i < total; i++) {
+        int idx = first + i;
+        int ry = PANEL_ROWS_Y + i * PANEL_ROW_H;
+        int on = idx == focus;
+        char label[96] = "";
+        char when[24] = "";
+        long long target = -1;
+
+        if (idx == 0) {
+            pf_strlcpy(label, "Previous chapter", sizeof(label));
+            if (chapter_target(a, -1, &target)) clock_text(when, sizeof(when), target);
+            else pf_strlcpy(when, "—", sizeof(when));
+        } else if (idx == 1) {
+            pf_strlcpy(label, "Next chapter", sizeof(label));
+            if (chapter_target(a, 1, &target)) clock_text(when, sizeof(when), target);
+            else pf_strlcpy(when, "—", sizeof(when));
+        } else {
+            int c = idx - 2;
+            if (a->chapters[c].name[0])
+                snprintf(label, sizeof(label), "%s", a->chapters[c].name);
+            else
+                snprintf(label, sizeof(label), "Chapter %d", c + 1);
+            clock_text(when, sizeof(when), a->chapters[c].start_ticks);
+        }
+        if (on) {
+            ui_gradient_round(x + 6, ry, w - 12, PANEL_ROW_H - 2, 3,
+                              ui_mix(t->panel_hi, t->accent, 1, 10),
+                              t->panel_hi);
+            port_rect(x + 7, ry + 2, 3, PANEL_ROW_H - 6, t->accent);
+        }
+        if (idx >= 2 && idx - 2 == current)
+            text_draw(x + 14, ry + 4, "\xE2\x96\xB6", 1, t->accent);
+        text_draw_max(x + 30, ry + 4, label, 1,
+                      on ? t->text : (idx >= 2 && idx - 2 == current
+                                      ? t->accent : t->text_dim), 260);
+        text_draw(x + w - 14 - text_width(when, 1), ry + 4, when, 1,
+                  on ? t->accent : t->text_dim);
+        port_rect(x + 12, ry + PANEL_ROW_H - 1, w - 24, 1,
+                  ui_mix(t->panel, t->panel_hi, 1, 2));
+    }
+    text_draw(x + 14, y + PANEL_H - 18, UI_BTN_CROSS
+              " Jump  " UI_BTN_LEFT UI_BTN_RIGHT " Step  " UI_BTN_CIRCLE
+              " Back", 1, t->text_dim);
+}
+
+static void chapter_input(App *a, PfKey key)
+{
+    int total = a->chapter_count + 2;
+    long long target = 0;
+
+    if (key == PFK_CIRCLE) {
+        a->video_osd_panel = PF_OSD_PANEL_VIDEO;
+        a->video_panel_focus = VROW_CHAPTERS;
+        return;
+    }
+    if (key == PFK_TRIANGLE || key == PFK_START || key == PFK_SELECT) {
+        a->video_osd_panel = PF_OSD_PANEL_NONE;
+        a->video_osd = 0;
+        return;
+    }
+    if (key == PFK_UP) {
+        a->chapter_focus = (a->chapter_focus + total - 1) % total;
+        return;
+    }
+    if (key == PFK_DOWN) {
+        a->chapter_focus = (a->chapter_focus + 1) % total;
+        return;
+    }
+    if (key == PFK_LEFT || key == PFK_RIGHT) {
+        if (chapter_target(a, key == PFK_RIGHT ? 1 : -1, &target))
+            chapter_jump(a, target);
+        else
+            app_toast(a, key == PFK_RIGHT ? "No next chapter"
+                                          : "No previous chapter", 1);
+        return;
+    }
+    if (key != PFK_CROSS) return;
+    if (a->chapter_focus == 0) {
+        if (chapter_target(a, -1, &target)) chapter_jump(a, target);
+        else app_toast(a, "No previous chapter", 1);
+    } else if (a->chapter_focus == 1) {
+        if (chapter_target(a, 1, &target)) chapter_jump(a, target);
+        else app_toast(a, "No next chapter", 1);
+    } else if (a->chapter_focus - 2 < a->chapter_count) {
+        chapter_jump(a, a->chapters[a->chapter_focus - 2].start_ticks);
+    }
 }
 
 static void draw_panel(App *a, const Theme *t)
@@ -674,6 +936,10 @@ static void draw_panel(App *a, const Theme *t)
     if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
         draw_info(a, t, x, PANEL_ROWS_Y, w);
         text_draw(x + 14, y + h - 18, UI_BTN_CIRCLE " Back", 1, t->text_dim);
+        return;
+    }
+    if (a->video_osd_panel == PF_OSD_PANEL_CHAPTERS) {
+        draw_chapters(a, t, x, y, w);
         return;
     }
 
@@ -745,6 +1011,7 @@ static void panel_change(App *a, int row, int dir)
         case SROW_SIZE:
             cycle_index(&a->cfg.sub_size, PF_SUB_SIZE_COUNT, dir);
             a->cfg.dirty = 1;
+            app_player_remember_sub_profile(a);
             break;
         case SROW_POS:
             cycle_index(&a->cfg.sub_position, PF_SUB_POS_COUNT, dir);
@@ -769,6 +1036,7 @@ static void panel_change(App *a, int row, int dir)
                 a->cfg.sub_delay_ms = settings_option_value(&settings_sub_delays,
                                                             pos);
             a->cfg.dirty = 1;
+            app_player_remember_sub_profile(a);
             break;
         }
         default:
@@ -797,6 +1065,17 @@ static void panel_change(App *a, int row, int dir)
         }
         break;
     }
+    case VROW_SPEED:
+        a->cfg.playback_speed = settings_option_cycle(&settings_speeds,
+                                                      a->cfg.playback_speed,
+                                                      dir);
+        a->cfg.dirty = 1;
+        /* Honest about the hardware: sceMpeg/sceAudio have no rate control. */
+        if (a->cfg.playback_speed != PF_PLAYBACK_SPEED_HW)
+            app_toast(a, "The PSP decoder runs at 1.0x only", 0);
+        break;
+    case VROW_CHAPTERS:
+        break;
     case VROW_BOOST:
         a->cfg.audio_boost_db = cycle_value(a->cfg.audio_boost_db,
                                             pf_audio_boost_steps,
@@ -848,6 +1127,12 @@ static void panel_activate(App *a, int row)
         panel_change(a, row, 1);
         return;
     }
+    if (row == VROW_CHAPTERS) {
+        a->video_osd_panel = PF_OSD_PANEL_CHAPTERS;
+        a->chapter_focus = 0;
+        a->chapter_scroll = 0;
+        return;
+    }
     if (row == VROW_INFO) {
         a->video_osd_panel = PF_OSD_PANEL_INFO;
         a->video_panel_focus = 0;
@@ -876,6 +1161,10 @@ static void panel_input(App *a, PfKey key)
     int count = panel_row_count(a);
     int focus = a->video_panel_focus;
 
+    if (a->video_osd_panel == PF_OSD_PANEL_CHAPTERS) {
+        chapter_input(a, key);
+        return;
+    }
     if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
         if (key == PFK_CIRCLE || key == PFK_CROSS || key == PFK_START ||
             key == PFK_SELECT) {
@@ -934,14 +1223,17 @@ static void draw_subtitles(App *a, const Theme *t)
     const uint8_t *style = NULL;
     int un, ud, num = 1, den = 1;
     int maxw, line_h, lines, bh, y, bw, thick, lift;
+    long long pos_ms;
+    int cue_align;
 
     if (!a->subtitle_loaded || !a->sub_local_active)
         return;
     if (a->video_seeking) return;
-    text = pf_subtitle_active(&a->subtitle,
-                              app_video_position_ticks(a) / 10000,
-                              a->cfg.sub_delay_ms);
+    pos_ms = app_video_position_ticks(a) / 10000;
+    text = pf_subtitle_active(&a->subtitle, pos_ms, a->cfg.sub_delay_ms);
     if (!text || !text[0]) return;
+    cue_align = pf_subtitle_active_align(&a->subtitle, pos_ms,
+                                         a->cfg.sub_delay_ms);
     if (a->subtitle.style && text >= a->subtitle.text)
         style = a->subtitle.style + (text - a->subtitle.text);
 
@@ -963,10 +1255,17 @@ static void draw_subtitles(App *a, const Theme *t)
 
     y = PORT_SCREEN_H - 12 - bh;
     if (a->video_osd) y -= OSD_H;
-    if (a->cfg.sub_position == PF_SUB_POS_MIDDLE)
+    if (cue_align == PF_SUB_ALIGN_MIDDLE) {
         y = (PORT_SCREEN_H - bh) / 2;
-    else if (a->cfg.sub_position == PF_SUB_POS_TOP)
+    } else if (cue_align == PF_SUB_ALIGN_TOP) {
         y = 14;
+    } else if (cue_align == PF_SUB_ALIGN_BOTTOM) {
+        /* The cue asked for the bottom; ignore the user position. */
+    } else if (a->cfg.sub_position == PF_SUB_POS_MIDDLE) {
+        y = (PORT_SCREEN_H - bh) / 2;
+    } else if (a->cfg.sub_position == PF_SUB_POS_TOP) {
+        y = 14;
+    }
 
     if (a->cfg.sub_background) {
         bw = 0;
@@ -1002,6 +1301,52 @@ static void draw_subtitles(App *a, const Theme *t)
     text_set_scale(un, ud);
 }
 
+static void draw_skip_chip(App *a, const Theme *t)
+{
+    const PfSegment *seg;
+    char label[64];
+    int w = 150, h = 24, x, y;
+    if (a->video_segment < 0 || a->video_segment >= a->segment_count) return;
+    seg = &a->segments[a->video_segment];
+    snprintf(label, sizeof(label), "%s Skip %s", UI_BTN_SQUARE,
+             pf_segment_type_name(seg->type));
+    x = PORT_SCREEN_W - w - 12;
+    y = PORT_SCREEN_H - (a->video_osd ? OSD_H : 0) - h - 12;
+    ui_round_rect(x, y, w, h, 4, ui_mix(t->panel, t->accent, 1, 3));
+    ui_round_rect(x + 1, y + 1, w - 2, h - 2, 3, t->panel);
+    text_draw(x + 10, y + (h - text_line_height(1)) / 2, label, 1, t->text);
+}
+
+static void draw_autoplay(App *a, const Theme *t)
+{
+    int w = 360, h = 76;
+    int x = (PORT_SCREEN_W - w) / 2;
+    int y = 78;
+    char title[96];
+
+    ui_panel(t, x, y, w, h, t->panel, t->accent);
+    if (a->autoplay_state == 2) {
+        char head[48];
+        snprintf(head, sizeof(head), "Next episode in %d",
+                 app_autoplay_remaining(a));
+        text_draw_center(x, y + 8, w, head, 1, t->accent);
+        text_ellipsize(title, sizeof(title),
+                       a->autoplay_item.name[0] ? a->autoplay_item.name
+                                                : "Next episode", w - 24, 1);
+        text_draw_center(x, y + 28, w, title, 1, t->text);
+        text_draw_center(x, y + 50, w,
+                         UI_BTN_CROSS " Play now   " UI_BTN_CIRCLE " Cancel",
+                         1, t->text_dim);
+    } else {
+        text_draw_center(x, y + 12, w, "Looking for the next episode...",
+                         1, t->accent);
+        text_draw_center(x, y + 36, w, "Playback has finished.", 1,
+                         t->text_dim);
+        text_draw_center(x, y + 54, w, UI_BTN_CIRCLE " Cancel", 1,
+                         t->text_faint);
+    }
+}
+
 static void draw_video(App *a, const Theme *t)
 {
     const void *frame;
@@ -1022,7 +1367,13 @@ static void draw_video(App *a, const Theme *t)
 
     if (a->video_state == 2) draw_subtitles(a, t);
 
-    if (a->video_state == 3) {
+    if (a->video_state == 2 && a->video_osd_panel == PF_OSD_PANEL_NONE)
+        draw_skip_chip(a, t);
+
+    if (a->video_state == 3 && (a->autoplay_state == 1 ||
+                                a->autoplay_state == 2)) {
+        draw_autoplay(a, t);
+    } else if (a->video_state == 3) {
         int w = 220, h = 56;
         ui_panel(t, (PORT_SCREEN_W - w) / 2, 80, w, h, t->panel, t->accent);
         text_draw_center((PORT_SCREEN_W - w) / 2, 92, w,
@@ -1195,6 +1546,11 @@ void page_player_input(App *a, PfKey key)
             panel_input(a, key);
             return;
         }
+        /* Square acts on an intro/credits range while one is on screen; the
+         * subtitle toggle keeps the same button the rest of the time. */
+        if (key == PFK_SQUARE && a->video_segment >= 0 &&
+            app_player_skip_segment(a))
+            return;
         if (key == PFK_UP || key == PFK_DOWN) {
             player_adjust_boost(a, key == PFK_UP ? 1 : -1);
             return;
@@ -1299,6 +1655,17 @@ void page_player_input(App *a, PfKey key)
             return;
         }
         return;
+    }
+    if (a->video_state == 3) {
+        if (key == PFK_CIRCLE && a->autoplay_state == 2) {
+            app_autoplay_cancel(a);
+            app_toast(a, "Autoplay cancelled", 0);
+            return;
+        }
+        if (key == PFK_CROSS && a->autoplay_state == 2) {
+            app_autoplay_start_now(a);
+            return;
+        }
     }
     if (key == PFK_CROSS &&
         (a->video_state == 4 || a->playback_state == ERROR ||

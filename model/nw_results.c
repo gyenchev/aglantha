@@ -354,13 +354,65 @@ int nw_take_playback(NetWorker *w, NwPlaybackEvent *out)
 }
 
 int nw_take_subtitle(NetWorker *w, NwSubtitleEvent *out)
-{
-    int got = 0;
+{    int got = 0;
     if (!w || !out) return 0;
     nw_lock(w);
     if (w->subtitle_ready) {
         *out = w->subtitle;
         w->subtitle_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_extras(NetWorker *w, NwExtrasEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->extras_ready) {
+        *out = w->extras;
+        w->extras_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+void nw_post_trick(NetWorker *w, int req, int ok, int thumb_index,
+                   const uint16_t *pixels, int width, int height,
+                   const char *err)
+{
+    NwTrickEvent *e;
+    nw_lock(w);
+    e = &w->trick;
+    memset(e, 0, sizeof(*e));
+    e->req = req;
+    e->ok = ok;
+    e->thumb_index = thumb_index;
+    e->width = width;
+    e->height = height;
+    if (ok && pixels && width == PF_TRICK_PREVIEW_W &&
+        height == PF_TRICK_PREVIEW_H)
+        memcpy(e->pixels, pixels, sizeof(e->pixels));
+    else {
+        e->ok = 0;
+        pf_strlcpy(e->err, err && err[0] ? err : "No preview",
+                   sizeof(e->err));
+    }
+    w->trick_ready = 1;
+    nw_unlock(w);
+}
+
+int nw_take_trickplay(NetWorker *w, NwTrickEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->trick_ready) {
+        *out = w->trick;
+        w->trick_ready = 0;
         got = 1;
     }
     nw_unlock(w);

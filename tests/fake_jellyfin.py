@@ -66,6 +66,9 @@ class State:
         self.playlists = {"pl1": ["t1", "t2"]}
         self.play_counts = {"t1": 12, "t4": 5}
         self.next_playlist = 2
+        self.playback_info = 0
+        self.segment_requests = 0
+        self.trickplay_requests = 0
 
 STATE = State()
 
@@ -205,6 +208,21 @@ ITEMS = {
             "ImageTags": {"Primary": "tag-pl1"}, "ParentId": "lib-music"},
 }
 
+MEDIA_SEGMENTS = {
+    "m1": [
+        {"ItemId": "m1", "Type": "Intro", "StartTicks": 600000000,
+         "EndTicks": 900000000},
+        {"ItemId": "m1", "Type": "Outro", "StartTicks": 61800000000,
+         "EndTicks": 64800000000},
+    ],
+    "e1": [
+        {"ItemId": "e1", "Type": "Intro", "StartTicks": 100000000,
+         "EndTicks": 250000000},
+        {"ItemId": "e1", "Type": "Outro", "StartTicks": 26400000000,
+         "EndTicks": 28200000000},
+    ],
+}
+
 CHILDREN = {
     "lib-movies": ["m1", "m2", "m3"],
     "lib-shows": ["s1"],
@@ -313,7 +331,25 @@ def item_json(item_id, detail=False):
             "MediaStreams": streams,
         }]
         base["Container"] = "mkv"
+        base["Chapters"] = [
+            {"StartPositionTicks": 0, "Name": "Opening"},
+            {"StartPositionTicks": 300 * 10000000, "Name": "The harbour"},
+            {"StartPositionTicks": 900 * 10000000, "Name": "The message"},
+            {"StartPositionTicks": 1500 * 10000000, "Name": "The storm"},
+            {"StartPositionTicks": 2100 * 10000000, "Name": "Credits"},
+        ]
     return base
+
+def descendants(parent, seen=None):
+    seen = seen or set()
+    out = []
+    for child in CHILDREN.get(parent, []):
+        if child in seen:
+            continue
+        seen.add(child)
+        out.append(child)
+        out.extend(descendants(child, seen))
+    return out
 
 def query_result(items, start=0, limit=None):
     total = len(items)
@@ -450,6 +486,9 @@ class Handler(BaseHTTPRequestHandler):
                                 "last_playing": STATE.last_playing,
                                 "last_progress": STATE.last_progress,
                                 "last_stopped": STATE.last_stopped,
+                                "playback_info": STATE.playback_info,
+                                "segment_requests": STATE.segment_requests,
+                                "trickplay_requests": STATE.trickplay_requests,
                                 "played": STATE.played, "favorites": STATE.favorites,
                                 "resume": STATE.resume, "tokens": len(STATE.tokens)})
             return
@@ -610,7 +649,11 @@ class Handler(BaseHTTPRequestHandler):
                 ids = [i for i in ids if STATE.favorites.get(i)]
             sort = qs.get("SortBy", ["SortName"])[0]
             order = qs.get("SortOrder", ["Ascending"])[0]
-            if sort == "DateCreated":
+            if sort in ("ParentIndexNumber,IndexNumber", "IndexNumber"):
+                ids.sort(key=lambda i: (ITEMS[i].get("ParentIndexNumber", 0),
+                                        ITEMS[i].get("IndexNumber", 0)),
+                         reverse=(order == "Descending"))
+            elif sort == "DateCreated":
                 ids.sort(key=lambda i: ITEMS[i].get("DateCreated", ""), reverse=(order == "Descending"))
             elif sort == "CommunityRating":
                 ids.sort(key=lambda i: ITEMS[i].get("CommunityRating", 0), reverse=(order == "Descending"))
@@ -670,6 +713,32 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/Videos/") and "/Subtitles/" in path and \
                 path.endswith("/Stream.srt"):
             self.send_bytes(SUBTITLE, "application/x-subrip")
+            return
+        if path.startswith("/MediaSegments/"):
+            item_id = path[len("/MediaSegments/"):]
+            if item_id not in ITEMS:
+                self.send_json({"error": "no item"}, 404)
+                return
+            with STATE.lock:
+                STATE.segment_requests += 1
+            self.send_json(query_result(MEDIA_SEGMENTS.get(item_id, [])))
+            return
+        if path.startswith("/Videos/") and "/Trickplay/" in path and \
+                path.endswith(".jpg"):
+            parts = path.split("/")
+            try:
+                idx = parts.index("Trickplay")
+                item_id = parts[idx - 1]
+                width = int(parts[idx + 1])
+            except (ValueError, IndexError):
+                self.send_json({"error": "bad trickplay path"}, 404)
+                return
+            if item_id not in ITEMS or width != 240:
+                self.send_json({"error": "no trickplay"}, 404)
+                return
+            with STATE.lock:
+                STATE.trickplay_requests += 1
+            self.send_bytes(BACKDROP)
             return
         self.send_json({"error": "not found"}, 404)
 
@@ -734,22 +803,35 @@ class Handler(BaseHTTPRequestHandler):
                     }],
                 })
                 return
+            with STATE.lock:
+                STATE.playback_info += 1
             self.send_json({
                 "PlaySessionId": "session-1",
                 "MediaSources": [{
                     "Id": item_id,
                     "Name": "Test",
-                    "Container": "mp4",
+                    "Container": "mkv",
+                    "Bitrate": 8120000,
                     "SupportsDirectPlay": False,
                     "SupportsTranscoding": True,
+                    "TranscodingReasons": ["VideoCodecNotSupported",
+                                           "AudioCodecNotSupported"],
                     "TranscodingUrl": ("/videos/%s/stream.mp4?VideoCodec=h264"
                                        "&AudioCodec=aac&VideoBitrate=1200000"
                                        % item_id),
+                    "Trickplay": {
+                        "240": {"Width": 240, "Height": 128,
+                                "TileWidth": 2, "TileHeight": 2,
+                                "ThumbnailCount": 48, "Interval": 10000,
+                                "Bandwidth": 20000},
+                    },
                     "MediaStreams": [
                         {"Type": "Video", "Index": 0, "Width": 1920,
-                         "Height": 1080},
+                         "Height": 1080, "Codec": "hevc", "Profile": "Main 10",
+                         "BitRate": 7800000},
                         {"Type": "Audio", "Index": 1, "Language": "eng",
-                         "Codec": "aac", "Channels": 2, "IsDefault": True},
+                         "Codec": "aac", "Channels": 2, "IsDefault": True,
+                         "BitRate": 192000, "SampleRate": 48000},
                         {"Type": "Subtitle", "Index": 2, "Language": "eng",
                          "Codec": "subrip", "DisplayTitle": "English"},
                     ],

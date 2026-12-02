@@ -348,6 +348,9 @@ static void test_api(void)
     CHECK_INT(detail.width, 1920);
     CHECK_INT(detail_audio_index(&detail, "jpn") >= 0, 1);
     CHECK_INT(detail_sub_index(&detail, "eng") >= 0, 1);
+    CHECK_INT(detail.chapter_count, 5);
+    CHECK_STR(detail.chapters[1].name, "The harbour");
+    CHECK_INT(detail.chapters[2].start_ticks, 900 * 10000000LL);
     {
         char label[80];
         detail_track_label(&detail, 0, detail_audio_index(&detail, "eng"), label, sizeof(label));
@@ -376,6 +379,63 @@ static void test_api(void)
         CHECK_INT(pb.tracks[1].index, 2);
         CHECK_INT(pb.tracks[1].type, 1);
         CHECK_INT(track_is_text_subtitle(&pb.tracks[1]), 1);
+        /* Media-source facts for the playback info sheet (PLY-16). */
+        CHECK_STR(pb.container, "mkv");
+        CHECK_INT(pb.source_bitrate, 8120000);
+        CHECK_STR(pb.video_codec, "hevc");
+        CHECK_STR(pb.audio_codec, "aac");
+        CHECK_INT(pb.audio_channels, 2);
+        CHECK_INT(pb.audio_rate, 48000);
+        CHECK_STR(pb.reason, "VideoCodecNotSupported");
+        /* Trickplay geometry for seek previews (PLY-5). */
+        CHECK_INT(pb.tp_width, 240);
+        CHECK_INT(pb.tp_tile_w, 2);
+        CHECK_INT(pb.tp_tile_h, 2);
+        CHECK_INT(pb.tp_thumb_count, 48);
+        CHECK_INT(pb.tp_interval_ms, 10000);
+        /* The fake source is HEVC in MKV: direct play must be refused. */
+        CHECK_INT(pf_direct_play_supported(pb.container, pb.video_codec,
+                                            pb.audio_codec), 0);
+        CHECK_INT(pf_direct_play_supported("mp4", "h264", "aac"), 1);
+        CHECK_INT(pf_direct_play_supported("mov", "h264", ""), 1);
+        CHECK_INT(pf_direct_play_supported("mp4", "hevc", "aac"), 0);
+        CHECK_INT(pf_direct_play_supported("mp4", "h264", "ac3"), 0);
+        CHECK_INT(pf_direct_play_supported("mkv", "h264", "aac"), 0);
+    }
+
+    /* Media segments and chapters for the player extras job (PLY-2/3/4). */
+    {
+        PfSegment seg[PF_SEGMENT_MAX];
+        Chapter ch[PF_CHAPTER_MAX];
+        int n = 0;
+        err[0] = 0;
+        CHECK_INT(api_media_segments(&ctx, "m1", seg, PF_SEGMENT_MAX, &n, err,
+                                     sizeof(err)), PF_OK);
+        CHECK_INT(n, 2);
+        CHECK_INT(seg[0].type, PF_SEG_INTRO);
+        CHECK_INT(seg[0].start_ticks, 600000000);
+        CHECK_INT(seg[1].type, PF_SEG_OUTRO);
+        err[0] = 0;
+        n = -1;
+        CHECK_INT(api_media_segments(&ctx, "s1", seg, PF_SEGMENT_MAX, &n, err,
+                                     sizeof(err)), PF_OK);
+        CHECK_INT(n, 0);              /* 404 = server has no segments */
+        CHECK_INT(api_chapters(&ctx, "m1", ch, PF_CHAPTER_MAX, &n, err,
+                               sizeof(err)), PF_OK);
+        CHECK_INT(n, 5);
+        CHECK_STR(ch[4].name, "Credits");
+
+        /* Next episode comes from the series list, independent of watched
+         * state: e1 -> e2, and e3 is the last one. */
+        {
+            Item next;
+            CHECK_INT(api_next_episode(&ctx, "e1", "se1", "s1", &next, err,
+                                       sizeof(err)), PF_OK);
+            CHECK_STR(next.name, "Sister City");
+            CHECK_INT(next.episode_number, 2);
+            CHECK_INT(api_next_episode(&ctx, "e3", "se1", "s1", &next, err,
+                                       sizeof(err)), PF_E_NOTFOUND);
+        }
     }
 
     err[0] = 0;
@@ -684,6 +744,65 @@ static void test_worker(void)
         CHECK_INT(sube.data[sube.len], 0);
         /* The event now owns the text; the UI must release it. */
         pf_mem_free((void *)sube.data);
+    }
+
+    /* Player extras: chapters and media segments (PLY-2/3/4). */
+    {
+        NwExtrasEvent ex;
+        int ereq = ++req;
+        int egot = 0;
+        memset(&ex, 0, sizeof(ex));
+        nw_request_extras(w, ereq, "m1");
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_extras(w, &ex)) { egot = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(egot, 1);
+        CHECK_INT(ex.req, ereq);
+        CHECK_INT(ex.ok, 1);
+        CHECK_INT(ex.chapter_count, 5);
+        CHECK_INT(ex.segment_count, 2);
+        CHECK_INT(ex.segments[0].type, PF_SEG_INTRO);
+    }
+
+    /* Trickplay: decode one tile, crop the still, cache the preview (PLY-5). */
+    {
+        NwTrickEvent te;
+        int treq = ++req;
+        int tgot = 0;
+        int tile = 0, sx = 0, sy = 0, i, nonzero = 0;
+        int hits0 = fake_stat("trickplay_requests", 0);
+        CHECK_INT(pf_trick_locate(5, 2, 2, 240, 128, &tile, &sx, &sy), 1);
+        memset(&te, 0, sizeof(te));
+        nw_request_trickplay(w, treq, "m1", "m1", tile, 240, 2, 2, 240, 128,
+                             sx, sy);
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_trickplay(w, &te)) { tgot = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(tgot, 1);
+        CHECK_INT(te.req, treq);
+        CHECK_INT(te.ok, 1);
+        CHECK_INT(te.width, PF_TRICK_PREVIEW_W);
+        CHECK_INT(te.height, PF_TRICK_PREVIEW_H);
+        for (i = 0; i < PF_TRICK_PREVIEW_W * PF_TRICK_PREVIEW_H; i++)
+            if (te.pixels[i]) { nonzero = 1; break; }
+        CHECK_INT(nonzero, 1);
+        CHECK_INT(fake_stat("trickplay_requests", 0), hits0 + 1);
+
+        /* The same tile now comes from cache/posters.pak, not the server. */
+        treq = ++req;
+        tgot = 0;
+        memset(&te, 0, sizeof(te));
+        nw_request_trickplay(w, treq, "m1", "m1", tile, 240, 2, 2, 240, 128,
+                             sx, sy);
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_trickplay(w, &te)) { tgot = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(tgot, 1);
+        CHECK_INT(te.ok, 1);
+        CHECK_INT(fake_stat("trickplay_requests", 0), hits0 + 1);
     }
 
     /* Settings edits from the UI must not alter ApiCtx during an active job. */

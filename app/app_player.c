@@ -151,6 +151,40 @@ static void app_player_note_sub(App *a, int index)
     else
         a->cfg.sub_lang[0] = 0;
     a->cfg.dirty = 1;
+    if (index >= 0) app_player_apply_sub_profile(a);
+}
+
+static void app_sub_profile_key(const App *a, char *buf, size_t cap)
+{
+    const Track *t = app_player_track(a, 1, app_player_active_sub(a));
+    settings_sub_profile_key(t ? t->language : a->cfg.sub_lang, buf, cap);
+}
+
+void app_player_apply_sub_profile(App *a)
+{
+    char key[16];
+    int delay = 0, size = 0;
+    if (!a) return;
+    app_sub_profile_key(a, key, sizeof(key));
+    if (!settings_sub_profile_lookup(&a->cfg, key, &delay, &size)) {
+        pf_logf("subtitles: no saved style for '%s'", key);
+        return;
+    }
+    a->cfg.sub_delay_ms = delay;
+    a->cfg.sub_size = PF_CLAMP(size, 0, PF_SUB_SIZE_COUNT - 1);
+    a->cfg.dirty = 1;
+    pf_logf("subtitles: restored '%s' style (delay %d ms, size %d)", key,
+            delay, a->cfg.sub_size);
+}
+
+void app_player_remember_sub_profile(App *a)
+{
+    char key[16];
+    if (!a) return;
+    app_sub_profile_key(a, key, sizeof(key));
+    settings_sub_profile_store(&a->cfg, key, a->cfg.sub_delay_ms,
+                               a->cfg.sub_size);
+    a->cfg.dirty = 1;
 }
 
 int app_player_fetch_sub(App *a, int index)
@@ -343,6 +377,8 @@ void app_open_player(App *a, const Item *item)
     app_capture_tracks(a, item);
     a->player_item = *item;
     a->video_last_sub = a->play_sub_stream >= 0 ? a->play_sub_stream : -1;
+    if (a->sub_local_active && a->play_sub_stream >= 0)
+        app_player_apply_sub_profile(a);
     port_audio_set_boost_db(a->cfg.audio_boost_db);
     if (a->worker) nw_set_browse(a->worker, 0);
     p = app_push(a, PAGE_PLAYER, item->name[0] ? item->name : "Playback");
@@ -359,4 +395,21 @@ void app_open_player_from_start(App *a, const Item *item)
     start = *item;
     start.position_ticks = 0;
     app_open_player(a, &start);
+}
+
+/* Switches the player to another item without pushing a page: the autoplay
+ * countdown and "play next" in the OSD use it. */
+void app_player_play_item(App *a, const Item *item)
+{
+    Item it;
+    if (!a || !item || !item->id[0]) return;
+    it = *item;
+    app_capture_tracks(a, &it);
+    a->player_item = it;
+    a->video_last_sub = a->play_sub_stream >= 0 ? a->play_sub_stream : -1;
+    if (a->sub_local_active && a->play_sub_stream >= 0)
+        app_player_apply_sub_profile(a);
+    port_audio_set_boost_db(a->cfg.audio_boost_db);
+    app_start_playback(a);
+    pf_logf("player: now playing %s", it.name[0] ? it.name : it.id);
 }

@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "jelly/api.h"
 #include <stdlib.h>
+#include <strings.h>
 #include "jelly/parse.h"
 #include "jelly/playback.h"
+#include "jelly/trickplay.h"
 #include "io/http.h"
 #include "base/json.h"
 #include "base/log.h"
@@ -150,6 +152,18 @@ static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
         if (r == PF_E_MEM && hr.truncated) {
             snprintf(err, errcap, "Server response was too large");
             return r;
+        }
+        /* One quiet retry for a dropped connection or a 5xx: the UI should
+         * not show an error for a hiccup that clears on its own. */
+        if (!retried && !body_len && !strcmp(method, "GET") &&
+            (pf_result_is_transient(r) || hr.status == 408 ||
+             hr.status == 429 || hr.status >= 500)) {
+            retried = 1;
+            pf_logf("api: retrying %s after %s", path,
+                    err[0] ? err : pf_result_str(r));
+            err[0] = 0;
+            port_sleep_ms(150);
+            continue;
         }
         if (!err[0]) snprintf(err, errcap, "%s", pf_result_str(r));
         return r;
@@ -669,6 +683,107 @@ PfResult api_play_next(ApiCtx *ctx, const char *item_id, int item_type, Item *ou
     return PF_OK;
 }
 
+/* The episode list is read straight from the JSON array so the worker does not
+ * need a PF_EPISODE_ITEMS-sized copy of the whole series on its stack. */
+PfResult api_next_episode(ApiCtx *ctx, const char *item_id,
+                          const char *season_id, const char *series_id,
+                          Item *out, char *err, size_t errcap)
+{
+    char path[1000];
+    char api_path[500];
+    PfStr q;
+    PfJson *root;
+    const PfJson *items;
+    const char *parent;
+    int n, i, current = -1;
+
+    if (!ctx || !out || !item_id || !item_id[0]) return PF_E_ARG;
+    item_clear(out);
+    if (err && errcap) err[0] = 0;
+    parent = (series_id && series_id[0]) ? series_id
+             : (season_id ? season_id : "");
+    if (!parent[0]) return PF_E_NOTFOUND;
+
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items",
+             ctx->session.user_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "ParentId", parent);
+    query_add(&q, "Recursive", (series_id && series_id[0]) ? "true" : "false");
+    query_add(&q, "IncludeItemTypes", "Episode");
+    query_add(&q, "SortBy", "ParentIndexNumber,IndexNumber");
+    query_add(&q, "SortOrder", "Ascending");
+    query_add(&q, "Limit", "500");
+    query_add(&q, "Fields", "Overview");
+    query_add(&q, "ImageTypeLimit", "1");
+    query_add(&q, "EnableImageTypes", "Primary");
+    query_add(&q, "EnableTotalRecordCount", "false");
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    items = (root->type == PF_JSON_ARRAY) ? root : pf_json_get(root, "Items");
+    n = pf_json_count(items);
+    for (i = 0; i < n; i++) {
+        const char *id = pf_json_str(pf_json_get(pf_json_at(items, i), "Id"), "");
+        if (id[0] && !strcmp(id, item_id)) current = i;
+    }
+    if (current < 0 || current + 1 >= n) {
+        if (err && errcap) snprintf(err, errcap, "No next episode");
+        return PF_E_NOTFOUND;
+    }
+    jelly_parse_item(pf_json_at(items, current + 1), out);
+    if (!out->id[0]) {
+        if (err && errcap) snprintf(err, errcap, "No next episode");
+        return PF_E_NOTFOUND;
+    }
+    return PF_OK;
+}
+
+PfResult api_chapters(ApiCtx *ctx, const char *item_id, Chapter *out, int cap,
+                      int *count, char *err, size_t errcap)
+{
+    char path[800];
+    char api_path[400];
+    PfStr q;
+    PfJson *root;
+    if (count) *count = 0;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    snprintf(api_path, sizeof(api_path), "/Users/%s/Items/%s",
+             ctx->session.user_id, item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "Fields", "Chapters");
+    if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) return PF_E_NET;
+    if (count) *count = jelly_parse_chapters(root, out, cap);
+    return PF_OK;
+}
+
+PfResult api_media_segments(ApiCtx *ctx, const char *item_id, PfSegment *out,
+                            int cap, int *count, char *err, size_t errcap)
+{
+    char path[800];
+    char api_path[400];
+    PfJson *root;
+    if (count) *count = 0;
+    if (!ctx || !item_id || !item_id[0] || !out) return PF_E_ARG;
+    /* The controller route is `MediaSegments/{itemId}` since 10.10; a 404 on
+     * older servers simply means the feature does not exist. */
+    snprintf(api_path, sizeof(api_path), "/MediaSegments/%s", item_id);
+    pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
+    root = api_get_json(ctx, path, 1, err, errcap);
+    if (!root) {
+        if (ctx->last_http == 404) {
+            if (err && errcap) err[0] = 0;
+            return PF_OK;
+        }
+        return PF_E_NET;
+    }
+    if (count) *count = jelly_parse_segments(root, out, cap);
+    return PF_OK;
+}
+
 PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
                            long long start_ticks, int audio_stream,
                            int sub_stream, PfPlaybackSource *out,
@@ -716,25 +831,109 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
         if (err && errcap) snprintf(err, errcap, "No playable media source");
         return PF_E_NOTFOUND;
     }
-    url = pf_json_str(pf_json_get(ms, "TranscodingUrl"), "");
-    if (url && url[0]) {
-        pf_strlcpy(out->url, url, sizeof(out->url));
-        out->direct = 0;
-    } else {
-        snprintf(out->url, sizeof(out->url),
-                 "/Videos/%s/stream?static=true&MediaSourceId=%s",
-                 item->id, item->id);
-        out->direct = 1;
-    }
     pf_strlcpy(out->play_session_id, sid, sizeof(out->play_session_id));
     pf_strlcpy(out->media_source_id,
                pf_json_str(pf_json_get(ms, "Id"), item->id),
                sizeof(out->media_source_id));
+    pf_strlcpy(out->container,
+               pf_json_str(pf_json_get(ms, "Container"), ""),
+               sizeof(out->container));
+    out->source_bitrate = (int)pf_json_int(pf_json_get(ms, "Bitrate"), 0);
+    out->track_count = jelly_parse_tracks(pf_json_get(ms, "MediaStreams"),
+                                          out->tracks, PF_TRACK_MAX);
+    {
+        const PfJson *streams = pf_json_get(ms, "MediaStreams");
+        int i, have_video = 0, have_audio = 0;
+        for (i = 0; i < pf_json_count(streams); i++) {
+            const PfJson *st = pf_json_at(streams, i);
+            const char *type = pf_json_str(pf_json_get(st, "Type"), "");
+            if (!type) continue;
+            if (!strcasecmp(type, "Video") && !have_video) {
+                pf_strlcpy(out->video_codec,
+                           pf_json_str(pf_json_get(st, "Codec"), ""),
+                           sizeof(out->video_codec));
+                pf_strlcpy(out->video_profile,
+                           pf_json_str(pf_json_get(st, "Profile"), ""),
+                           sizeof(out->video_profile));
+                out->video_bitrate = (int)pf_json_int(
+                    pf_json_get(st, "BitRate"), 0);
+                have_video = 1;
+            } else if (!strcasecmp(type, "Audio") && !have_audio) {
+                pf_strlcpy(out->audio_codec,
+                           pf_json_str(pf_json_get(st, "Codec"), ""),
+                           sizeof(out->audio_codec));
+                out->audio_channels = (int)pf_json_int(
+                    pf_json_get(st, "Channels"), 0);
+                out->audio_bitrate = (int)pf_json_int(
+                    pf_json_get(st, "BitRate"), 0);
+                out->audio_rate = (int)pf_json_int(
+                    pf_json_get(st, "SampleRate"), 0);
+                have_audio = 1;
+            }
+        }
+    }
+    {
+        const PfJson *reasons = pf_json_get(ms, "TranscodingReasons");
+        const char *reason = pf_json_str(pf_json_at(reasons, 0), "");
+        pf_strlcpy(out->reason, reason, sizeof(out->reason));
+    }
+    {
+        /* Trickplay is keyed by thumbnail width; use the smallest resolution
+         * that is at least a preview wide, or the smallest one offered. */
+        const PfJson *tp = pf_json_get(ms, "Trickplay");
+        int n = pf_json_count(tp), i, best = -1, best_w = 0;
+        for (i = 0; i < n; i++) {
+            const PfJson *info = pf_json_at(tp, i);
+            int w = (int)pf_json_int(pf_json_get(info, "Width"), 0);
+            int h = (int)pf_json_int(pf_json_get(info, "Height"), 0);
+            if (w <= 0 || h <= 0) continue;
+            if (best < 0 ||
+                (w >= PF_TRICK_PREVIEW_W && (best_w < PF_TRICK_PREVIEW_W ||
+                                             w < best_w)) ||
+                (best_w < PF_TRICK_PREVIEW_W && w < best_w)) {
+                best = i;
+                best_w = w;
+            }
+        }
+        if (best >= 0) {
+            const PfJson *info = pf_json_at(tp, best);
+            out->tp_width = best_w;
+            out->tp_height = (int)pf_json_int(pf_json_get(info, "Height"), 0);
+            out->tp_tile_w = (int)pf_json_int(pf_json_get(info, "TileWidth"), 0);
+            out->tp_tile_h = (int)pf_json_int(pf_json_get(info, "TileHeight"), 0);
+            out->tp_thumb_count = (int)pf_json_int(
+                pf_json_get(info, "ThumbnailCount"), 0);
+            out->tp_interval_ms = (int)pf_json_int(
+                pf_json_get(info, "Interval"), 0);
+            pf_logf("playback: trickplay %dx%d tiles %dx%d every %d ms",
+                    out->tp_width, out->tp_height, out->tp_tile_w,
+                    out->tp_tile_h, out->tp_interval_ms);
+        }
+    }
+    url = pf_json_str(pf_json_get(ms, "TranscodingUrl"), "");
+    if (url && url[0]) {
+        pf_strlcpy(out->url, url, sizeof(out->url));
+        out->direct = 0;
+    } else if (pf_direct_play_supported(out->container, out->video_codec,
+                                        out->audio_codec)) {
+        snprintf(out->url, sizeof(out->url),
+                 "/Videos/%s/stream?static=true&MediaSourceId=%s",
+                 item->id, out->media_source_id);
+        out->direct = 1;
+    } else {
+        /* The server offered no transcode URL but the file is not something
+         * the PSP can play directly (HEVC, DTS, MKV, ...).  Ask for the same
+         * stream the transcoding profile would have produced. */
+        pf_transcode_stream_url(ctx, item->id, out->media_source_id,
+                                out->start_ticks, audio_stream, sub_stream,
+                                bitrate_kbps, out->url, sizeof(out->url));
+        out->direct = 0;
+        pf_logf("playback: no transcode URL for %s/%s; using the profile URL",
+                out->container, out->video_codec);
+    }
     out->start_ticks = start_ticks;
     out->audio_stream = audio_stream;
     out->sub_stream = sub_stream;
-    out->track_count = jelly_parse_tracks(pf_json_get(ms, "MediaStreams"),
-                                          out->tracks, PF_TRACK_MAX);
     {
         out->audio_stream = pf_url_get_int(out->url, "AudioStreamIndex",
                                            out->audio_stream);

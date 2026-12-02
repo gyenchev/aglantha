@@ -171,15 +171,46 @@ static int parse_color(const char *s, const char *e, uint16_t *out)
     return 0;
 }
 
-/* ASS override tags inside { }: \c&HBBGGRR&, \1c&HBBGGRR& and \c / \r reset. */
+/* ASS override tags inside { }: colours, \b/\i/\u, \r and \anN. */
 static void parse_ass_tag(PfSubtitle *st, const char *s, const char *e,
-                          uint8_t *cur)
+                          uint8_t *cur, uint8_t *align)
 {
     while (s < e) {
         if (*s != '\\') { s++; continue; }
         s++;
         if (s >= e) break;
         if (*s == 'r' || *s == 'R') { *cur = 0; s++; continue; }
+        if (*s == 'b' || *s == 'B') {
+            int on = (s + 1 < e && s[1] != '0');
+            if (on) *cur |= PF_STYLE_BOLD;
+            else *cur &= (uint8_t)~PF_STYLE_BOLD;
+            while (s < e && *s != '\\') s++;
+            continue;
+        }
+        if (*s == 'i' || *s == 'I') {
+            int on = (s + 1 < e && s[1] != '0');
+            if (on) *cur |= PF_STYLE_ITALIC;
+            else *cur &= (uint8_t)~PF_STYLE_ITALIC;
+            while (s < e && *s != '\\') s++;
+            continue;
+        }
+        if (*s == 'u' || *s == 'U') {
+            int on = (s + 1 < e && s[1] != '0');
+            if (on) *cur |= PF_STYLE_UNDERLINE;
+            else *cur &= (uint8_t)~PF_STYLE_UNDERLINE;
+            while (s < e && *s != '\\') s++;
+            continue;
+        }
+        if ((*s == 'a' || *s == 'A') && s + 2 < e &&
+            (s[1] == 'n' || s[1] == 'N') && s[2] >= '1' && s[2] <= '9' &&
+            align) {
+            int n = s[2] - '0';
+            *align = (uint8_t)(n >= 7 ? PF_SUB_ALIGN_TOP
+                            : n >= 4 ? PF_SUB_ALIGN_MIDDLE
+                                     : PF_SUB_ALIGN_BOTTOM);
+            s += 3;
+            continue;
+        }
         if (*s == '1' && s + 1 < e && (s[1] == 'c' || s[1] == 'C')) s++;
         if (*s == 'c' || *s == 'C') {
             s++;
@@ -197,15 +228,16 @@ static void parse_ass_tag(PfSubtitle *st, const char *s, const char *e,
                 }
                 if (n >= 6) {
                     style_ensure(st);
-                    *cur = style_add(st, rgb565((uint8_t)(v & 0xFF),
-                                                (uint8_t)((v >> 8) & 0xFF),
-                                                (uint8_t)((v >> 16) & 0xFF)));
+                    *cur = (uint8_t)((*cur & (uint8_t)~PF_STYLE_COLOR_MASK) |
+                                     style_add(st, rgb565((uint8_t)(v & 0xFF),
+                                                          (uint8_t)((v >> 8) & 0xFF),
+                                                          (uint8_t)((v >> 16) & 0xFF))));
                 } else {
-                    *cur = 0;
+                    *cur &= (uint8_t)~PF_STYLE_COLOR_MASK;
                 }
                 s = q;
             } else {
-                *cur = 0;
+                *cur &= (uint8_t)~PF_STYLE_COLOR_MASK;
             }
             continue;
         }
@@ -213,13 +245,37 @@ static void parse_ass_tag(PfSubtitle *st, const char *s, const char *e,
     }
 }
 
-/* HTML tags: <font color="...">, </font>.  Everything else is ignored. */
+/* HTML tags: <font color="...">, <b>, <i>, <u> and their closers. */
 static void parse_html_tag(PfSubtitle *st, const char *s, const char *e,
                            uint8_t *cur)
 {
     const char *p;
     if (e - s >= 5 && ci_prefix(s, e, "/font")) {
-        *cur = 0;
+        *cur &= (uint8_t)~PF_STYLE_COLOR_MASK;
+        return;
+    }
+    if (e - s >= 2 && ci_prefix(s, e, "/b")) {
+        *cur &= (uint8_t)~PF_STYLE_BOLD;
+        return;
+    }
+    if (e - s >= 2 && ci_prefix(s, e, "/i")) {
+        *cur &= (uint8_t)~PF_STYLE_ITALIC;
+        return;
+    }
+    if (e - s >= 2 && ci_prefix(s, e, "/u")) {
+        *cur &= (uint8_t)~PF_STYLE_UNDERLINE;
+        return;
+    }
+    if (e - s >= 1 && ci_prefix(s, e, "b")) {
+        *cur |= PF_STYLE_BOLD;
+        return;
+    }
+    if (e - s >= 1 && ci_prefix(s, e, "i")) {
+        *cur |= PF_STYLE_ITALIC;
+        return;
+    }
+    if (e - s >= 1 && ci_prefix(s, e, "u")) {
+        *cur |= PF_STYLE_UNDERLINE;
         return;
     }
     if (e - s < 4 || !ci_prefix(s, e, "font")) return;
@@ -237,7 +293,8 @@ static void parse_html_tag(PfSubtitle *st, const char *s, const char *e,
                 p++;
             if (parse_color(v, p, &color)) {
                 style_ensure(st);
-                *cur = style_add(st, color);
+                *cur = (uint8_t)((*cur & (uint8_t)~PF_STYLE_COLOR_MASK) |
+                                 style_add(st, color));
             }
             return;
         }
@@ -263,7 +320,7 @@ static void text_put(PfSubtitle *st, uint32_t *out, char c, uint8_t style)
 }
 
 static void append_line(PfSubtitle *st, const char *s, const char *e,
-                        uint32_t cue_start)
+                        uint32_t cue_start, uint8_t *align)
 {
     uint32_t before = st->text_len;
     uint32_t start, out;
@@ -275,6 +332,11 @@ static void append_line(PfSubtitle *st, const char *s, const char *e,
         if (st->style) st->style[st->text_len] = 0;
         st->text[st->text_len++] = '\n';
     }
+    /* Rich-text tags need a style byte for every character of this line, so
+     * allocate the map before the first character is written. */
+    if (!st->style && (memchr(s, '{', (size_t)(e - s)) ||
+                       memchr(s, '<', (size_t)(e - s))))
+        style_ensure(st);
     start = st->text_len;
     out = start;
 
@@ -283,7 +345,7 @@ static void append_line(PfSubtitle *st, const char *s, const char *e,
         if (c == '{') {
             const char *q = s + 1;
             while (q < e && *q != '}') q++;
-            parse_ass_tag(st, s + 1, q < e ? q : e, &cur);
+            parse_ass_tag(st, s + 1, q < e ? q : e, &cur, align);
             s = q < e ? q + 1 : s + 1;
             continue;
         }
@@ -365,7 +427,8 @@ static void append_line(PfSubtitle *st, const char *s, const char *e,
 }
 
 static void flush_cue(PfSubtitle *st, int *count, int *active,
-                      long long *start, long long *end, uint32_t *text_start)
+                      long long *start, long long *end, uint32_t *text_start,
+                      uint8_t align)
 {
     uint32_t len;
     if (!*active) return;
@@ -379,6 +442,7 @@ static void flush_cue(PfSubtitle *st, int *count, int *active,
     st->cues[*count].end_ms = *end > *start ? *end : *start + 3000;
     st->cues[*count].text_off = *text_start;
     st->cues[*count].text_len = len;
+    st->cues[*count].align = align;
     (*count)++;
     st->text_len++;
     *text_start = st->text_len;
@@ -407,6 +471,7 @@ PfResult pf_subtitle_parse(PfSubtitle *st, const char *data, size_t len)
     long long cue_start = 0, cue_end = 0;
     uint32_t text_start = 0;
     int active = 0, count = 0, capacity = 0;
+    uint8_t cue_align = PF_SUB_ALIGN_DEFAULT;
     char *conv = NULL;
     size_t conv_len = 0;
     const char *src;
@@ -476,20 +541,24 @@ PfResult pf_subtitle_parse(PfSubtitle *st, const char *data, size_t len)
         p = eol < end ? eol + 1 : end;
 
         if (parse_timing(line, line_end, &cue_start, &cue_end)) {
-            flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start);
+            flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start,
+                      cue_align);
             text_start = st->text_len;
+            cue_align = PF_SUB_ALIGN_DEFAULT;
             active = 1;
             continue;
         }
         if (!active) continue;
         if (line_is_blank(line, line_end)) {
-            flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start);
+            flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start,
+                      cue_align);
             text_start = st->text_len;
             continue;
         }
-        append_line(st, line, line_end, text_start);
+        append_line(st, line, line_end, text_start, &cue_align);
     }
-    flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start);
+    flush_cue(st, &count, &active, &cue_start, &cue_end, &text_start,
+              cue_align);
     free(conv);
     st->count = count;
     if (count <= 0) {
@@ -516,4 +585,18 @@ const char *pf_subtitle_active(const PfSubtitle *st, long long pos_ms,
         }
     }
     return best;
+}
+
+int pf_subtitle_active_align(const PfSubtitle *st, long long pos_ms,
+                             int delay_ms)
+{
+    int i, align = PF_SUB_ALIGN_DEFAULT;
+    if (!st || !st->cues || st->count <= 0) return align;
+    pos_ms -= delay_ms;
+    for (i = 0; i < st->count; i++) {
+        const PfSubtitleCue *c = &st->cues[i];
+        if (pos_ms < c->start_ms || pos_ms >= c->end_ms) continue;
+        if (c->align) align = c->align;
+    }
+    return align;
 }

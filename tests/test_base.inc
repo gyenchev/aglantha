@@ -15,6 +15,8 @@
 #include "jelly/jpegdim.h"
 #include "jelly/avclock.h"
 #include "jelly/subtitle.h"
+#include "jelly/segments.h"
+#include "jelly/trickplay.h"
 #include "base/ppm.h"
 #include "base/netprofile.h"
 #include "model/poster_cache.h"
@@ -781,6 +783,36 @@ static void test_settings(void)
     CHECK_STR(s.recent_searches[PF_RECENT_SEARCHES - 1], "NIGHT");
     settings_recent_search_clear(&s);
     CHECK_STR(s.recent_searches[0], "");
+    /* Autoplay, playback speed and per-language subtitle styles (PLY-1/6/11). */
+    s.autoplay_next = 1;
+    s.playback_speed = 1500;
+    {
+        char key[16];
+        settings_sub_profile_key("EN", key, sizeof(key));
+        CHECK_STR(key, "en");
+        settings_sub_profile_store(&s, key, 300, PF_SUB_SIZE_LARGE);
+        settings_sub_profile_key("", key, sizeof(key));
+        CHECK_STR(key, "und");
+        settings_sub_profile_store(&s, key, 0, PF_SUB_SIZE_SMALL);
+    }
+    CHECK_INT(settings_save(&s, path), PF_OK);
+    CHECK_INT(settings_load(&t, path), PF_OK);
+    CHECK_INT(t.autoplay_next, 1);
+    CHECK_INT(t.playback_speed, 1500);
+    {
+        int delay = 0, size = 0;
+        CHECK_INT(settings_sub_profile_lookup(&t, "en", &delay, &size), 1);
+        CHECK_INT(delay, 300);
+        CHECK_INT(size, PF_SUB_SIZE_LARGE);
+        CHECK_INT(settings_sub_profile_lookup(&t, "und", &delay, &size), 1);
+        CHECK_INT(size, PF_SUB_SIZE_SMALL);
+        CHECK_INT(settings_sub_profile_lookup(&t, "jpn", &delay, &size), 0);
+    }
+    t.playback_speed = 1234;
+    settings_sanitize(&t);
+    CHECK_INT(t.playback_speed, 1250);
+    CHECK_STR(settings_speed_name(1000), "1.0x");
+    CHECK_STR(settings_speed_name(500), "0.5x");
 }
 
 static void test_subtitles(void)
@@ -837,6 +869,36 @@ static void test_subtitles(void)
         CHECK_INT(st.style[0], 1);            /* "red" */
         CHECK_INT(st.style[3], 0);            /* default after {\c} */
         CHECK_INT(st.style[10], 2);           /* "green" */
+        pf_subtitle_free(&st);
+    }
+    {
+        /* Rich ASS styling: bold/italic/underline bits and \anN placement. */
+        const char *rich =
+            "1\n"
+            "00:00:01,000 --> 00:00:03,000\n"
+            "{\\b1\\i1\\u1}styled{\\r} plain\n"
+            "\n"
+            "2\n"
+            "00:00:04,000 --> 00:00:06,000\n"
+            "{\\an8}top text\n\n";
+        int i, bold = 0, italic = 0, underline = 0;
+        CHECK_INT(pf_subtitle_parse(&st, rich, strlen(rich)), PF_OK);
+        CHECK_STR(pf_subtitle_active(&st, 2000, 0), "styled plain");
+        CHECK_STR(pf_subtitle_active(&st, 5000, 0), "top text");
+        CHECK_INT(pf_subtitle_active_align(&st, 2000, 0), PF_SUB_ALIGN_DEFAULT);
+        CHECK_INT(pf_subtitle_active_align(&st, 5000, 0), PF_SUB_ALIGN_TOP);
+        CHECK(st.style != NULL);
+        if (st.style) {
+            for (i = 0; i < 6; i++) {
+                if (st.style[i] & PF_STYLE_BOLD) bold = 1;
+                if (st.style[i] & PF_STYLE_ITALIC) italic = 1;
+                if (st.style[i] & PF_STYLE_UNDERLINE) underline = 1;
+            }
+            CHECK_INT(bold, 1);
+            CHECK_INT(italic, 1);
+            CHECK_INT(underline, 1);
+            CHECK_INT(st.style[7], 0);        /* after {\r} */
+        }
         pf_subtitle_free(&st);
     }
     {
@@ -2332,4 +2394,103 @@ static void test_ellipsize(void)
     CHECK_STR(out, exact);
     text_ellipsize(out, sizeof(out), exact, text_width(exact, 1) - 1, 1);
     CHECK_STR(out, "Exact fit bound\xE2\x80\xA6");
+}
+
+
+/* Chapters, media segments and trickplay geometry (PLY-2/3/4/5). */
+static void test_segments(void)
+{
+    static PfArena arena;
+    static uint8_t mem[32768];
+    PfJson *root = NULL;
+    Chapter ch[PF_CHAPTER_MAX];
+    PfSegment seg[PF_SEGMENT_MAX];
+    long long target = 0;
+    int n;
+    const char *chapters =
+        "{\"Chapters\":["
+        "{\"StartPositionTicks\":0,\"Name\":\"Opening\"},"
+        "{\"StartPositionTicks\":3000000000,\"Name\":\"The storm\"},"
+        "{\"StartPositionTicks\":9000000000,\"Name\":\"Credits\"}]}";
+    const char *segments =
+        "{\"Items\":["
+        "{\"Type\":\"Outro\",\"StartTicks\":9000000000,"
+        "\"EndTicks\":9600000000},"
+        "{\"Type\":\"Intro\",\"StartTicks\":600000000,"
+        "\"EndTicks\":900000000}]}";
+    const char *bare =
+        "[{\"Type\":\"Recap\",\"StartTicks\":0,\"EndTicks\":600000000}]";
+    int tile = -1, sx = -1, sy = -1;
+    uint8_t rgba[4 * 4 * 4];
+    uint16_t dst[4];
+    int i;
+
+    pf_arena_init(&arena, mem, sizeof(mem));
+    CHECK_INT(pf_json_parse(chapters, strlen(chapters), &arena, &root), PF_OK);
+    n = jelly_parse_chapters(root, ch, PF_CHAPTER_MAX);
+    CHECK_INT(n, 3);
+    CHECK_STR(ch[1].name, "The storm");
+    CHECK_INT(pf_chapter_index_at(ch, n, 0), 0);
+    CHECK_INT(pf_chapter_index_at(ch, n, 2999999999LL), 0);
+    CHECK_INT(pf_chapter_index_at(ch, n, 3000000000LL), 1);
+    CHECK_INT(pf_chapter_index_at(ch, n, 20000000000LL), 2);
+    CHECK_INT(pf_chapter_step(ch, n, 3000000000LL, 1, 100000000LL, &target), 0);
+    CHECK_INT(target, 9000000000LL);
+    CHECK_INT(pf_chapter_step(ch, n, 9500000000LL, -1, 100000000LL, &target), 0);
+    CHECK_INT(target, 9000000000LL);
+    CHECK_INT(pf_chapter_step(ch, n, 9100000000LL, -1, 100000000LL, &target), 0);
+    CHECK_INT(target, 3000000000LL);
+    CHECK_INT(pf_chapter_step(ch, n, 100000000LL, -1, 100000000LL, &target), -1);
+    CHECK_INT(pf_chapter_step(ch, n, 9000000000LL, 1, 100000000LL, &target), -1);
+
+    pf_arena_init(&arena, mem, sizeof(mem));
+    root = NULL;
+    CHECK_INT(pf_json_parse(segments, strlen(segments), &arena, &root), PF_OK);
+    n = jelly_parse_segments(root, seg, PF_SEGMENT_MAX);
+    CHECK_INT(n, 2);
+    CHECK_INT(seg[0].type, PF_SEG_INTRO);      /* sorted by start */
+    CHECK_INT(seg[1].type, PF_SEG_OUTRO);
+    CHECK_INT(pf_segment_at(seg, n, 700000000, 0), 0);
+    CHECK_INT(pf_segment_at(seg, n, 700000000, PF_SEG_INTRO), 0);
+    CHECK_INT(pf_segment_at(seg, n, 700000000, PF_SEG_OUTRO), -1);
+    CHECK_INT(pf_segment_at(seg, n, 9100000000LL, 0), 1);
+    CHECK_INT(pf_segment_at(seg, n, 100, PF_SEG_INTRO), -1);
+    CHECK_STR(pf_segment_type_name(PF_SEG_OUTRO), "Credits");
+    CHECK_INT(pf_segment_type_from_wire("intro"), PF_SEG_INTRO);
+    CHECK_INT(pf_segment_type_from_wire("Credits"), PF_SEG_OUTRO);
+    CHECK_INT(pf_segment_type_from_wire("nonsense"), PF_SEG_UNKNOWN);
+
+    /* Older servers answered /MediaSegments with a bare array. */
+    pf_arena_init(&arena, mem, sizeof(mem));
+    root = NULL;
+    CHECK_INT(pf_json_parse(bare, strlen(bare), &arena, &root), PF_OK);
+    n = jelly_parse_segments(root, seg, PF_SEGMENT_MAX);
+    CHECK_INT(n, 1);
+    CHECK_INT(seg[0].type, PF_SEG_RECAP);
+
+    CHECK_INT(pf_trick_thumb_index(0, 10000, 48), 0);
+    CHECK_INT(pf_trick_thumb_index(100000000LL, 10000, 48), 1);
+    CHECK_INT(pf_trick_thumb_index(9900000000LL, 10000, 48), 47);
+    CHECK_INT(pf_trick_thumb_index(-5, 10000, 48), 0);
+    CHECK_INT(pf_trick_locate(5, 2, 2, 240, 128, &tile, &sx, &sy), 1);
+    CHECK_INT(tile, 1);
+    CHECK_INT(sx, 240);
+    CHECK_INT(sy, 0);
+    CHECK_INT(pf_trick_locate(6, 2, 2, 240, 128, &tile, &sx, &sy), 1);
+    CHECK_INT(tile, 1);
+    CHECK_INT(sx, 0);
+    CHECK_INT(sy, 128);
+    CHECK_INT(pf_trick_locate(0, 0, 2, 240, 128, &tile, &sx, &sy), 0);
+
+    /* A 4x4 RGBA image: a 2x2 crop scaled to 2x2 must pick the crop's
+     * colours, not the image origin. */
+    for (i = 0; i < 16; i++) {
+        rgba[i * 4 + 0] = (uint8_t)(i * 16);
+        rgba[i * 4 + 1] = (uint8_t)(255 - i * 16);
+        rgba[i * 4 + 2] = 0;
+        rgba[i * 4 + 3] = 255;
+    }
+    pf_image_scale_rect_565(rgba, 4, 4, 2, 2, 2, 2, dst, 2, 2, 0);
+    CHECK_INT(dst[0], ref_image_565(rgba + (2 * 4 + 2) * 4));
+    CHECK_INT(dst[3], ref_image_565(rgba + (3 * 4 + 3) * 4));
 }

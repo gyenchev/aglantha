@@ -4,14 +4,23 @@
 #define JELLY_SUBTITLE_H
 
 #include "base/base.h"
+#include "base/textstyle.h"
 
 #define PF_SUB_MAX_CUES 8192
+/* Per-cue vertical alignment from ASS \anN; 0 = the user's setting. */
+enum {
+    PF_SUB_ALIGN_DEFAULT = 0,
+    PF_SUB_ALIGN_BOTTOM,
+    PF_SUB_ALIGN_MIDDLE,
+    PF_SUB_ALIGN_TOP
+};
 
 typedef struct PfSubtitleCue {
     long long start_ms;
     long long end_ms;
     uint32_t  text_off;
     uint32_t  text_len;
+    uint8_t   align;
 } PfSubtitleCue;
 
 typedef struct PfSubtitle {
@@ -20,10 +29,11 @@ typedef struct PfSubtitle {
     char    *text;
     uint32_t text_len;
     uint32_t text_cap;
-    /* Optional per-byte palette index into `palette` (0 = theme color).
-     * Allocated only when the SRT text actually carries a color tag. */
+    /* Optional per-byte palette index + attribute bits
+     * (see base/textstyle.h).  Allocated only when the SRT text carries a
+     * colour, bold/italic/underline tag. */
     uint8_t *style;
-    uint16_t palette[16];
+    uint16_t palette[32];
     int      palette_count;
 } PfSubtitle;
 
@@ -36,5 +46,8 @@ PfResult pf_subtitle_parse(PfSubtitle *st, const char *data, size_t len);
  * The returned string is NUL terminated and may contain '\n' line breaks. */
 const char *pf_subtitle_active(const PfSubtitle *st, long long pos_ms,
                                int delay_ms);
+/* Vertical alignment requested by the active cue (PF_SUB_ALIGN_*). */
+int pf_subtitle_active_align(const PfSubtitle *st, long long pos_ms,
+                             int delay_ms);
 
 #endif
