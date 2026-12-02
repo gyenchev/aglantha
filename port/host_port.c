@@ -533,6 +533,9 @@ void port_set_font_smoothing(int on) { (void)on; }
 
 PfResult port_gfx_init(void)
 {
+    /* A second init (the tests start the UI more than once) must release the
+     * textures owned by the previous run, not just forget their pointers. */
+    port_gfx_shutdown();
     memset(g_tex, 0, sizeof(g_tex));
     memset(g_fb, 0, sizeof(g_fb));
     return PF_OK;
