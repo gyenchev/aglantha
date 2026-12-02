@@ -126,6 +126,71 @@ CHILDREN = {
     "se1": ["e1", "e2", "e3"],
 }
 
+# Search-only catalogue entries.  They live in the existing libraries but are
+# not part of CHILDREN, so the library-listing tests keep their small counts
+# while global search has enough hits to show grouping and a second page.
+_MOVIE_NIGHTS = [
+    ("sm1", "Night Shift"), ("sm2", "Nightfall"), ("sm3", "The Night Garden"),
+    ("sm4", "Nights in Blue"), ("sm5", "Night Runner"), ("sm6", "Night Bus"),
+    ("sm7", "Night Song"), ("sm8", "Night Market"), ("sm9", "Night Passage"),
+]
+for _i, (_sid, _name) in enumerate(_MOVIE_NIGHTS, 1):
+    ITEMS[_sid] = {
+        "Name": _name, "Type": "Movie", "MediaType": "Video",
+        "ProductionYear": 2010 + _i, "RunTimeTicks": 60000000000,
+        "OfficialRating": "PG-13", "CommunityRating": 7.0,
+        "DateCreated": "2025-01-%02dT10:00:00.0000000Z" % _i,
+        "Overview": "A search fixture for the night query.",
+        "ImageTags": {"Primary": "tag-" + _sid}, "ParentId": "lib-movies",
+    }
+
+for _sid, _name, _season in (("s2", "Night Watch", "se2"),
+                             ("s3", "Nightfall", "se3"),
+                             ("s4", "Night Court", "se4")):
+    ITEMS[_sid] = {
+        "Name": _name, "Type": "Series", "ProductionYear": 2023,
+        "OfficialRating": "TV-14", "CommunityRating": 8.0,
+        "DateCreated": "2025-02-01T10:00:00.0000000Z",
+        "Overview": "A search fixture series.",
+        "ImageTags": {"Primary": "tag-" + _sid},
+        "BackdropImageTags": ["bd-" + _sid], "ParentId": "lib-shows",
+    }
+    ITEMS[_season] = {
+        "Name": "Season 1", "Type": "Season", "SeriesId": _sid,
+        "SeriesName": _name, "ParentIndexNumber": 1, "IndexNumber": 1,
+        "IsFolder": True, "ProductionYear": 2023,
+        "DateCreated": "2025-02-01T10:00:00.0000000Z",
+        "SeriesPrimaryImageTag": "tag-" + _sid, "ParentId": _sid,
+    }
+    CHILDREN[_sid] = [_season]
+    CHILDREN[_season] = []
+
+_EPISODE_NIGHTS = [
+    ("se2", "e4", "Night Moves", 1), ("se2", "e5", "Night Shift", 2),
+    ("se2", "e6", "The Long Night", 3), ("se2", "e7", "Night Owls", 4),
+    ("se3", "e8", "Nightfall", 1), ("se3", "e9", "Night Beat", 2),
+    ("se4", "e10", "Night Watch", 1),
+]
+for _season, _eid, _name, _num in _EPISODE_NIGHTS:
+    _series = {"se2": "s2", "se3": "s3", "se4": "s4"}[_season]
+    ITEMS[_eid] = {
+        "Name": _name, "Type": "Episode", "MediaType": "Video",
+        "SeriesId": _series, "SeasonId": _season,
+        "SeriesName": ITEMS[_series]["Name"], "ParentIndexNumber": 1,
+        "IndexNumber": _num, "RunTimeTicks": 27000000000,
+        "ProductionYear": 2023, "DateCreated": "2025-03-01T10:00:00.0000000Z",
+        "Overview": "A search fixture episode.",
+        "SeriesPrimaryImageTag": "tag-" + _series, "ParentId": _season,
+    }
+    CHILDREN[_season].append(_eid)
+
+# A type the client does not support.  IncludeItemTypes keeps it out of
+# search results, and the client must never draw an empty group for it.
+ITEMS["audio-night"] = {
+    "Name": "Night Drive", "Type": "Audio", "MediaType": "Audio",
+    "ParentId": "lib-movies", "ImageTags": {"Primary": "tag-audio-night"},
+}
+
 def user_data(item_id):
     return {
         "Played": bool(STATE.played.get(item_id, False)),
@@ -411,12 +476,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == f"/Users/{uid}/Items":
             parent = qs.get("ParentId", [""])[0]
-            ids = list(CHILDREN.get(parent, []))
+            search = qs.get("SearchTerm", [""])[0].strip().lower()
+            if parent:
+                if search:
+                    ids = [i for i in ITEMS
+                           if ITEMS[i].get("ParentId") == parent]
+                else:
+                    ids = list(CHILDREN.get(parent, []))
+            elif search:
+                # No ParentId: search across every library, as the real
+                # /Users/{userId}/Items endpoint does.
+                ids = list(ITEMS.keys())
+            else:
+                ids = []
             types = qs.get("IncludeItemTypes", [""])[0]
             if types:
                 allowed = set(t.strip() for t in types.split(",") if t.strip())
                 ids = [i for i in ids if ITEMS[i]["Type"] in allowed]
-            search = qs.get("SearchTerm", [""])[0].strip().lower()
             if search:
                 ids = [i for i in ids if search in ITEMS[i]["Name"].lower()]
             filters = qs.get("Filters", [""])[0]

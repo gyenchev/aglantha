@@ -186,9 +186,10 @@ void page_home_draw(App *a)
         } else {
             ui_empty(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                      "Nothing to show yet",
-                     "Add media in Jellyfin, or press Start to refresh.");
+                     "Add media in Jellyfin, or press " UI_BTN_SQUARE " to refresh, "
+                     UI_BTN_START " to search.");
         }
-        ui_footer(t, UI_BTN_START " Refresh  " UI_BTN_SELECT " Settings");
+        ui_footer(t, UI_BTN_START " Search  " UI_BTN_SELECT " Settings");
         return;
     }
     if (p->section >= n) p->section = n - 1;
@@ -294,7 +295,8 @@ void page_home_draw(App *a)
     ui_scrollbar(t, PORT_SCREEN_W - 4, body_y, body_h, scroll, y - start_y,
                  body_h);
 
-    ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_SELECT " Settings  " UI_BTN_START " Refresh");
+    ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_START " Search  "
+                 UI_BTN_SELECT " Settings");
 }
 
 void page_home_input(App *a, PfKey key)

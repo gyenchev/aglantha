@@ -125,6 +125,19 @@ void nw_request_list(NetWorker *w, int req, const char *parent_id, int recursive
     nw_enqueue(w, &j);
 }
 
+void nw_request_search(NetWorker *w, int req, const char *query,
+                       const char *parent_id, int start, int limit)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_SEARCH, req);
+    pf_strlcpy(j.search, query ? query : "", sizeof(j.search));
+    pf_strlcpy(j.parent, parent_id ? parent_id : "", sizeof(j.parent));
+    j.start = start;
+    j.limit = limit;
+    nw_enqueue(w, &j);
+}
+
 void nw_request_detail(NetWorker *w, int req, const char *item_id)
 {
     NetJob j;

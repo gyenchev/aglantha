@@ -305,6 +305,19 @@ decode window from whatever is free. Measured on a PSP-3000 (6.61, ARK-5):
 heap peak at boot and exit when logging is on. Frame stats stay in memory for
 the diagnostics page, so an idle app does not write to the card.
 
+## Search
+
+`PAGE_SEARCH` is a browsing page with its own bounded buffer: 16 items per
+server page, grouped for display into Movies, Shows, Episodes, Collections and
+Videos. The worker uses one `NW_JOB_SEARCH` request against
+`/Users/{userId}/Items` with `Recursive=true`; an optional `ParentId` scopes it
+to the library the screen was opened from, which preserves per-library search.
+Results carry `UserData` and image tags, so rows draw posters and watched
+marks without follow-up calls. L/R replace the window with the next
+`StartIndex`; the old window stays on screen until the new one arrives. Recent
+queries are five fixed slots in `settings.txt`. The screen uses the same fixed
+arrays and request-id rules as the library list; it never allocates.
+
 ## Navigation and state
 
 A fixed page stack owns navigation. Each page has bounded lists (`HomeData` 4×16

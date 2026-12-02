@@ -395,3 +395,52 @@ void detail_cycle_sub(const ItemDetail *d, int *index, int dir)
     (void)pos;
     *index = positions[cur];
 }
+
+/* ------------------------------------------------------------- search groups */
+/* Only types the rest of the client can open get a group.  Anything else
+ * (audio, books, live TV, ...) is skipped, so it can never leave an empty
+ * heading on the search screen. */
+static const char *const search_group_names[PF_SEARCH_GROUPS] = {
+    "Movies", "Shows", "Episodes", "Collections", "Videos"
+};
+
+int item_search_group(int type)
+{
+    switch (type) {
+    case PF_ITEM_MOVIE:   return 0;
+    case PF_ITEM_SERIES:
+    case PF_ITEM_SEASON:  return 1;
+    case PF_ITEM_EPISODE: return 2;
+    case PF_ITEM_BOXSET:  return 3;
+    case PF_ITEM_VIDEO:   return 4;
+    default:              return -1;
+    }
+}
+
+const char *item_search_group_name(int group)
+{
+    if (group < 0 || group >= PF_SEARCH_GROUPS) return "";
+    return search_group_names[group];
+}
+
+int item_search_group_count(void)
+{
+    return PF_SEARCH_GROUPS;
+}
+
+int item_search_group_items(Item *items, int count)
+{
+    Item tmp[PF_SEARCH_ITEMS];
+    int n = 0, group;
+    if (!items || count <= 0) return 0;
+    if (count > PF_SEARCH_ITEMS) count = PF_SEARCH_ITEMS;
+    for (group = 0; group < PF_SEARCH_GROUPS; group++) {
+        int i;
+        for (i = 0; i < count; i++) {
+            if (item_search_group(items[i].type) != group) continue;
+            tmp[n++] = items[i];
+        }
+    }
+    for (group = 0; group < n; group++) items[group] = tmp[group];
+    return n;
+}

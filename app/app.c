@@ -37,6 +37,7 @@ static void app_poll_worker(App *a)
     app_take_home(a);
     app_take_list(a);
     app_take_bandwidth(a);
+    app_take_search(a);
     app_take_playback(a);
     app_take_subtitle(a);
     app_take_video(a);
@@ -365,6 +366,7 @@ void app_frame(App *a, const PortInput *in)
             case PAGE_DIAGNOSTICS: page_diag_draw(a); break;
             case PAGE_VPN: page_vpn_draw(a); break;
             case PAGE_CONNECT: page_connect_draw(a); break;
+            case PAGE_SEARCH: page_search_draw(a); break;
             default: break;
             }
         }

@@ -73,8 +73,27 @@ void nw_job_list(NetWorker *w, NetJob *j)
     pf_logf("list: %d items (%d total)", tmp.count, tmp.total);
 }
 
-void nw_job_detail(NetWorker *w, NetJob *j)
+void nw_job_search(NetWorker *w, NetJob *j)
 {
+    SearchData tmp;
+    char err[API_ERR_MAX] = "";
+    PfResult r = api_search(&w->api, j->search, j->parent, j->start, j->limit,
+                            &tmp, err, sizeof(err));
+    if (r != PF_OK) {
+        pf_logf("search failed: %s", err);
+        nw_post_error(w, j->req, NJ_SEARCH, err);
+        return;
+    }
+    nw_lock(w);
+    w->search = tmp;
+    w->search_req = j->req;
+    w->search_ready = 1;
+    nw_unlock(w);
+    pf_logf("search: '%s' %d items at %d (%d total)", j->search, tmp.count,
+            tmp.start, tmp.total);
+}
+
+void nw_job_detail(NetWorker *w, NetJob *j){
     ItemDetail tmp;
     char err[API_ERR_MAX] = "";
     PfResult r;

@@ -313,7 +313,8 @@ static void draw_menu(App *a, const Theme *t, Page *p)
     static const char *filter_names[PF_FILTER_COUNT] = { "All", "Unwatched", "Favourites" };
     const char **names = p->menu == 1 ? sort_names : filter_names;
     int count = p->menu == 1 ? PF_SORT_COUNT : PF_FILTER_COUNT;
-    int w = 196, h = 26 + count * 24 + 20;
+    int rows = count + (p->menu == 2 ? 1 : 0);
+    int w = 196, h = 26 + rows * 24 + 20;
     int x = PORT_SCREEN_W - w - 12;
     int y = ui_metrics()->body_y;
     int pct = ui_ease(ui_anim_pct(p->menu_at, 140));
@@ -333,6 +334,16 @@ static void draw_menu(App *a, const Theme *t, Page *p)
         }
         if (on) text_draw(x + w - 22, ry + 2, "\xE2\x9C\x93", 1,
                           i == p->menu_focus ? t->on_accent : t->good);
+    }
+    if (p->menu == 2) {
+        int ry = y + 24 + count * 24;
+        port_rect(x + 8, ry, w - 16, 1, t->panel_hi);
+        if (p->menu_focus == count) {
+            ui_round_rect(x + 4, ry + 2, w - 8, 22, 3, t->accent);
+            text_draw(x + 12, ry + 4, "Search this library", 1, t->on_accent);
+        } else {
+            text_draw(x + 12, ry + 4, "Search this library", 1, t->text);
+        }
     }
     text_draw(x + 8, y + h - 18, UI_BTN_CROSS " Apply  " UI_BTN_CIRCLE " Close", 1, t->text_faint);
 }
@@ -581,9 +592,11 @@ void page_library_draw(App *a)
         const Item *sel = &a->list.items[p->focus - p->start];
         item_subtitle(sel, sub, sizeof(sub));
         snprintf(line, sizeof(line), "%s%s%s", sel->name, sub[0] ? " · " : "", sub);
-        ui_footer2(t, line, UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  " UI_BTN_START " Search");
+        ui_footer2(t, line, UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
+                                UI_BTN_START " Search all");
     } else {
-        ui_footer2(t, "", UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  " UI_BTN_START " Search");
+        ui_footer2(t, "", UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
+                            UI_BTN_START " Search all");
     }
     if (p->menu) draw_menu(a, t, p);
 }
@@ -596,10 +609,16 @@ void page_library_input(App *a, PfKey key)
 
     if (p->menu) {
         int count = p->menu == 1 ? PF_SORT_COUNT : PF_FILTER_COUNT;
+        int rows = count + (p->menu == 2 ? 1 : 0);
         switch (key) {
         case PFK_UP: if (p->menu_focus > 0) p->menu_focus--; break;
-        case PFK_DOWN: if (p->menu_focus + 1 < count) p->menu_focus++; break;
+        case PFK_DOWN: if (p->menu_focus + 1 < rows) p->menu_focus++; break;
         case PFK_CROSS:
+            if (p->menu == 2 && p->menu_focus == count) {
+                p->menu = 0;
+                page_library_search(a);
+                break;
+            }
             if (p->menu == 1) a->cfg.sort_mode = p->menu_focus;
             else a->cfg.filter_mode = p->menu_focus;
             a->cfg.dirty = 1;

@@ -45,7 +45,8 @@ typedef enum {
     PAGE_PLAYER,
     PAGE_SETTINGS,
     PAGE_DIAGNOSTICS,
-    PAGE_VPN
+    PAGE_VPN,
+    PAGE_SEARCH
 } PageId;
 
 typedef enum {
@@ -102,6 +103,10 @@ typedef struct Page {
     uint32_t desc_at;
     int  audio_index;
     char query[64];
+    int  recent_focus;
+    int  search_scope;    /* 0 all libraries, 1 the library in scope_id */
+    char scope_id[PF_ID_MAX];
+    char scope_name[96];
     int  sub_index;
     int  vpn_tab;
     int  vpn_peer_focus;
@@ -128,6 +133,9 @@ typedef struct App {
     ListData list;
     LoadState list_state;
     int  list_req;
+    SearchData search;
+    LoadState search_state;
+    int  search_req;
     ItemDetail detail;
     LoadState detail_state;
     int  detail_req;
@@ -311,6 +319,8 @@ int      app_next_req(App *a);
 void     app_load_home(App *a);
 void     app_load_list(App *a);
 void     app_load_list_window(App *a, int start);
+void     app_load_search(App *a);
+void     app_open_search(App *a);
 void     app_load_detail(App *a);
 void     app_load_seasons(App *a, const char *series_id);
 void     app_load_episodes(App *a, const char *season_id);

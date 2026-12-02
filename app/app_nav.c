@@ -16,6 +16,7 @@ const char *app_page_name(PageId id)
     case PAGE_SETTINGS: return "settings";
     case PAGE_DIAGNOSTICS: return "diagnostics";
     case PAGE_VPN: return "vpn";
+    case PAGE_SEARCH: return "search";
     default: return "none";
     }
 }
@@ -48,6 +49,7 @@ void app_enter_page(App *a, Page *p)
     case PAGE_SETTINGS: page_settings_enter(a); break;
     case PAGE_DIAGNOSTICS: page_diag_enter(a); break;
     case PAGE_VPN: page_vpn_enter(a); break;
+    case PAGE_SEARCH: page_search_enter(a); break;
     default: break;
     }
     pf_logf("nav: %s depth=%d", app_page_name(p->id), a->depth);
@@ -120,6 +122,7 @@ void app_retry_current(App *a)
     switch (p->id) {
     case PAGE_HOME: app_load_home(a); break;
     case PAGE_LIBRARY: p->load = LOAD_IDLE; app_load_list(a); break;
+    case PAGE_SEARCH: p->load = LOAD_IDLE; app_load_search(a); break;
     case PAGE_DETAIL:
         p->load = LOAD_IDLE;
         app_load_detail(a);
@@ -172,6 +175,32 @@ void app_open_detail(App *a, const Item *item)
         app_load_episodes(a, item->id);
         app_load_play_next(a, item->id, item->type);
     }
+}
+
+/* Opens the search screen from Home or any browsing page.  A library page
+ * supplies the scope alternative (Triangle switches between all libraries
+ * and that one); the screen still starts on "all libraries". */
+void app_open_search(App *a)
+{
+    Page *src = app_page(a);
+    Page *p;
+    if (!a) return;
+    p = app_push(a, PAGE_SEARCH, "Search");
+    if (!p || p->id != PAGE_SEARCH) return;
+    if (src && src->id == PAGE_LIBRARY) {
+        pf_strlcpy(p->scope_id, src->parent_id, sizeof(p->scope_id));
+        pf_strlcpy(p->scope_name, src->title, sizeof(p->scope_name));
+    }
+    p->search_scope = 0;
+    p->focus = 0;
+    p->scroll = 0;
+    p->recent_focus = 0;
+    p->start = 0;
+    p->total = 0;
+    p->query[0] = 0;
+    a->search_state = LOAD_IDLE;
+    a->search_req = 0;
+    app_enter_page(a, p);
 }
 
 void app_open_library(App *a, const Item *view)

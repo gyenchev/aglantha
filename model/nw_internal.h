@@ -54,6 +54,7 @@
 #define NJ_PING NW_JOB_PING
 #define NJ_BROWSE NW_JOB_BROWSE
 #define NJ_BANDWIDTH NW_JOB_BANDWIDTH
+#define NJ_SEARCH NW_JOB_SEARCH
 
 typedef struct NetJob {
     int  kind;
@@ -120,6 +121,8 @@ struct NetWorker {
     HomeData home;
     int list_ready, list_req;
     ListData list;
+    int search_ready, search_req;
+    SearchData search;
     int play_next_ready;
     NwItemEvent play_next;
     int playback_ready;
@@ -214,6 +217,7 @@ int  nw_take_pending_subtitle(NetWorker *w, NetJob *out);
 void nw_job_auth(NetWorker *w, NetJob *j);
 void nw_job_home(NetWorker *w, NetJob *j);
 void nw_job_list(NetWorker *w, NetJob *j);
+void nw_job_search(NetWorker *w, NetJob *j);
 void nw_job_detail(NetWorker *w, NetJob *j);
 void nw_job_play_next(NetWorker *w, NetJob *j);
 void nw_job_playback(NetWorker *w, NetJob *j);

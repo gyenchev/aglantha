@@ -54,6 +54,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
+            case PAGE_SEARCH: page_search_input(a, dir); break;
             default: break;
             }
         } else if ((in->analog_x || in->analog_y) && p->id != PAGE_PLAYER) {
@@ -68,6 +69,7 @@ void app_input(App *a, const PortInput *in)
                 case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
                 case PAGE_VPN: page_vpn_input(a, dir); break;
                 case PAGE_CONNECT: page_connect_input(a, dir); break;
+                case PAGE_SEARCH: page_search_input(a, dir); break;
                 default: break;
                 }
             }
@@ -82,6 +84,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
+            case PAGE_SEARCH: page_search_input(a, dir); break;
             default: break;
             }
         }
@@ -110,12 +113,8 @@ void app_input(App *a, const PortInput *in)
         }
         if (k == PFK_START) {
             if (p->id == PAGE_PLAYER) { page_player_input(a, k); continue; }
-            if (p->id == PAGE_LIBRARY) {
-                page_library_search(a);
-            } else if (p->id != PAGE_CONNECT) {
-                app_toast(a, "Refreshing", 0);
-                app_retry_current(a);
-            }
+            if (p->id == PAGE_SEARCH) { page_search_input(a, k); continue; }
+            if (p->id != PAGE_CONNECT) app_open_search(a);
             continue;
         }
         if (k == PFK_CIRCLE) {
@@ -143,6 +142,7 @@ void app_input(App *a, const PortInput *in)
         case PAGE_DIAGNOSTICS: page_diag_input(a, k); break;
         case PAGE_VPN: page_vpn_input(a, k); break;
         case PAGE_CONNECT: page_connect_input(a, k); break;
+        case PAGE_SEARCH: page_search_input(a, k); break;
         default: break;
         }
     }

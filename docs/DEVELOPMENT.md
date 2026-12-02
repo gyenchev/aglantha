@@ -34,12 +34,37 @@ wait 180            # run N frames
 tap cross           # press+release for one frame
 hold right 30       # hold for N frames (repeat logic in the app applies)
 analog 60 0 20      # push the nub for N frames
+osk night           # answer the next OSK with "night" (AGLANTHA_OSK_TEXT)
 shot out.ppm
 sleep 500           # milliseconds
 quit
 ```
 
+`osk` feeds the same OSK seam the headless tests use. An empty `osk` (no text)
+makes the next keyboard return an empty string, which is how the recent-search
+screen is reached in the walkthrough.
+
 `AGLANTHA_NO_AUTOCONN=1` suppresses connection-file/env auto-setup.
+
+### Global search walkthrough
+
+`tests/ui_search_walkthrough.txt` drives the real search screen against the
+fake server and writes the screenshots under `docs/screenshots/global-search`:
+
+```sh
+mkdir -p build/sim-data build/shots
+AGLANTHA_DATA=build/sim-data python3 tests/fake_jellyfin.py --port 18103 --mode normal &
+make sim
+JELLYFIN_HOST=127.0.0.1 JELLYFIN_PORT=18103 JELLYFIN_USER=admin \
+JELLYFIN_PASSWORD=secret \
+./build/aglantha-sim --data build/sim-data \
+    --script tests/ui_search_walkthrough.txt --shot build/shots/final.ppm
+kill %1
+```
+
+The script opens search from Home, types `night` through the OSK seam, scrolls
+through the grouped hits, turns to page 2 with R, clears the query to show the
+recent searches, and then opens a library to show the scoped variant.
 
 ## Fake Jellyfin server
 

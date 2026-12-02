@@ -50,9 +50,38 @@ The client fetches a 96-item window and shows 12, 16 or 27 items at a time
 (24 in Extra small with poster titles), or 8/9/10 rows in list mode. The
 viewport scrolls inside the window and `StartIndex` advances by a window slice
 that still covers the visible rows when more items are prefetched. `SearchTerm`
-filters the current library and is sent when the user opens the search keyboard
-with Start. Series detail opens a non-recursive list of seasons; season detail
-opens episodes.
+filters the current library and is sent by the library's filter menu entry
+**Search this library**; global search is the separate endpoint below. Series
+detail opens a non-recursive list of seasons; season detail opens episodes.
+
+## Global search
+
+```
+GET /Users/{userId}/Items
+    ?Recursive=true
+    &IncludeItemTypes=Movie,Series,Season,Episode,BoxSet,Video
+    &Fields=Overview,DateCreated,PrimaryImageAspectRatio
+    &ImageTypeLimit=1&EnableImageTypes=Primary&EnableUserData=true
+    &EnableTotalRecordCount=true
+    &StartIndex=N&Limit=16
+    &SortBy=SortName&SortOrder=Ascending
+    &SearchTerm=text
+    [&ParentId={libraryId}]
+```
+
+This is the full item query, not `/Search/Hints`. Hints only return an id and
+a name, so the search screen could not draw posters, metadata or watched marks
+without one follow-up request per hit; the item query returns complete `Item`
+objects, `UserData` and total counts in one request. It also supports
+`ParentId`, which is how the old per-library search is kept: the search screen
+starts with all libraries and Triangle switches the scope to the library the
+screen was opened from.
+
+The client asks for the five supported types only and groups the returned page
+in display order (Movies, Shows, Episodes, Collections, Videos). Unsupported
+types never produce an empty group. Each page is bounded by `PF_SEARCH_ITEMS`
+(16 items); L/R request the next/previous `StartIndex` window. Recent queries
+are kept in `settings.txt` (five entries, newest first).
 
 ## Detail
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "model/settings.h"
+#include <strings.h>
 #include "base/secret.h"
 #include "base/log.h"
 #include "port/port.h"
@@ -238,6 +239,11 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("network_profile",  network_profile,   0),
     SETTINGS_TEXT("audio_lang",      audio_lang,        ""),
     SETTINGS_TEXT("sub_lang",        sub_lang,          "off"),
+    SETTINGS_TEXT("search_recent_0", recent_searches[0], ""),
+    SETTINGS_TEXT("search_recent_1", recent_searches[1], ""),
+    SETTINGS_TEXT("search_recent_2", recent_searches[2], ""),
+    SETTINGS_TEXT("search_recent_3", recent_searches[3], ""),
+    SETTINGS_TEXT("search_recent_4", recent_searches[4], ""),
     SETTINGS_INT("setup_done",       setup_done,        0)
 };
 
@@ -276,6 +282,54 @@ void settings_ensure_device_id(Settings *s)
 void settings_set_conn(Settings *s, const PfConnConfig *c)
 {
     s->conn = *c;
+    s->dirty = 1;
+}
+
+/* --------------------------------------------------------- recent searches */
+static void recent_trim(char *dst, size_t cap, const char *src)
+{
+    const char *start = src ? src : "";
+    const char *end;
+    size_t n;
+    while (*start == ' ' || *start == '\t') start++;
+    end = start + strlen(start);
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+    n = (size_t)(end - start);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, start, n);
+    dst[n] = 0;
+}
+
+int settings_recent_search_add(Settings *s, const char *query)
+{
+    char text[PF_RECENT_SEARCH_MAX];
+    int i, found = -1;
+    if (!s) return 0;
+    recent_trim(text, sizeof(text), query);
+    if (!text[0]) return 0;
+    for (i = 0; i < PF_RECENT_SEARCHES; i++) {
+        if (!s->recent_searches[i][0]) continue;
+        if (!strcasecmp(s->recent_searches[i], text)) {
+            found = i;
+            break;
+        }
+    }
+    if (found == 0) return 0;
+    if (found < 0) found = PF_RECENT_SEARCHES - 1;
+    for (i = found; i > 0; i--)
+        pf_strlcpy(s->recent_searches[i], s->recent_searches[i - 1],
+                   PF_RECENT_SEARCH_MAX);
+    pf_strlcpy(s->recent_searches[0], text, PF_RECENT_SEARCH_MAX);
+    s->dirty = 1;
+    return 1;
+}
+
+void settings_recent_search_clear(Settings *s)
+{
+    int i;
+    if (!s) return;
+    for (i = 0; i < PF_RECENT_SEARCHES; i++)
+        s->recent_searches[i][0] = 0;
     s->dirty = 1;
 }
 
