@@ -85,6 +85,34 @@ static int wait_marks(int baseline, int timeout_ms)
     return 0;
 }
 
+/* Drains queued reports and waits for the server's stop counter to stop
+ * moving, so a late stop from earlier playback cannot land between a
+ * baseline and the shutdown assertion.  Returns the settled count. */
+static int settle_stopped(App *a)
+{
+    int last;
+    int stable_ms = 0;
+    int waited = 0;
+
+    if (a->worker) nw_wait_reports(a->worker, 1000);
+    last = fake_stat("stopped", 0);
+    while (waited < 3000 && stable_ms < 200) {
+        int now;
+        app_pump(a, 1);
+        if (a->worker) nw_wait_reports(a->worker, 1000);
+        now = fake_stat("stopped", 0);
+        if (now != last) {
+            last = now;
+            stable_ms = 0;
+        } else {
+            stable_ms += 20;
+        }
+        port_sleep_ms(20);
+        waited += 20;
+    }
+    return last;
+}
+
 /* Puts the app in the state the player leaves it in while a film runs. */
 static void app_test_playing(App *a, long long ticks)
 {
@@ -817,7 +845,7 @@ static void test_app(void)
     /* Quitting while playing must reach the server before the port may end the
      * process: the PSP exit callback leaves the moment port_exit_saved() runs. */
     {
-        int stopped0 = fake_stat("stopped", 0);
+        int stopped0 = settle_stopped(&app);
 
         app_push(&app, PAGE_PLAYER, "Playback");
         app_test_playing(&app, 50LL * 10000000LL);

@@ -37,6 +37,7 @@ PfJson     *pf_json_at(const PfJson *arr, int index);
 int         pf_json_count(const PfJson *v);
 const char *pf_json_str(const PfJson *v, const char *def);
 long long   pf_json_int(const PfJson *v, long long def);
+long long   pf_json_ll(const PfJson *v, long long def);  /* alias of pf_json_int */
 double      pf_json_double(const PfJson *v, double def);
 int         pf_json_bool(const PfJson *v, int def);
 

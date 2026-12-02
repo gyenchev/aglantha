@@ -151,7 +151,9 @@ static err_t vpn_netif_output(struct netif *netif, struct pbuf *p,
     pbuf_copy_partial(p, packet, p->tot_len, 0);
     {
         int r = wg_send_ip(g_wg, packet, p->tot_len);
-        vpn_refresh_stats();
+        /* Stats are published from vpn_service()/vpn_maintenance().  Refreshing
+         * here took the snapshot mutex (and compared endpoint strings) for
+         * every outgoing packet, on the lwIP output path. */
         return r == PF_E_ARG ? ERR_RTE : (r < 0 ? ERR_IF : ERR_OK);
     }
 }

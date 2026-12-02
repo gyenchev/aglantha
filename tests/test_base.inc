@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Base-layer host tests. Included by test_main.c. */
 
+#include <limits.h>
+
 #include "base/log.h"
 #include "jelly/playback.h"
 #include "jelly/playback_cache.h"
@@ -20,6 +22,110 @@
 #include "view/font.h"
 #include "view/list.h"
 #include "view/metrics.h"
+
+/* Reference implementation: the pre-optimisation per-pixel scaling formula.
+ * Used to prove the column-map fast path is bit-identical for odd sizes. */
+static uint16_t ref_image_565(const uint8_t *p)
+{
+    return (uint16_t)(((p[0] >> 3) << 11) | ((p[1] >> 2) << 5) | (p[2] >> 3));
+}
+
+static void ref_image_scale_565(const uint8_t *rgba, int sw, int sh,
+                                uint16_t *dst, int dw, int dh, int crop,
+                                uint16_t background)
+{
+    int x, y;
+    int64_t sx_num, sy_num;
+    int64_t ox = 0, oy = 0;
+
+    if (crop) {
+        if ((int64_t)dw * sh >= (int64_t)dh * sw) {
+            sx_num = ((int64_t)sw << 16) / dw;
+            sy_num = sx_num;
+            oy = (((int64_t)sh << 16) - (int64_t)dh * sy_num) / 2;
+        } else {
+            sy_num = ((int64_t)sh << 16) / dh;
+            sx_num = sy_num;
+            ox = (((int64_t)sw << 16) - (int64_t)dw * sx_num) / 2;
+        }
+    } else {
+        int64_t scale_w = ((int64_t)dw << 16) / sw;
+        int64_t scale_h = ((int64_t)dh << 16) / sh;
+        int64_t scale = PF_MINV(scale_w, scale_h);
+        int64_t out_w = (int64_t)sw * scale >> 16;
+        int64_t out_h = (int64_t)sh * scale >> 16;
+        int dx0, dy0;
+        sx_num = ((int64_t)sw << 16) / PF_MAXV(1, (int)out_w);
+        sy_num = ((int64_t)sh << 16) / PF_MAXV(1, (int)out_h);
+        for (y = 0; y < dh; y++)
+            for (x = 0; x < dw; x++) dst[y * dw + x] = background;
+        dx0 = (int)((dw - out_w) / 2);
+        dy0 = (int)((dh - out_h) / 2);
+        for (y = 0; y < (int)out_h; y++) {
+            int sy = (int)(((int64_t)y * sh) / out_h);
+            if (sy < 0) sy = 0;
+            if (sy >= sh) sy = sh - 1;
+            for (x = 0; x < (int)out_w; x++) {
+                int sx = (int)(((int64_t)x * sw) / out_w);
+                if (sx < 0) sx = 0;
+                if (sx >= sw) sx = sw - 1;
+                dst[(y + dy0) * dw + (x + dx0)] =
+                    ref_image_565(rgba + ((size_t)sy * (size_t)sw + (size_t)sx) * 4);
+            }
+        }
+        return;
+    }
+
+    for (y = 0; y < dh; y++) {
+        int sy = (int)((oy + (int64_t)y * sy_num) >> 16);
+        if (sy < 0) sy = 0;
+        if (sy >= sh) sy = sh - 1;
+        for (x = 0; x < dw; x++) {
+            int sx = (int)((ox + (int64_t)x * sx_num) >> 16);
+            if (sx < 0) sx = 0;
+            if (sx >= sw) sx = sw - 1;
+            dst[y * dw + x] = ref_image_565(rgba + ((size_t)sy * (size_t)sw +
+                                                     (size_t)sx) * 4);
+        }
+    }
+}
+
+static void test_image_scale(void)
+{
+    static const struct { int sw, sh, dw, dh, crop; } cases[] = {
+        { 7, 5, 13, 9, 0 },       /* both axes up, odd */
+        { 5, 11, 8, 6, 0 },       /* mixed up/down */
+        { 17, 3, 4, 19, 0 },      /* extreme aspect */
+        { 3, 3, 1, 1, 0 },
+        { 128, 192, 128, 192, 0 },/* poster size, 1:1 */
+        { 479, 257, 480, 256, 0 },/* backdrop, odd source */
+        { 700, 3, 700, 5, 0 },    /* out_w > map bound: fallback path */
+        { 13, 9, 7, 5, 1 },       /* crop path unchanged */
+        { 480, 256, 128, 192, 1 },
+    };
+    size_t i;
+    for (i = 0; i < PF_ARRAY_LEN(cases); i++) {
+        int sw = cases[i].sw, sh = cases[i].sh;
+        int dw = cases[i].dw, dh = cases[i].dh, crop = cases[i].crop;
+        size_t sn = (size_t)sw * (size_t)sh * 4;
+        size_t dn = (size_t)dw * (size_t)dh;
+        uint8_t *src = (uint8_t *)malloc(sn);
+        uint16_t *got = (uint16_t *)malloc(dn * sizeof(*got));
+        uint16_t *want = (uint16_t *)malloc(dn * sizeof(*want));
+        if (!src || !got || !want) {
+            CHECK(0);
+        } else {
+            size_t k;
+            for (k = 0; k < sn; k++) src[k] = (uint8_t)(k * 37u + 11u);
+            pf_image_scale_565(src, sw, sh, got, dw, dh, crop, 0xBEEF);
+            ref_image_scale_565(src, sw, sh, want, dw, dh, crop, 0xBEEF);
+            CHECK(memcmp(got, want, dn * sizeof(*got)) == 0);
+        }
+        free(src);
+        free(got);
+        free(want);
+    }
+}
 
 static void test_util(void)
 {
@@ -125,6 +231,7 @@ static void test_util(void)
                   2 * text_wrap_line_height(1));
     }
 
+    test_image_scale();
 }
 
 static void test_log(void)
@@ -820,6 +927,84 @@ static void test_json(void)
         pf_arena_init(&ua, umem, sizeof(umem));
         CHECK(pf_json_parse(uni, strlen(uni), &ua, &root) == PF_OK);
         CHECK_INT((long long)strlen(pf_json_str(root, "")), 4);
+    }
+
+    /* Integer fast path: around 2^31 and 2^53, plus negatives.  2^53+1 rounds
+     * to the nearest even double, exactly as strtod did before. */
+    {
+        static const struct { const char *text; long long want; } ints[] = {
+            { "0", 0 },
+            { "-0", 0 },
+            { "2147483647", 2147483647LL },
+            { "2147483648", 2147483648LL },
+            { "-2147483648", -2147483648LL },
+            { "-2147483649", -2147483649LL },
+            { "9007199254740992", 9007199254740992LL },
+            { "-9007199254740992", -9007199254740992LL },
+            { "9007199254740993", 9007199254740992LL },
+        };
+        size_t i;
+        for (i = 0; i < PF_ARRAY_LEN(ints); i++) {
+            CHECK_INT(pf_json_parse(ints[i].text, strlen(ints[i].text), &a, &root),
+                      PF_OK);
+            CHECK_INT(pf_json_int(root, -1), ints[i].want);
+            CHECK_INT(pf_json_ll(root, -1), ints[i].want);
+        }
+    }
+
+    /* Fractions and exponents take the strtod fallback. */
+    {
+        static const struct { const char *text; double want; } dbl[] = {
+            { "1.5", 1.5 },
+            { "-1.5", -1.5 },
+            { "1e3", 1000.0 },
+            { "1E+3", 1000.0 },
+            { "2.5e-2", 0.025 },
+            { "-0.0", 0.0 },
+        };
+        size_t i;
+        for (i = 0; i < PF_ARRAY_LEN(dbl); i++) {
+            CHECK_INT(pf_json_parse(dbl[i].text, strlen(dbl[i].text), &a, &root),
+                      PF_OK);
+            CHECK(pf_json_double(root, 0.0) == dbl[i].want);
+        }
+    }
+
+    /* Out-of-range doubles clamp instead of hitting undefined integer casts. */
+    {
+        CHECK_INT(pf_json_parse("1e999", 5, &a, &root), PF_OK);
+        CHECK(pf_json_double(root, 0.0) > 1.0e308);
+        CHECK_INT(pf_json_int(root, 0), LLONG_MAX);
+        CHECK_INT(pf_json_ll(root, 0), LLONG_MAX);
+        CHECK_INT(pf_json_parse("-1e999", 6, &a, &root), PF_OK);
+        CHECK(pf_json_double(root, 0.0) < -1.0e308);
+        CHECK_INT(pf_json_int(root, 0), LLONG_MIN);
+    }
+
+    /* A 100-digit integer is far past the fast path but must still parse. */
+    {
+        char digits[101];
+        double v;
+        int i;
+        for (i = 0; i < 100; i++) digits[i] = (i == 0) ? '1' : '0';
+        digits[100] = 0;
+        CHECK_INT(pf_json_parse(digits, 100, &a, &root), PF_OK);
+        v = pf_json_double(root, 0.0);
+        CHECK(v >= 1.0e99 && v <= 1.01e99);
+        CHECK_INT(pf_json_int(root, 0), LLONG_MAX);
+    }
+
+    /* Grammar is strict JSON: no leading '+', no leading zeros, no bare '-',
+     * no inf/nan, no dangling decimal point or exponent. */
+    {
+        static const char *bad[] = {
+            "+1", "01", "-", "1.", ".5", "1e", "1e+", "-inf", "inf", "nan",
+            "--1", "1+2"
+        };
+        size_t i;
+        for (i = 0; i < PF_ARRAY_LEN(bad); i++)
+            CHECK_INT(pf_json_parse(bad[i], strlen(bad[i]), &a, &root),
+                      PF_E_PARSE);
     }
 }
 

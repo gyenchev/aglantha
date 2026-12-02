@@ -7,6 +7,10 @@ static uint16_t rgba565(const uint8_t *p)
     return port_image_rgb565(p[0], p[1], p[2]);
 }
 
+/* Widest destination the UI ever scales to is the 512px backdrop texture.
+ * Larger requests fall back to the per-pixel division. */
+#define PF_IMAGE_SX_MAP_MAX 512
+
 void pf_image_scale_565(const uint8_t *rgba, int sw, int sh,
                         uint16_t *dst, int dw, int dh, int crop,
                         uint16_t background)
@@ -43,16 +47,39 @@ void pf_image_scale_565(const uint8_t *rgba, int sw, int sh,
         {
             int dx0 = (int)((dw - out_w) / 2);
             int dy0 = (int)((dh - out_h) / 2);
-            for (y = 0; y < (int)out_h; y++) {
-                int sy = (int)(((int64_t)y * sh) / out_h);
-                if (sy < 0) sy = 0;
-                if (sy >= sh) sy = sh - 1;
+            if (out_w <= PF_IMAGE_SX_MAP_MAX) {
+                int sx_map[PF_IMAGE_SX_MAP_MAX];
+                /* Division is soft-float on the PSP: build the column map once
+                 * and reuse it for every row (posters/backdrops). */
                 for (x = 0; x < (int)out_w; x++) {
                     int sx = (int)(((int64_t)x * sw) / out_w);
                     if (sx < 0) sx = 0;
                     if (sx >= sw) sx = sw - 1;
-                    dst[(y + dy0) * dw + (x + dx0)] =
-                        rgba565(rgba + ((size_t)sy * sw + sx) * 4);
+                    sx_map[x] = sx;
+                }
+                for (y = 0; y < (int)out_h; y++) {
+                    int sy = (int)(((int64_t)y * sh) / out_h);
+                    if (sy < 0) sy = 0;
+                    if (sy >= sh) sy = sh - 1;
+                    for (x = 0; x < (int)out_w; x++) {
+                        dst[(y + dy0) * dw + (x + dx0)] =
+                            rgba565(rgba + ((size_t)sy * (size_t)sw +
+                                            (size_t)sx_map[x]) * 4);
+                    }
+                }
+            } else {
+                for (y = 0; y < (int)out_h; y++) {
+                    int sy = (int)(((int64_t)y * sh) / out_h);
+                    if (sy < 0) sy = 0;
+                    if (sy >= sh) sy = sh - 1;
+                    for (x = 0; x < (int)out_w; x++) {
+                        int sx = (int)(((int64_t)x * sw) / out_w);
+                        if (sx < 0) sx = 0;
+                        if (sx >= sw) sx = sw - 1;
+                        dst[(y + dy0) * dw + (x + dx0)] =
+                            rgba565(rgba + ((size_t)sy * (size_t)sw +
+                                            (size_t)sx) * 4);
+                    }
                 }
             }
         }
@@ -67,7 +94,8 @@ void pf_image_scale_565(const uint8_t *rgba, int sw, int sh,
             int sx = (int)((ox + (int64_t)x * sx_num) >> 16);
             if (sx < 0) sx = 0;
             if (sx >= sw) sx = sw - 1;
-            dst[y * dw + x] = rgba565(rgba + ((size_t)sy * sw + sx) * 4);
+            dst[y * dw + x] = rgba565(rgba + ((size_t)sy * (size_t)sw +
+                                              (size_t)sx) * 4);
         }
     }
 }
