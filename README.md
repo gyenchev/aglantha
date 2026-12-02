@@ -31,7 +31,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **26 groups, 2550 checks, 0 failures**.
+`make test` reports **36 groups, 3160 checks, 0 failures**.
 
 ## Install
 
@@ -87,6 +87,7 @@ the commit and publishes the release with both attached.
 |---|---|
 | [`docs/USAGE.md`](docs/USAGE.md) | controls, connection file, on-card files, credentials |
 | [`docs/WIREGUARD.md`](docs/WIREGUARD.md) | VPN setup, keys, network profile |
+| [`docs/UPDATE.md`](docs/UPDATE.md) | update manifest, download, install limits |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | layers, threads, UI metrics, memory |
 | [`docs/PLAYBACK.md`](docs/PLAYBACK.md) | stream pipeline, buffering, subtitles, OSD |
 | [`docs/API.md`](docs/API.md) | Jellyfin endpoints and device profile |
@@ -97,6 +98,9 @@ the commit and publishes the release with both attached.
 ## Known limitations
 
 - HTTP only, no TLS; use a trusted LAN or a proxy you understand.
+- The in-app update check reads a plain-HTTP manifest, not GitHub's HTTPS
+  releases API. It downloads `EBOOT.PBP.new`/`aglantha-psp.zip` but cannot
+  replace or relaunch the running EBOOT; see [`docs/UPDATE.md`](docs/UPDATE.md).
 - The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
   must transcode other sources.

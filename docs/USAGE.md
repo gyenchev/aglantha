@@ -15,6 +15,10 @@ settings.txt          preferences only (no password or session token)
 settings.txt.secrets  sealed password/token, decryptable only on this PSP
 jellyfin.txt          optional connection seed (see below)
 wireguard.conf        optional WireGuard config (see WIREGUARD.md)
+update.txt            optional plain-HTTP update manifest (see UPDATE.md)
+aglantha-support.txt  support bundle written by Diagnostics -> Export
+EBOOT.PBP.new         downloaded update; the running EBOOT is not replaced
+aglantha-psp.zip      downloaded release zip, if the manifest points at one
 aglantha.log            only while logging is enabled in Settings
 capture.flag          development aid: dump capture.ppm after ~900 frames
 cache/posters.pak     poster cache (one file, 4–128 MB, 2048 entries)
@@ -58,6 +62,8 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season |
 | Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, volume boost, buffer/cache, seek repeat, playback info and Apply & restart. Square: subtitles on/off. Circle: close the panel, then the deck, then leave the player |
 | Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open. Circle: back |
+| Update | Square: check again. Up/down: scroll release notes. Cross: download the newer build (asks first). Circle: back |
+| Diagnostics | Up/down: scroll. Square: save a support bundle (asks first). Triangle: VPN. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
 The analog nub works with a dead zone and repeat; the D-pad always works.
@@ -94,6 +100,26 @@ beside it and begins from the beginning. Movies and episodes show the same pair:
 **Resume** is the default, **Start over** ignores the saved position. Start over
 only appears while there is a position to skip, and the selection stays on
 Resume.
+
+## Update check
+
+Settings → System → **Software update** compares the installed version with a
+plain-HTTP manifest (`update.txt` next to the EBOOT, or the `update_url`
+setting). A newer build shows its release notes and downloads to
+`EBOOT.PBP.new` or `aglantha-psp.zip`; the running EBOOT is never replaced.
+GitHub's releases API is HTTPS-only and cannot be used until TLS (ACC-1) exists.
+See [`UPDATE.md`](UPDATE.md) for the manifest format and install steps.
+
+## Support bundle
+
+Settings → System → **Export support bundle**, or Square on the Diagnostics
+page, writes `aglantha-support.txt` next to the EBOOT. It contains the app and
+server versions, platform and build information, the random install device id
+(not the WLAN MAC), free/largest RAM, heap peak, frame statistics, network and
+VPN state, poster/playback cache sizes and the selected preferences. Passwords,
+the session token, the MAC and authenticated URLs are never written. The log
+tail is attached only when logging is enabled. The file is written by the
+network worker, so the UI keeps running while the card is busy.
 
 ## Credentials
 

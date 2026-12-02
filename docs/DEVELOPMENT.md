@@ -55,8 +55,14 @@ Endpoints are the ones in `docs/API.md`. Test-only controls:
 - `GET /__redirect` — 302 to `/System/Info/Public`
 - `GET /__shutdown` — stop the server
 - `POST /__reset` — reset marks/state
+- `GET /update.txt`, `/update-current.txt`, `/update-relative.txt`,
+  `/update-https.txt`, `/update-bad.txt` — update manifests for the UI-7 tests
+- `GET /aglantha/EBOOT.PBP`, `/aglantha/aglantha-psp.zip` — small download
+  payloads; they are not real builds
 
-Start it with `--mode html` to simulate a non-Jellyfin HTTP server.
+Start it with `--mode html` to simulate a non-Jellyfin HTTP server. Point the
+simulator's update check at it with
+`AGLANTHA_UPDATE_URL=http://127.0.0.1:<port>/update.txt`.
 
 Tests pick a per-process port automatically; set `AGLANTHA_FAKE_PORT` to override.
 

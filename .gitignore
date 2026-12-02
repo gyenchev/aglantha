@@ -18,6 +18,8 @@ cache/
 !psp/icon0.png
 !psp/pic1.png
 !third_party/assets/*.png
+# documentation screenshots are checked in
+!docs/screenshots/**/*.png
 
 # build output
 build/

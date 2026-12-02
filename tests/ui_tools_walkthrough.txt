@@ -1,0 +1,50 @@
+# Host simulator walkthrough for UI-7 (update) and UI-15 (support bundle).
+# Run against tests/fake_jellyfin.py with AGLANTHA_UPDATE_URL pointing at
+# /update.txt, then convert the PPM captures with sips.
+wait 600
+tap select
+wait 60
+tap r
+tap r
+tap r
+tap r
+wait 60
+shot build/shots/system-settings.ppm
+# System rows: theme, ui size, font, cpu, logging, cache, clear cache,
+# export bundle, software update, update source, diagnostics, quit.
+tap down
+tap down
+tap down
+tap down
+tap down
+tap down
+tap down
+tap down
+wait 30
+shot build/shots/software-update-row.ppm
+tap cross
+wait 300
+shot build/shots/update-available.ppm
+tap cross
+wait 10
+shot build/shots/update-confirm.ppm
+tap cross
+wait 300
+shot build/shots/update-downloaded.ppm
+tap circle
+wait 30
+# Focus stayed on "Software update"; move down to Diagnostics and open it.
+tap down
+tap down
+wait 20
+tap cross
+wait 180
+shot build/shots/diagnostics-page.ppm
+tap square
+wait 10
+shot build/shots/diagnostics-confirm.ppm
+tap cross
+wait 180
+shot build/shots/diagnostics-exported.ppm
+wait 120
+quit

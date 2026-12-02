@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-26 test groups, 2550 checks, 0 failures
+36 test groups, 3160 checks, 0 failures
 ```
 
 Covered:
@@ -39,6 +39,12 @@ Covered:
   navigation and track popups, theme change + restart, token reuse, OSK seam,
   suspend/resume, slow-server responsiveness, zero steady-state allocations,
   server loss + reconnect + re-auth
+- update: version ordering, manifest parsing (comments, repeated notes, size,
+  relative and HTTPS URLs, malformed files), worker check against the fake
+  server, `EBOOT.PBP.new`/zip downloads, short-download deletion, local
+  `update.txt`
+- support bundle: content fields, settings whitelist, credential/MAC/URL
+  redaction, log tail only when logging is on, truncation marker
 
 Integration against the real server is read-only (auth, home, list, detail).
 Marks are exercised against the fake server.
