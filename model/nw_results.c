@@ -71,6 +71,59 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     nw_unlock(w);
 }
 
+int nw_take_update(NetWorker *w, NwUpdateEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->update_ready) {
+        *out = w->update;
+        w->update_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_download(NetWorker *w, NwDownloadEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->download_ready) {
+        *out = w->download;
+        w->download_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+int nw_take_diag(NetWorker *w, NwDiagEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->diag_ready) {
+        *out = w->diag;
+        w->diag_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
+void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+                        unsigned long *total)
+{
+    if (!w) return;
+    nw_lock(w);
+    if (active) *active = w->update_active;
+    if (bytes) *bytes = w->update_bytes;
+    if (total) *total = w->update_total;
+    nw_unlock(w);
+}
+
 int nw_take_vpn_test(NetWorker *w, NwVpnTestEvent *out)
 {
     int got = 0;
@@ -124,6 +177,21 @@ void nw_post_mark(NetWorker *w, int req, const char *id, int favorite, int value
     } else {
         w->mark_count++;
     }
+    nw_unlock(w);
+}
+
+void nw_post_diag(NetWorker *w, int req, int ok, const char *path,
+                  const char *err)
+{
+    NwDiagEvent *e;
+    nw_lock(w);
+    e = &w->diag;
+    memset(e, 0, sizeof(*e));
+    e->req = req;
+    e->ok = ok;
+    pf_strlcpy(e->path, path ? path : "", sizeof(e->path));
+    pf_strlcpy(e->err, err ? err : "", sizeof(e->err));
+    w->diag_ready = 1;
     nw_unlock(w);
 }
 

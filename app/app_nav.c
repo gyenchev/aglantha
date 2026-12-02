@@ -16,6 +16,7 @@ const char *app_page_name(PageId id)
     case PAGE_SETTINGS: return "settings";
     case PAGE_DIAGNOSTICS: return "diagnostics";
     case PAGE_VPN: return "vpn";
+    case PAGE_UPDATE: return "update";
     default: return "none";
     }
 }
@@ -48,6 +49,7 @@ void app_enter_page(App *a, Page *p)
     case PAGE_SETTINGS: page_settings_enter(a); break;
     case PAGE_DIAGNOSTICS: page_diag_enter(a); break;
     case PAGE_VPN: page_vpn_enter(a); break;
+    case PAGE_UPDATE: page_update_enter(a); break;
     default: break;
     }
     pf_logf("nav: %s depth=%d", app_page_name(p->id), a->depth);

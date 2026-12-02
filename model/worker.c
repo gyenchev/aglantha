@@ -59,6 +59,7 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
                sizeof(w->api.session.device_id));
     w->buffer_mode = s->video_buffer;
     w->cache_mb = s->video_cache_mb;
+    pf_strlcpy(w->update_url, s->update_url, sizeof(w->update_url));
     w->api.on_auth = nw_auth_cb;
     w->api.on_auth_ud = w;
     if (!w->api.session.device_id[0])
@@ -68,7 +69,9 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
 
 static void process(NetWorker *w, NetJob *j)
 {
-    if (j->kind != NJ_CLEAR_CACHE) {
+    /* A local manifest and the support bundle need no network or tunnel. */
+    int offline_ok = j->kind == NJ_DIAG || j->kind == NJ_UPDATE_CHECK;
+    if (j->kind != NJ_CLEAR_CACHE && !offline_ok) {
         char verr[160] = "";
         if (nw_vpn_sync(w, verr, sizeof(verr)) != 0) {
             nw_post_error(w, j->req, j->kind, verr);
@@ -87,7 +90,7 @@ static void process(NetWorker *w, NetJob *j)
         return;
     }
     if (j->kind != NJ_CLEAR_CACHE && j->kind != NJ_IMAGE &&
-        j->kind != NJ_REPORT && j->kind != NJ_PING) {
+        j->kind != NJ_REPORT && j->kind != NJ_PING && !offline_ok) {
         PfResult nr = port_net_ensure(30000);
         if (nr != PF_OK) {
             const char *msg = nr == PF_E_TIMEOUT
@@ -109,6 +112,9 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_PING: nw_job_ping(w); break;
     case NJ_VPN_TEST: nw_job_vpn_test(w, j); break;
     case NJ_BROWSE: nw_job_browse(w); break;
+    case NJ_UPDATE_CHECK: nw_job_update_check(w, j); break;
+    case NJ_UPDATE_DOWNLOAD: nw_job_update_download(w, j); break;
+    case NJ_DIAG: nw_job_diag_export(w, j); break;
     case NJ_IMAGE: nw_job_image(w, j); break;
     case NJ_MARK_PLAYED:
     case NJ_MARK_FAV: nw_job_mark(w, j); break;
@@ -283,6 +289,7 @@ void nw_stop(NetWorker *w)
     port_mutex_destroy(w->lock);
     port_sema_destroy(w->wake);
     if (w->subtitle_ready) pf_mem_free((void *)w->subtitle.data);
+    pf_mem_free(w->diag_text);
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);

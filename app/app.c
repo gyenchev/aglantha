@@ -41,6 +41,8 @@ static void app_poll_worker(App *a)
     app_take_video(a);
     app_take_play_next(a);
     app_take_detail(a);
+    app_take_update(a);
+    app_take_diag(a);
 }
 
 /* Joins a data-dir file name.  A result that does not fit is dropped (dst
@@ -90,6 +92,13 @@ PfResult app_init(App *a, const char *data_dir)
                                 a->data_dir, "wireguard.conf"))
             paths_ok = 0;
     }
+    {
+        /* Host builds and the simulator need a way to point the update check
+         * at the fake server without editing settings.txt. */
+        const char *upd = getenv("AGLANTHA_UPDATE_URL");
+        if (upd && *upd)
+            pf_strlcpy(a->cfg.update_url, upd, sizeof(a->cfg.update_url));
+    }
     if (!app_join_path(path, sizeof(path), a->data_dir, "aglantha.log"))
         paths_ok = 0;
     pf_log_init(path, a->cfg.logging);
@@ -130,6 +139,7 @@ PfResult app_init(App *a, const char *data_dir)
     a->last_net_poll = port_now_ms();
     a->last_ping_ms = port_now_ms();
     a->fps_start_ms = port_now_ms();
+    a->started_ms = port_now_ms();
     a->run = 1;
 
     if (!had_settings && !a->cfg.conn.host[0] && !getenv("AGLANTHA_NO_AUTOCONN")) {
@@ -363,6 +373,7 @@ void app_frame(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_draw(a); break;
             case PAGE_DIAGNOSTICS: page_diag_draw(a); break;
             case PAGE_VPN: page_vpn_draw(a); break;
+            case PAGE_UPDATE: page_update_draw(a); break;
             case PAGE_CONNECT: page_connect_draw(a); break;
             default: break;
             }

@@ -38,6 +38,10 @@ void page_diag_enter(App *a);
 void page_diag_draw(App *a);
 void page_diag_input(App *a, PfKey key);
 
+void page_update_enter(App *a);
+void page_update_draw(App *a);
+void page_update_input(App *a, PfKey key);
+
 void page_vpn_enter(App *a);
 void page_vpn_draw(App *a);
 void page_vpn_input(App *a, PfKey key);

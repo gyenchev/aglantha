@@ -271,6 +271,26 @@ void app_handle_error(App *a, const NwError *e)
             pf_strlcpy(p->err, e->msg, sizeof(p->err));
         }
         break;
+    case NW_JOB_UPDATE_CHECK:
+        if (e->req == a->update_req) {
+            a->update_state = ERROR;
+            pf_strlcpy(a->update_err, e->msg, sizeof(a->update_err));
+            app_toast(a, e->msg, 1);
+        }
+        break;
+    case NW_JOB_UPDATE_DOWNLOAD:
+        if (e->req == a->update_dl_req) {
+            a->update_dl_state = 3;
+            pf_strlcpy(a->update_err, e->msg, sizeof(a->update_err));
+            app_toast(a, e->msg, 1);
+        }
+        break;
+    case NW_JOB_DIAG_EXPORT:
+        if (e->req == a->diag_req) {
+            a->diag_exporting = 0;
+            app_toast(a, e->msg, 1);
+        }
+        break;
     case NW_JOB_AUTH:
         if (e->req == a->auth_req) {
             a->auth_state = ERROR;

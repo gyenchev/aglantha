@@ -284,10 +284,69 @@ static PfResult read_chunked_lines(int fd, uint32_t deadline, LineSink *s)
     }
 }
 
+/* ------------------------------------------------ streaming binary body */
+typedef struct DataSink {
+    PfHttpDataFn fn;
+    void        *ctx;
+    int          stopped;
+} DataSink;
+
+/* Reads `want` bytes when have_len is set, otherwise until the peer closes.
+ * The 8 KB scratch buffer lives on the worker stack, not the heap. */
+static PfResult read_data_feed(int fd, unsigned long want, int have_len,
+                               uint32_t deadline, DataSink *s)
+{
+    unsigned long done = 0;
+    for (;;) {
+        uint8_t tmp[IO_CHUNK];
+        size_t chunk = sizeof(tmp);
+        int n;
+        if (s->stopped) return PF_OK;
+        if (have_len) {
+            if (done >= want) return PF_OK;
+            chunk = (size_t)PF_MINV(want - done, (unsigned long)sizeof(tmp));
+        }
+        if (deadline_passed(deadline)) return PF_E_TIMEOUT;
+        n = pf_net_recv(fd, tmp, chunk, recv_timeout_ms());
+        if (n == PF_E_TIMEOUT) return have_len ? PF_E_TIMEOUT : PF_OK;
+        if (n == 0) return have_len ? PF_E_NET : PF_OK;
+        if (n < 0) return PF_E_NET;
+        done += (unsigned long)n;
+        if (!s->fn(s->ctx, tmp, (size_t)n)) {
+            s->stopped = 1;
+            return PF_OK;
+        }
+    }
+}
+
+static PfResult read_chunked_data(int fd, uint32_t deadline, DataSink *s)
+{
+    for (;;) {
+        char line[64];
+        unsigned long size = 0;
+        PfResult r = read_chunk_frame(fd, deadline, line, sizeof(line), &size);
+        if (r != PF_OK) return r;
+        if (size == 0) return PF_OK;
+        r = read_data_feed(fd, size, 1, deadline, s);
+        if (r != PF_OK) return r;
+        if (s->stopped) return PF_OK;
+        {
+            char crlf[2];
+            int rr = pf_net_recv(fd, crlf, 1, recv_timeout_ms());
+            if (rr <= 0) return PF_E_NET;
+            if (crlf[0] == '\r') {
+                rr = pf_net_recv(fd, crlf + 1, 1, recv_timeout_ms());
+                if (rr <= 0) return PF_E_NET;
+            }
+        }
+    }
+}
+
 static PfResult http_once(const PfConnConfig *conn, const char *method, const char *path,
                           const char *extra_headers, const void *body, size_t body_len,
                           uint8_t *out, size_t cap, int prefix,
                           PfHttpLineFn line_fn, void *line_ctx,
+                          PfHttpDataFn data_fn, void *data_ctx,
                           PfHttpResult *res,
                           char *err, size_t errcap, int depth)
 {
@@ -455,8 +514,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         }
         return http_once(&next, next_method, next_path, next_headers,
                          next_body, next_body_len,
-                         out, cap, prefix, line_fn, line_ctx, res, err, errcap,
-                         depth + 1);
+                         out, cap, prefix, line_fn, line_ctx,
+                         data_fn, data_ctx, res, err, errcap, depth + 1);
     }
 
     /* Body. */
@@ -502,6 +561,37 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 status = read_lines_feed(fd, (size_t)want, 0, deadline, &sink);
             else
                 status = read_lines_feed(fd, 0, 1, deadline, &sink);
+            pf_net_close(fd);
+            if (status != PF_OK) {
+                snprintf(err, errcap, "%s", pf_result_str(status));
+                return status;
+            }
+            return PF_OK;
+        }
+
+        if (data_fn) {
+            DataSink sink;
+            if (res->status >= 400) {
+                pf_net_close(fd);
+                snprintf(err, errcap, "server: %d %s", res->status,
+                         pf_http_status_text(res->status));
+                return PF_E_HTTP;
+            }
+            if (res->status < 200 || res->status >= 400) {
+                pf_net_close(fd);
+                snprintf(err, errcap, "unexpected HTTP status %d",
+                         res->status);
+                return PF_E_HTTP;
+            }
+            memset(&sink, 0, sizeof(sink));
+            sink.fn = data_fn;
+            sink.ctx = data_ctx;
+            if (chunked) {
+                status = read_chunked_data(fd, deadline, &sink);
+            } else {
+                status = read_data_feed(fd, want, have_len, deadline, &sink);
+                if (sink.stopped) res->truncated = 1;
+            }
             pf_net_close(fd);
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
@@ -595,7 +685,8 @@ PfResult pf_http_request_prefix(const PfConnConfig *conn,
     if (!err) { err = local_err; errcap = sizeof(local_err); }
     if (errcap) err[0] = 0;
     return http_once(conn, method, path, extra_headers, body, body_len,
-                     out, cap, prefix, NULL, NULL, result, err, errcap, 0);
+                     out, cap, prefix, NULL, NULL, NULL, NULL, result, err,
+                     errcap, 0);
 }
 
 PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
@@ -614,5 +705,24 @@ PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
         return PF_E_ARG;
     }
     return http_once(conn, "GET", path, extra_headers, NULL, 0,
-                     NULL, 0, 0, fn, ctx, result, err, errcap, 0);
+                     NULL, 0, 0, fn, ctx, NULL, NULL, result, err, errcap, 0);
+}
+
+PfResult pf_http_get_stream(const PfConnConfig *conn, const char *path,
+                            const char *extra_headers,
+                            PfHttpDataFn fn, void *ctx,
+                            PfHttpResult *result,
+                            char *err, size_t errcap)
+{
+    char local_err[160];
+    PfHttpResult local_result;
+    if (!err) { err = local_err; errcap = sizeof(local_err); }
+    if (errcap) err[0] = 0;
+    if (!result) result = &local_result;
+    if (!fn) {
+        if (errcap) snprintf(err, errcap, "no body handler");
+        return PF_E_ARG;
+    }
+    return http_once(conn, "GET", path, extra_headers, NULL, 0,
+                     NULL, 0, 0, NULL, NULL, fn, ctx, result, err, errcap, 0);
 }

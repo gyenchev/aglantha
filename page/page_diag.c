@@ -101,7 +101,7 @@ void page_diag_draw(App *a)
         }
     }
     ui_footer2(t, UI_BTN_UP UI_BTN_DOWN " Scroll  " UI_BTN_TRIANGLE " VPN  "
-               UI_BTN_SQUARE " Clear cache", UI_BTN_CIRCLE " Back");
+               UI_BTN_SQUARE " Export", UI_BTN_CIRCLE " Back");
 }
 
 void page_diag_input(App *a, PfKey key)
@@ -109,8 +109,9 @@ void page_diag_input(App *a, PfKey key)
     if (key == PFK_UP) a->diag_scroll--;
     else if (key == PFK_DOWN) a->diag_scroll++;
     else if (key == PFK_SQUARE) {
-        if (a->worker) nw_request_clear_cache(a->worker);
-        app_toast(a, "Poster cache cleared", 0);
+        app_confirm_request(a, APP_CONFIRM_DIAG, "Support bundle",
+                            "Save diagnostics to aglantha-support.txt on the "
+                            "Memory Stick?");
     } else if (key == PFK_TRIANGLE) {
         Page *vp = app_push(a, PAGE_VPN, "VPN");
         app_enter_page(a, vp);

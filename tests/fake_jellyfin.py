@@ -26,6 +26,11 @@ BACKDROP = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgY
 
 SERVER_NAME = "Test Jellyfin"
 SERVER_VERSION = "10.9.9"
+
+# Update fixtures: a plain-HTTP manifest plus the two files a release ships.
+# The app never replaces the running EBOOT; these only exercise the download.
+UPDATE_PAYLOAD = b"AGLANTHA-PSP-EBOOT\n" + b"E" * 4000
+UPDATE_ZIP = b"PK\x03\x04" + b"Z" * 2000
 SUBTITLE = (b"1\n"
             b"00:00:01,000 --> 00:00:03,000\n"
             b"Hello from the server\n"
@@ -315,6 +320,44 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/__shutdown":
             self.send_json({"bye": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        # --- update manifest fixtures (plain HTTP, no auth) ---
+        if path in ("/update.txt", "/update-current.txt"):
+            version = "1.4.1" if path == "/update.txt" else "1.4.0"
+            body = ("# Aglantha test update manifest\n"
+                    "version=%s\n"
+                    "url=http://127.0.0.1:%d/aglantha/EBOOT.PBP\n"
+                    "size=%d\n"
+                    "notes=Fixed subtitle centring and poster-cache compaction.\n"
+                    "notes=Adds update check and diagnostics export.\n"
+                    % (version, self.server.server_port,
+                       len(UPDATE_PAYLOAD))).encode()
+            self.send_bytes(body, "text/plain")
+            return
+        if path == "/update-relative.txt":
+            body = ("version=1.4.1\n"
+                    "url=/aglantha/aglantha-psp.zip\n"
+                    "size=%d\n"
+                    "notes=Relative download URL.\n"
+                    % len(UPDATE_ZIP)).encode()
+            self.send_bytes(body, "text/plain")
+            return
+        if path == "/update-https.txt":
+            body = ("version=1.4.1\n"
+                    "url=https://127.0.0.1/aglantha/EBOOT.PBP\n"
+                    "notes=HTTPS is not available.\n").encode()
+            self.send_bytes(body, "text/plain")
+            return
+        if path == "/update-bad.txt":
+            self.send_bytes(b"version=1.4.1\nnotes=no download url\n",
+                            "text/plain")
+            return
+        if path == "/aglantha/EBOOT.PBP":
+            self.send_bytes(UPDATE_PAYLOAD, "application/octet-stream")
+            return
+        if path == "/aglantha/aglantha-psp.zip":
+            self.send_bytes(UPDATE_ZIP, "application/zip")
             return
 
         if not path.startswith("/Items/") or "/Images/" not in path:

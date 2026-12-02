@@ -28,6 +28,10 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
             /* Keepalives are disposable. */
         } else if (job->kind == NJ_BROWSE) {
             /* Memory-mode toggles are best effort; the next one retries. */
+        } else if (job->kind == NJ_DIAG) {
+            /* The bundle text is already owned by the worker; release it and
+             * tell the UI instead of leaving the export stuck. */
+            nw_diag_abandon(w, job->req, "Network queue full");
         } else {
             pf_logf("worker: queue full, dropping job %d", job->kind);
             nw_post_error(w, job->req, job->kind, "Network queue full");
@@ -210,6 +214,48 @@ void nw_request_ping(NetWorker *w)
     NetJob j;
     if (!w) return;
     fill_base_job(&j, NJ_PING, 0);
+    nw_enqueue(w, &j);
+}
+
+void nw_request_update_check(NetWorker *w, int req)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_UPDATE_CHECK, req);
+    nw_enqueue(w, &j);
+}
+
+void nw_request_update_download(NetWorker *w, int req, const char *url,
+                                long long expected_bytes)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_UPDATE_DOWNLOAD, req);
+    pf_strlcpy(j.url, url ? url : "", sizeof(j.url));
+    j.ticks = expected_bytes;
+    nw_enqueue(w, &j);
+}
+
+void nw_request_diag_export(NetWorker *w, int req, const char *text)
+{
+    NetJob j;
+    char *copy;
+    size_t len;
+    if (!w || !text) return;
+    len = strlen(text);
+    copy = (char *)pf_mem_alloc(len + 1);
+    if (!copy) {
+        nw_post_diag(w, req, 0, NULL, "No memory for the support bundle");
+        return;
+    }
+    memcpy(copy, text, len + 1);
+    nw_lock(w);
+    if (w->diag_text) pf_mem_free(w->diag_text);
+    w->diag_text = copy;
+    w->diag_text_len = len;
+    w->diag_busy = 1;
+    nw_unlock(w);
+    fill_base_job(&j, NJ_DIAG, req);
     nw_enqueue(w, &j);
 }
 

@@ -68,6 +68,8 @@ static void check_int_impl(long long a, long long b, const char *file, int line)
 #include "test_secret.inc"
 #include "test_api.inc"
 #include "test_app.inc"
+#include "test_update.inc"
+#include "test_diag.inc"
 #include "test_wg.inc"
 
 typedef struct { const char *name; void (*fn)(void); } TestCase;
@@ -105,6 +107,8 @@ static TestCase g_tests[] = {
     { "playerosd", test_player_osd },
     { "nettoast", test_network_toast },
     { "app", test_app },
+    { "update", test_update },
+    { "diag", test_diag },
     { "integration", test_integration },
     { "wg", test_wg },
 };

@@ -17,7 +17,8 @@ enum {
     OSK_USER,
     OSK_PASSWORD,
     OSK_DEVICE,
-    OSK_SEARCH
+    OSK_SEARCH,
+    OSK_UPDATE_URL
 };
 
 void app_toast(App *a, const char *msg, int bad)
@@ -32,8 +33,9 @@ void app_toast(App *a, const char *msg, int bad)
 #define NETCONF_DISCONNECT_MS 5000
 
 /* ------------------------------------------------------ confirm overlay */
-static void app_confirm(App *a, int action, const char *title, const char *msg)
+void app_confirm_request(App *a, int action, const char *title, const char *msg)
 {
+    if (!a) return;
     a->confirm_active = 1;
     a->confirm_action = action;
     pf_strlcpy(a->confirm_title, title ? title : "", sizeof(a->confirm_title));
@@ -77,6 +79,12 @@ void app_confirm_action(App *a)
         a->netconf_disconnect_pending = 1;
         a->netconf_disconnect_at = port_now_ms() + NETCONF_DISCONNECT_MS;
         break;
+    case APP_CONFIRM_UPDATE:
+        app_update_download(a);
+        break;
+    case APP_CONFIRM_DIAG:
+        app_diag_export(a);
+        break;
     default:
         break;
     }
@@ -90,8 +98,8 @@ void app_open_netconf(App *a)
         return;
     }
     if (port_net_state() != PORT_NET_DOWN) {
-        app_confirm(a, APP_CONFIRM_NETCONF, "Wi-Fi settings",
-                    "Disconnect Wi-Fi and open settings?");
+        app_confirm_request(a, APP_CONFIRM_NETCONF, "Wi-Fi settings",
+                            "Disconnect Wi-Fi and open settings?");
         return;
     }
     if (port_netconf_open() == PF_OK) a->netconf_active = 1;
@@ -165,6 +173,10 @@ static void app_osk_start(App *a, int target)
         title = "Search this library";
         break;
     }
+    case OSK_UPDATE_URL:
+        pf_strlcpy(initial, a->cfg.update_url, sizeof(initial));
+        title = "Update manifest URL (http://host/update.txt)";
+        break;
     default:
         return;
     }
@@ -246,6 +258,19 @@ static void app_osk_apply(App *a, const char *text)
         }
         break;
     }
+    case OSK_UPDATE_URL:
+        if (pf_has_prefix(text, "https://")) {
+            app_toast(a, "HTTPS cannot be used; this build has no TLS", 1);
+            break;
+        }
+        if (text[0] && !pf_has_prefix(text, "http://")) {
+            app_toast(a, "Use a full http:// URL", 1);
+            break;
+        }
+        pf_strlcpy(a->cfg.update_url, text, sizeof(a->cfg.update_url));
+        a->cfg.dirty = 1;
+        app_toast(a, text[0] ? "Update source saved" : "Using update.txt", 0);
+        break;
     default:
         break;
     }

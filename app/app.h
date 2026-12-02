@@ -5,6 +5,8 @@
 #include "model/worker.h"
 #include "port/port.h"
 #include "model/settings.h"
+#include "model/diag.h"
+#include "model/update.h"
 #include "jelly/subtitle.h"
 #include "view/theme.h"
 
@@ -38,8 +40,17 @@ typedef enum {
     PAGE_PLAYER,
     PAGE_SETTINGS,
     PAGE_DIAGNOSTICS,
-    PAGE_VPN
+    PAGE_VPN,
+    PAGE_UPDATE
 } PageId;
+
+/* Confirm overlay actions (app_dialogs.c / app_input.c). */
+enum {
+    APP_CONFIRM_NONE = 0,
+    APP_CONFIRM_NETCONF,
+    APP_CONFIRM_UPDATE,
+    APP_CONFIRM_DIAG
+};
 
 typedef enum {
     LOAD_IDLE = 0,
@@ -273,6 +284,23 @@ typedef struct App {
     uint32_t page_anim_at;
     int  loading_shown;   /* the current page already shows a loading panel */
     int  diag_scroll;
+    int  diag_req;
+    int  diag_exporting;
+    char diag_bundle[DIAG_BUNDLE_MAX];
+
+    LoadState update_state;
+    int  update_req;
+    int  update_configured;
+    int  update_available;
+    PfUpdateManifest update;
+    char update_err[API_ERR_MAX];
+    int  update_dl_state;    /* 0 idle, 1 running, 2 done, 3 failed */
+    int  update_dl_req;
+    int  update_dl_bytes;
+    int  update_dl_total;
+    char update_dl_path[320];
+    uint32_t started_ms;
+
     int  quit_after_save;
     int  mark_req;
 
@@ -329,8 +357,19 @@ enum {
     APP_EDIT_USER,
     APP_EDIT_PASSWORD,
     APP_EDIT_DEVICE,
-    APP_EDIT_SEARCH
+    APP_EDIT_SEARCH,
+    APP_EDIT_UPDATE_URL
 };
+
+/* Shared confirm overlay used by the dialogs and the tool pages. */
+void app_confirm_request(App *a, int action, const char *title, const char *msg);
+
+/* Update check/download and the diagnostics bundle. */
+void app_update_check(App *a);
+void app_update_download(App *a);
+void app_take_update(App *a);
+void app_diag_export(App *a);
+void app_take_diag(App *a);
 
 const Theme *app_theme(const App *a);
 void    app_begin_edit(App *a, int field);

@@ -11,6 +11,13 @@
 #define PF_VERSION      "1.4.0"
 #define PF_CLIENT_NAME  "Aglantha"
 
+/* Compiler identification for the diagnostics bundle; never user-facing. */
+#if defined(__GNUC__)
+#define PF_BUILD_INFO   "gcc " __VERSION__
+#else
+#define PF_BUILD_INFO   "unknown compiler"
+#endif
+
 typedef enum {
     PF_OK          =  0,
     PF_ERR         = -1,

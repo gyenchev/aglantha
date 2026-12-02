@@ -50,6 +50,11 @@
 #define NJ_REPORT NW_JOB_REPORT
 #define NJ_PING NW_JOB_PING
 #define NJ_BROWSE NW_JOB_BROWSE
+#define NJ_UPDATE_CHECK NW_JOB_UPDATE_CHECK
+#define NJ_UPDATE_DOWNLOAD NW_JOB_UPDATE_DOWNLOAD
+#define NJ_DIAG NW_JOB_DIAG_EXPORT
+
+#define NW_UPDATE_MANIFEST_CAP 4096
 
 typedef struct NetJob {
     int  kind;
@@ -155,6 +160,21 @@ struct NetWorker {
     NwVpnTestEvent vpn_test;
     int vpn_test_ready;
 
+    char update_url[UPDATE_URL_MAX];
+    NwUpdateEvent update;
+    int update_ready;
+    NwDownloadEvent download;
+    int download_ready;
+    int update_active;
+    unsigned long update_bytes;
+    unsigned long update_total;
+
+    NwDiagEvent diag;
+    int diag_ready;
+    char *diag_text;
+    size_t diag_text_len;
+    int diag_busy;
+
     int jobs_done;
     uint32_t last_put_ms;
     uint32_t last_flush_ms;
@@ -225,9 +245,17 @@ void nw_post_mark(NetWorker *w, int req, const char *id, int favorite,
                   int value, int ok, const char *err);
 void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
                       size_t len, const char *err);
+void nw_post_diag(NetWorker *w, int req, int ok, const char *path,
+                  const char *err);
 
 /* nw_report.c */
 void nw_drain_reports(NetWorker *w);
+
+/* nw_update.c */
+void nw_job_update_check(NetWorker *w, NetJob *j);
+void nw_job_update_download(NetWorker *w, NetJob *j);
+void nw_job_diag_export(NetWorker *w, NetJob *j);
+void nw_diag_abandon(NetWorker *w, int req, const char *err);
 
 /* nw_vpn.c */
 void nw_job_vpn_test(NetWorker *w, NetJob *j);

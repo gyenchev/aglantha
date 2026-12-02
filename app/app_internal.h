@@ -8,12 +8,6 @@
 #include "app/app.h"
 #include "page/page.h"
 
-/* Confirm overlay action ids (app_dialogs.c / app_input.c). */
-enum {
-    APP_CONFIRM_NONE = 0,
-    APP_CONFIRM_NETCONF
-};
-
 /* app_requests.c — worker result handlers, called once per frame. */
 void app_take_home(App *a);
 void app_take_list(App *a);

@@ -53,6 +53,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_input(a, dir); break;
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
+            case PAGE_UPDATE: page_update_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             default: break;
             }
@@ -67,6 +68,7 @@ void app_input(App *a, const PortInput *in)
                 case PAGE_SETTINGS: page_settings_input(a, dir); break;
                 case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
                 case PAGE_VPN: page_vpn_input(a, dir); break;
+                case PAGE_UPDATE: page_update_input(a, dir); break;
                 case PAGE_CONNECT: page_connect_input(a, dir); break;
                 default: break;
                 }
@@ -81,6 +83,7 @@ void app_input(App *a, const PortInput *in)
             case PAGE_SETTINGS: page_settings_input(a, dir); break;
             case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
             case PAGE_VPN: page_vpn_input(a, dir); break;
+            case PAGE_UPDATE: page_update_input(a, dir); break;
             case PAGE_CONNECT: page_connect_input(a, dir); break;
             default: break;
             }
@@ -101,7 +104,7 @@ void app_input(App *a, const PortInput *in)
                 continue;
             }
             if (p->id == PAGE_SETTINGS || p->id == PAGE_DIAGNOSTICS ||
-                p->id == PAGE_VPN) app_pop(a);
+                p->id == PAGE_VPN || p->id == PAGE_UPDATE) app_pop(a);
             else if (p->id != PAGE_CONNECT) {
                 Page *sp = app_push(a, PAGE_SETTINGS, "Settings");
                 app_enter_page(a, sp);
@@ -142,6 +145,7 @@ void app_input(App *a, const PortInput *in)
         case PAGE_SETTINGS: page_settings_input(a, k); break;
         case PAGE_DIAGNOSTICS: page_diag_input(a, k); break;
         case PAGE_VPN: page_vpn_input(a, k); break;
+        case PAGE_UPDATE: page_update_input(a, k); break;
         case PAGE_CONNECT: page_connect_input(a, k); break;
         default: break;
         }

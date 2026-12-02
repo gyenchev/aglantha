@@ -236,6 +236,7 @@ static const SettingsField settings_fields[] = {
     SETTINGS_TEXT("ui_font",         ui_font,           ""),
     SETTINGS_INT("vpn_enabled",      vpn_enabled,       0),
     SETTINGS_INT("network_profile",  network_profile,   0),
+    SETTINGS_TEXT("update_url",      update_url,        ""),
     SETTINGS_TEXT("audio_lang",      audio_lang,        ""),
     SETTINGS_TEXT("sub_lang",        sub_lang,          "off"),
     SETTINGS_INT("setup_done",       setup_done,        0)

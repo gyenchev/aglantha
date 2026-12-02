@@ -706,6 +706,8 @@ static void test_settings(void)
     s.sub_delay_ms = -500;
     s.audio_boost_db = 18;
     s.network_profile = 3;
+    pf_strlcpy(s.update_url, "http://10.0.0.5/aglantha/update.txt",
+               sizeof(s.update_url));
     CHECK_INT(settings_save(&s, path), PF_OK);
     settings_defaults(&t);
     CHECK_INT(settings_load(&t, path), PF_OK);
@@ -732,6 +734,7 @@ static void test_settings(void)
     CHECK_INT(t.sub_delay_ms, -500);
     CHECK_INT(t.audio_boost_db, 18);
     CHECK_INT(t.network_profile, 3);
+    CHECK_STR(t.update_url, "http://10.0.0.5/aglantha/update.txt");
     CHECK_STR(t.device_id, s.device_id);
 
     s.remember_password = 1;

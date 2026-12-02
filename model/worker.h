@@ -8,6 +8,7 @@
 #include "jelly/api.h"
 #include "model/poster_cache.h"
 #include "model/settings.h"
+#include "model/update.h"
 #include "vpn/wg.h"
 
 #define NW_POSTER_SLOTS 27
@@ -41,7 +42,10 @@ enum {
     NW_JOB_REPORT,
     NW_JOB_PING,
     NW_JOB_VPN_TEST,
-    NW_JOB_BROWSE
+    NW_JOB_BROWSE,
+    NW_JOB_UPDATE_CHECK,
+    NW_JOB_UPDATE_DOWNLOAD,
+    NW_JOB_DIAG_EXPORT
 };
 
 typedef struct NwImageEvent {
@@ -112,6 +116,38 @@ typedef struct NwVpnTestEvent {
     int  status;
     char msg[API_ERR_MAX];
 } NwVpnTestEvent;
+
+/* Result of reading an update manifest.  configured == 0 means neither
+ * update_url nor update.txt exists; the page then explains how to set it. */
+typedef struct NwUpdateEvent {
+    int  req;
+    int  ok;
+    int  configured;
+    int  newer;             /* remote version is newer than PF_VERSION */
+    int  from_file;         /* manifest was read from <data>/update.txt */
+    unsigned long size;
+    char version[UPDATE_VERSION_MAX];
+    char current[UPDATE_VERSION_MAX];
+    char notes[UPDATE_NOTES_MAX];
+    char url[UPDATE_URL_MAX];   /* absolute download URL */
+    char err[API_ERR_MAX];
+} NwUpdateEvent;
+
+typedef struct NwDownloadEvent {
+    int  req;
+    int  ok;
+    unsigned long bytes;
+    char name[32];          /* EBOOT.PBP.new / aglantha-psp.zip */
+    char path[320];
+    char err[API_ERR_MAX];
+} NwDownloadEvent;
+
+typedef struct NwDiagEvent {
+    int  req;
+    int  ok;
+    char path[320];
+    char err[API_ERR_MAX];
+} NwDiagEvent;
 
 typedef struct NwError {
     int  req;
@@ -195,6 +231,21 @@ void nw_request_vpn(NetWorker *w);
 void nw_request_vpn_retry(NetWorker *w);
 void nw_request_vpn_test(NetWorker *w, int req);
 int  nw_take_vpn_test(NetWorker *w, NwVpnTestEvent *out);
+
+/* Update check/download run on the worker; the UI keeps one in-flight request.
+ * The download writes EBOOT.PBP.new or aglantha-psp.zip next to the app and
+ * never replaces the running EBOOT. */
+void nw_request_update_check(NetWorker *w, int req);
+void nw_request_update_download(NetWorker *w, int req, const char *url,
+                                long long expected_bytes);
+void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+                        unsigned long *total);
+int  nw_take_update(NetWorker *w, NwUpdateEvent *out);
+int  nw_take_download(NetWorker *w, NwDownloadEvent *out);
+
+/* Writes a pre-built support bundle to aglantha-support.txt. */
+void nw_request_diag_export(NetWorker *w, int req, const char *text);
+int  nw_take_diag(NetWorker *w, NwDiagEvent *out);
 
 int  nw_take_home(NetWorker *w, int *req, HomeData *out);
 int  nw_take_list(NetWorker *w, int *req, ListData *out);
