@@ -22,11 +22,11 @@ individual variants only when you want part of a feature. Add notes inline.
 
 | PR | Branch | Scope | Status |
 |---|---|---|---|
-| Music | `feature/music` | MUS-1 … MUS-10 | ☐ |
-| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | ☐ |
-| Global search | `feature/global-search` | DIS-1 | ☐ |
-| Bandwidth test | `feature/bandwidth-test` | ACC-13 | ☐ |
-| UI tools | `feature/ui-tools` | UI-7, UI-15 | ☐ |
+| Music | `feature/music` | MUS-1 … MUS-10 | 🚧 |
+| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | 🚧 |
+| Global search | `feature/global-search` | DIS-1 | 🚧 |
+| Bandwidth test | `feature/bandwidth-test` | ACC-13 | 🚧 |
+| UI tools | `feature/ui-tools` | UI-7, UI-15 | 🚧 |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
 IPv6, 4K/HDR/HEVC/VP9/AV1 direct play, 5.1/AC3/DTS passthrough, Chromecast/DLNA,
