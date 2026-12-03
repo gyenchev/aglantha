@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 pkg-config \
-            libfreetype-dev libjpeg-dev zlib1g-dev libmbedtls-dev
+            libfreetype-dev libjpeg-dev zlib1g-dev
       - name: make check
         env:
           # Existing sources are not clang-formatted yet (Phase 2).
@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 pkg-config \
-            libfreetype-dev libjpeg-dev zlib1g-dev libmbedtls-dev
+            libfreetype-dev libjpeg-dev zlib1g-dev
       - name: make test-asan
         run: make test-asan
 

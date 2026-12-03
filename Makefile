@@ -62,25 +62,7 @@ endif
 CFLAGS  += $(FREETYPE_CFLAGS)
 LDFLAGS += $(FREETYPE_LIBS)
 
-# TLS for the update/GitHub client.  mbedTLS 2.28 on pspdev, 3.x on the host;
-# the code keeps to the API both versions share.
-MBEDTLS_CFLAGS := $(shell pkg-config --cflags mbedtls 2>/dev/null)
-MBEDTLS_LIBS   := $(shell pkg-config --libs mbedtls 2>/dev/null)
-ifeq ($(strip $(MBEDTLS_LIBS)),)
-ifneq ($(wildcard /opt/homebrew/opt/mbedtls),)
-MBEDTLS_PREFIX ?= /opt/homebrew/opt/mbedtls
-MBEDTLS_CFLAGS := -I$(MBEDTLS_PREFIX)/include
-MBEDTLS_LIBS   := -L$(MBEDTLS_PREFIX)/lib -lmbedtls -lmbedx509 -lmbedcrypto
-else
-# Linux packages put the headers and libs on the default search path.
-MBEDTLS_CFLAGS :=
-MBEDTLS_LIBS   := -lmbedtls -lmbedx509 -lmbedcrypto
-endif
-else
-MBEDTLS_LIBS   += -lmbedx509 -lmbedcrypto
-endif
-CFLAGS  += $(MBEDTLS_CFLAGS)
-LDFLAGS += $(MBEDTLS_LIBS)
+# The PSP build links mbedTLS; the host build uses a small TLS stub.
 LDFLAGS += -lz
 
 include mk/core.mk
