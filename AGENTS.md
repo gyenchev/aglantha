@@ -24,6 +24,9 @@ before modifying files.
   stale mention is left behind.
 - The latest release is the highest `v*` semver tag. If no tag exists, start
   from `v0.1.0`.
+- The release workflow bumps the version; daily runs use a minor bump, and a
+  manual dispatch defaults to minor but can select patch. Do not bump it by
+  hand.
 
 ## PR and patch release workflow
 
@@ -37,13 +40,39 @@ When asked to fix an issue or add a feature:
 5. After sign-off (or an explicit auto-merge request):
    - `gh pr merge --squash --delete-branch`
    - `git checkout main && git pull`
-   - find the latest `v*` tag, bump the patch version
-     (for example `v1.5.1` -> `v1.5.2`)
-   - run `tools/set_version.sh <old> <new>`, commit, and push
-   - `git push origin vX.Y.Z`
-6. The tag push triggers `.github/workflows/release.yml`, which builds
-   `EBOOT.PBP` and publishes/updates the GitHub Release with the binary and
-   `aglantha-psp.zip` attached.
+
+## Publishing a release
+
+Releases go through the single GitHub Actions workflow
+`.github/workflows/release.yml`. It runs daily at 04:00 UTC for a minor bump
+and can be started on demand:
+
+```sh
+gh workflow run release.yml                    # minor, the default
+gh workflow run release.yml -f bump=patch      # patch
+gh workflow run release.yml -f dry_run=true    # build/test only
+```
+
+If there are no commits since the latest release, the workflow exits without
+doing anything. It reads the current version from `base/base.h`, uses the
+latest `v*` release tag to select the commit range, and uses
+`tools/set_version.sh` so every tracked version mention is updated.
+
+The workflow needs `contents: write` and `pull-requests: write` through the
+repository `GITHUB_TOKEN`; the repository setting *Allow GitHub Actions to
+create and approve pull requests* must stay enabled. It:
+
+- opens and merges a `release/vX.Y.Z` PR (main requires a PR, not a direct
+  push);
+- tags `vX.Y.Z` on the merged main commit;
+- builds `EBOOT.PBP` and `aglantha-psp.zip`;
+- publishes the GitHub Release with the standard description structure:
+  commit list since the previous tag, first-install steps, in-app updater and
+  manual update steps, and the custom-firmware note.
+
+Do not push version-bump commits or release tags by hand. A manual dispatch with
+`dry_run=true` builds and tests the artifacts without bumping, merging, or
+publishing.
 
 ## Post-sign-off build and test cleanup
 

@@ -307,22 +307,28 @@ The optional integration test (`test_integration`) is skipped unless
 of adding a new one for every run.  It is read-only apart from that session;
 revoke or delete the device in Jellyfin's dashboard when done.
 
-## Daily releases (GitHub Actions)
+## Releases (GitHub Actions)
 
-`.github/workflows/daily-release.yml` runs once a day at 06:00 EET (04:00 UTC;
-GitHub cron has no DST, so it lands at 07:00 EEST in summer) and on demand
-through `workflow_dispatch`:
+`.github/workflows/release.yml` runs once a day at 06:00 EET (04:00 UTC; GitHub
+cron has no DST, so it lands at 07:00 EEST in summer) for a **minor** bump
+(`X.Y.Z` -> `X.(Y+1).0`). It can also be started on demand with
+`gh workflow run release.yml`; the manual `bump` input defaults to minor and can
+be set to `patch` for a patch release (`X.Y.Z` -> `X.Y.(Z+1)`). A manual dispatch
+with `dry_run=true` builds and tests without bumping, merging, or publishing.
 
-- checks out `main` inside `pspdev/pspdev:latest` on a GitHub-hosted runner,
+- checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
+  runner,
 - skips when the newest release already points at `main`'s commit,
-- bumps the **minor** version (`X.Y.Z` -> `X.(Y+1).0`) with `tools/set_version.sh`,
-  which updates every tracked place the version appears (`base/base.h`,
-  `docs/API.md`) and fails if a new one shows up,
+- runs `make test`, bumps the version with `tools/set_version.sh`, which updates
+  every tracked place the version appears (`base/base.h`, `docs/API.md`) and
+  fails if a new one shows up,
 - builds `make psp` (EBOOT plus `build/aglantha-psp.zip`; the image needs
   `$PSPDEV/bin` on `PATH` and the `zip` package),
-- opens a release PR, merges it (branch protection allows merges, not direct
-  pushes), tags the merge commit `v<version>` and publishes a release whose
-  notes list every commit since the previous tag plus short install steps,
+- opens a release PR, merges it (branch protection requires a PR, not a direct
+  push), tags the merge commit `v<version>` and publishes a release whose notes
+  follow the standard structure: the commit list since the previous tag,
+  first-install steps, the in-app updater and manual update steps, and the
+  custom-firmware note,
 - attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`.
 
 The job runs with the repository's `GITHUB_TOKEN`; the repository setting

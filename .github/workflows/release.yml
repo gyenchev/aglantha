@@ -1,77 +1,193 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options:
+          - minor
+          - patch
+        default: minor
+      dry_run:
+        description: Build only, do not bump the version or publish
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release
   cancel-in-progress: false
+
+env:
+  TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
 
 jobs:
   release:
-    name: Build EBOOT and publish release
     runs-on: ubuntu-latest
-    container: pspdev/pspdev:latest
+    container: pspdev/pspdev@sha256:1fdc89bbe6344f8e8f5ce1d624d9df6401bab719a65af8e746a67f146d269668
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Install build tools
-        run: apk add --no-cache make zip curl jq
+      - name: Prepare
+        run: |
+          apk add --no-cache curl jq zip python3 build-base freetype-dev \
+            libjpeg-turbo-dev zlib-dev pkgconf
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Build EBOOT.PBP and install zip
+      - name: Look for changes
+        id: check
         run: |
           set -eu
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          api="https://api.github.com/repos/$REPO"
+          tag=""
+          if last=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$api/releases/latest"); then
+            tag=$(printf '%s' "$last" | jq -r '.tag_name // empty')
+          fi
+          if [ -n "$tag" ] && [ "$(git rev-list -n1 "$tag")" = "$(git rev-parse HEAD)" ]; then
+            echo "nothing new since $tag"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "last=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Run the host tests
+        if: steps.check.outputs.changed == 'true'
+        run: make test
+
+      - name: Bump the version
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -eu
+          old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
+          major=${old%%.*}
+          rest=${old#*.}
+          minor=${rest%%.*}
+          patch=${rest#*.}
+          patch=${patch%%.*}
+          case "${BUMP:-minor}" in
+            patch) new="$major.$minor.$((patch + 1))" ;;
+            *) new="$major.$((minor + 1)).0" ;;
+          esac
+          tools/set_version.sh "$old" "$new"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Build the EBOOT and font zip
+        run: |
+          set -eu
           export PATH="/usr/local/pspdev/bin:$PATH"
           make psp
           test -s psp/EBOOT.PBP
           test -s build/aglantha-psp.zip
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+      - name: Open and merge the release PR
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        id: pr
         run: |
           set -eu
+          new="${{ steps.version.outputs.new }}"
+          branch="release/v$new"
+          git checkout -b "$branch"
+          git add -A
+          git commit -m "release: v$new"
+          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "$branch"
           api="https://api.github.com/repos/$REPO"
-          auth="Authorization: Bearer $GH_TOKEN"
-          accept="Accept: application/vnd.github+json"
-
-          rel=""
-          for i in 1 2 3 4 5; do
-            if rel=$(curl -fsS -H "$auth" -H "$accept" "$api/releases/tags/$TAG" 2>/dev/null); then
-              break
+          payload=$(jq -n --arg t "Release v$new" --arg h "$branch" \
+            '{title:$t,head:$h,base:"main",body:"Automated version bump and release."}')
+          pr=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" "$api/pulls" -d "$payload")
+          num=$(printf '%s' "$pr" | jq -r '.number')
+          echo "opened PR #$num"
+          i=0
+          until curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$api/pulls/$num/merge" -d '{"merge_method":"squash"}' >/dev/null 2>&1; do
+            i=$((i + 1))
+            if [ "$i" -ge 20 ]; then
+              echo "could not merge PR #$num" >&2
+              exit 1
             fi
-            payload=$(jq -n --arg tag "$TAG" --arg name "Aglantha ${TAG#v}" \
-              --arg body "Automated release for $TAG." \
-              '{tag_name:$tag,name:$name,body:$body,draft:false,prerelease:false}')
-            if rel=$(curl -fsS -X POST -H "$auth" -H "$accept" \
-                "$api/releases" -d "$payload" 2>/dev/null); then
-              break
-            fi
-            sleep 5
+            sleep 6
           done
-          test -n "$rel" || { echo "could not create or find release $TAG" >&2; exit 1; }
+          echo "merged PR #$num"
+          curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$api/git/refs/heads/$branch" >/dev/null 2>&1 || true
+
+      - name: Tag and publish
+        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        run: |
+          set -eu
+          new="${{ steps.version.outputs.new }}"
+          api="https://api.github.com/repos/$REPO"
+          git fetch origin main
+          sha=$(git rev-parse origin/main)
+          git tag "v$new" "$sha"
+          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "refs/tags/v$new"
+
+          last="${{ steps.check.outputs.last }}"
+          if [ -n "$last" ]; then
+            changes=$(git log --pretty='- %h %s' "$last..$sha")
+          else
+            changes=$(git log --pretty='- %h %s' "$sha")
+          fi
+          {
+            echo "Automated release of \`main\` at \`$(printf '%s' "$sha" | cut -c1-12)\`."
+            echo
+            echo "## Changes"
+            echo
+            printf '%s\n' "$changes"
+            echo
+            echo "## Install"
+            echo
+            echo "**First install**"
+            echo
+            echo "1. Extract \`aglantha-psp.zip\` at the root of the memory stick. It contains \`PSP/GAME/AGLANTHA/EBOOT.PBP\` and the \`fonts/\` folder the text renderer needs."
+            echo "2. Start **Game -> Memory Stick -> Aglantha** and sign in on the Connect screen."
+            echo
+            echo "Keep \`fonts/\` next to \`EBOOT.PBP\`; without it the app has no text. Drop extra \`.ttf\`/\`.otf\` faces there and pick one in Settings -> System -> Font."
+            echo
+            echo "No config files are needed: \`settings.txt\` is created on first run and \`settings.txt.secrets\` once you sign in. \`jellyfin.txt\` (skip the Connect screen) and \`wireguard.conf\` (VPN) are optional extras."
+            echo
+            echo "**Updating from an earlier version**"
+            echo
+            echo "Use the in-app updater: open **Settings → System → Software update**, select the new release and choose **Install**. Aglantha downloads the release zip, stages it, and restarts to apply it."
+            echo
+            echo "Alternatively, extract the new zip at the memory stick root again (or copy \`EBOOT.PBP\` and the \`fonts/\` folder into \`PSP/GAME/AGLANTHA\`). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
+            echo
+            echo "The bare \`EBOOT.PBP\` is also attached; it is only useful when \`fonts/\` is already installed."
+            echo
+            echo "Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). Unofficial homebrew, not affiliated with Jellyfin or Sony."
+          } > release.md
+
+          payload=$(jq -n --arg tag "v$new" --arg name "Aglantha $new" \
+            --rawfile body release.md \
+            '{tag_name:$tag,name:$name,body:$body,draft:false,prerelease:false}')
+          rel=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" "$api/releases" -d "$payload")
           id=$(printf '%s' "$rel" | jq -r '.id')
-
-          assets=$(curl -fsS -H "$auth" -H "$accept" "$api/releases/$id/assets")
-          for name in EBOOT.PBP aglantha-psp.zip; do
-            aid=$(printf '%s' "$assets" | jq -r --arg n "$name" '.[] | select(.name == $n) | .id' | head -n1)
-            if [ -n "$aid" ] && [ "$aid" != "null" ]; then
-              curl -fsS -X DELETE -H "$auth" -H "$accept" "$api/releases/assets/$aid"
-            fi
-          done
-
-          curl -fsS -X POST -H "$auth" -H "Content-Type: application/octet-stream" \
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/octet-stream" \
             --data-binary @psp/EBOOT.PBP \
             "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=EBOOT.PBP" >/dev/null
-          curl -fsS -X POST -H "$auth" -H "Content-Type: application/zip" \
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/zip" \
             --data-binary @build/aglantha-psp.zip \
             "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=aglantha-psp.zip" >/dev/null
-          echo "published $TAG"
+          echo "published v$new"
