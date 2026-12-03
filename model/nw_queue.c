@@ -371,6 +371,21 @@ void nw_request_update_download(NetWorker *w, int req, const char *url,
     nw_enqueue(w, &j);
 }
 
+void nw_request_issue(NetWorker *w, int req, const char *title_id,
+                      const char *token)
+{
+    NetJob j;
+    if (!w) return;
+    /* The UI serialises reports, so one token slot is enough; the worker
+     * wipes it as soon as the request starts. */
+    nw_lock(w);
+    pf_strlcpy(w->issue_token, token ? token : "", sizeof(w->issue_token));
+    nw_unlock(w);
+    fill_base_job(&j, NJ_ISSUE, req);
+    pf_strlcpy(j.report_id, title_id ? title_id : "", sizeof(j.report_id));
+    nw_enqueue(w, &j);
+}
+
 int nw_cache_range(NetWorker *w, long long *start_ticks, long long *end_ticks)
 {
     int ok;

@@ -9,7 +9,7 @@ PORTABLE_SRC := \
 	base/util.c base/mem.c base/arena.c base/json.c base/log.c base/prefs.c \
 	base/bytes.c base/str.c base/url.c base/time.c base/utf8.c base/b64.c \
 	base/jsonw.c base/kv.c base/ppm.c base/netprofile.c \
-	base/config.c base/secret.c \
+	base/config.c base/secret.c base/report.c \
 	io/http.c io/net.c io/tls.c \
 	vpn/blake2s.c vpn/wg_crypto.c vpn/wg_config.c vpn/wg.c vpn/vpn_net.c \
 	jelly/api.c jelly/parse.c jelly/image.c jelly/jpegdim.c \
@@ -19,7 +19,7 @@ PORTABLE_SRC := \
 	model/item.c model/settings.c model/poster_cache.c model/bandwidth.c model/update.c model/zip.c model/worker.c \
 	model/nw_queue.c model/nw_jobs.c model/nw_stream.c \
 	model/nw_stream_fetch.c model/nw_image.c model/nw_report.c \
-	model/nw_vpn.c model/nw_results.c model/nw_update.c \
+	model/nw_vpn.c model/nw_results.c model/nw_update.c model/nw_issue.c \
 	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
 	view/icon_data.c view/metrics.c view/list.c \
 	page/page_home.c page/page_library.c page/page_detail.c \
@@ -29,7 +29,7 @@ PORTABLE_SRC := \
 	app/app.c app/app_nav.c app/app_requests.c app/app_music.c app/app_session.c \
 	app/app_settings.c app/app_playback.c app/app_player.c \
 	app/app_images.c app/app_dialogs.c app/app_input.c app/app_net.c \
-	app/app_update.c
+	app/app_update.c app/app_issue.c
 
 THIRD_PARTY_SRC := \
 	third_party/lwip/src/core/init.c third_party/lwip/src/core/def.c \

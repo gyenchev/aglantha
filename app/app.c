@@ -38,6 +38,7 @@ static void app_poll_worker(App *a)
     app_take_list(a);
     app_take_bandwidth(a);
     app_take_update(a);
+    app_take_issue(a);
     app_take_search(a);
     app_take_playback(a);
     app_take_subtitle(a);
@@ -133,6 +134,7 @@ PfResult app_init(App *a, const char *data_dir)
     if (a->cfg.network_profile > 0)
         pf_logf("net: startup profile %d (network dialog skipped)",
                 a->cfg.network_profile);
+    app_issue_import_token(a);
     a->worker = nw_start(&a->cfg, &a->poster_px[0][0], a->backdrop_px);
     if (!a->worker) {
         pf_logf("fatal: network worker could not start");

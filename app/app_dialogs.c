@@ -19,7 +19,8 @@ enum {
     OSK_DEVICE,
     OSK_SEARCH,
     OSK_PLAYLIST,
-    OSK_PLAYLIST_RENAME
+    OSK_PLAYLIST_RENAME,
+    OSK_REPORT
 };
 
 void app_toast(App *a, const char *msg, int bad)
@@ -213,6 +214,9 @@ static void app_osk_start(App *a, int target)
         pf_strlcpy(initial, a->playlist_name, sizeof(initial));
         title = "Rename playlist";
         break;
+    case OSK_REPORT:
+        title = "Report title (public on GitHub)";
+        break;
     default:
         return;
     }
@@ -221,7 +225,9 @@ static void app_osk_start(App *a, int target)
     desc.initial = initial;
     desc.numeric = numeric;
     desc.password = target == OSK_PASSWORD;
-    desc.max_chars = target == OSK_SEARCH ? PF_SEARCH_TEXT_MAX - 1 : 120;
+    if (target == OSK_SEARCH) desc.max_chars = PF_SEARCH_TEXT_MAX - 1;
+    else if (target == OSK_REPORT) desc.max_chars = 60;
+    else desc.max_chars = 120;
     if (port_osk_open(&desc) == PF_OK) {
         a->osk_active = 1;
         a->osk_target = target;
@@ -309,6 +315,9 @@ static void app_osk_apply(App *a, const char *text)
             app_music_playlist_action(a, NW_PLAYLIST_RENAME, a->playlist_id,
                                       text, NULL, NULL);
         }
+        break;
+    case OSK_REPORT:
+        if (text[0]) app_issue_send(a, text);
         break;
     default:
         break;

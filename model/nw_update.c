@@ -11,9 +11,10 @@
 #include "port/port.h"
 
 /* Turns a full URL into the (host, port, path) shape the HTTP client wants.
- * pf_conn_set_url keeps the request path in base_path; move it out. */
-static PfResult resolve_url(const char *url, char *path, size_t pathcap,
-                            PfConnConfig *conn, char *err, size_t errcap)
+ * pf_conn_set_url keeps the request path in base_path; move it out.  Shared
+ * with the issue report. */
+PfResult nw_resolve_url(const char *url, char *path, size_t pathcap,
+                        PfConnConfig *conn, char *err, size_t errcap)
 {
     PfResult r;
     if (!url || !url[0]) {
@@ -36,9 +37,10 @@ static PfResult resolve_url(const char *url, char *path, size_t pathcap,
 }
 
 /* GitHub sends a JSON {"message": ...} for API errors (rate limit, missing
- * repo).  Surface it instead of a bare status code. */
-static void format_http_error(char *err, size_t cap, const char *body,
-                              size_t len, int status, const char *fallback)
+ * repo).  Surface it instead of a bare status code.  Shared with the issue
+ * report. */
+void nw_format_http_error(char *err, size_t cap, const char *body,
+                          size_t len, int status, const char *fallback)
 {
     static PfArena arena;
     static uint8_t arena_mem[8192];
@@ -91,7 +93,7 @@ void nw_job_update_list(NetWorker *w, NetJob *j)
         goto done;
     }
 
-    r = resolve_url(pf_update_api_url(), path, sizeof(path), &conn, err,
+    r = nw_resolve_url(pf_update_api_url(), path, sizeof(path), &conn, err,
                     sizeof(err));
     if (r != PF_OK) goto fail;
 
@@ -104,7 +106,7 @@ void nw_job_update_list(NetWorker *w, NetJob *j)
     ((char *)w->update_body)[hr.body_len] = 0;
     if (r != PF_OK) {
         char msg[API_ERR_MAX];
-        format_http_error(msg, sizeof(msg), (const char *)w->update_body,
+        nw_format_http_error(msg, sizeof(msg), (const char *)w->update_body,
                           hr.body_len, hr.status, err);
         pf_strlcpy(ev.err, msg, sizeof(ev.err));
         goto done;
@@ -227,7 +229,7 @@ void nw_job_update_download(NetWorker *w, NetJob *j)
         snprintf(ev.err, sizeof(ev.err), "The update path is too long");
         goto done;
     }
-    r = resolve_url(j->url, path, sizeof(path), &conn, err, sizeof(err));
+    r = nw_resolve_url(j->url, path, sizeof(path), &conn, err, sizeof(err));
     if (r != PF_OK) {
         pf_strlcpy(ev.err, err, sizeof(ev.err));
         goto done;

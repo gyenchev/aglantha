@@ -509,6 +509,13 @@ void app_handle_error(App *a, const NwError *e)
     case NW_JOB_THEME:
         if (e->req == a->music_theme_req) a->music_theme_state = ERROR;
         break;
+    case NW_JOB_ISSUE:
+        if (e->req == a->issue_req) {
+            a->issue_state = 3;
+            pf_strlcpy(a->issue_err, e->msg, sizeof(a->issue_err));
+            app_toast(a, e->msg, 1);
+        }
+        break;
     case NW_JOB_AUTH:
         if (e->req == a->auth_req) {
             a->auth_state = ERROR;
