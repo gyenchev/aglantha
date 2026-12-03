@@ -67,9 +67,15 @@ LDFLAGS += $(FREETYPE_LIBS)
 MBEDTLS_CFLAGS := $(shell pkg-config --cflags mbedtls 2>/dev/null)
 MBEDTLS_LIBS   := $(shell pkg-config --libs mbedtls 2>/dev/null)
 ifeq ($(strip $(MBEDTLS_LIBS)),)
+ifneq ($(wildcard /opt/homebrew/opt/mbedtls),)
 MBEDTLS_PREFIX ?= /opt/homebrew/opt/mbedtls
 MBEDTLS_CFLAGS := -I$(MBEDTLS_PREFIX)/include
 MBEDTLS_LIBS   := -L$(MBEDTLS_PREFIX)/lib -lmbedtls -lmbedx509 -lmbedcrypto
+else
+# Linux packages put the headers and libs on the default search path.
+MBEDTLS_CFLAGS :=
+MBEDTLS_LIBS   := -lmbedtls -lmbedx509 -lmbedcrypto
+endif
 else
 MBEDTLS_LIBS   += -lmbedx509 -lmbedcrypto
 endif

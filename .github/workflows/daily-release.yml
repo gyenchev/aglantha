@@ -33,7 +33,8 @@ jobs:
 
       - name: Prepare
         run: |
-          apk add --no-cache curl jq zip python3 build-base freetype-dev pkgconf
+          apk add --no-cache curl jq zip python3 build-base freetype-dev \
+            mbedtls-dev zlib-dev pkgconf
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
