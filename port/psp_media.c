@@ -95,9 +95,12 @@ static SceUID g_dec_uid = -1;
 static void *g_dec_base;
 
 /* A 4 MB block at a 4 MB boundary: sceMpegCreate takes it as the ME "ddrtop".
- * Try low memory first (usually aligned), then high memory: the top of the
- * user partition is also 4 MB aligned, so this avoids the old 8 MB fallback
- * when only ~6 MB is free (e.g. when launched from PSPLINK). */
+ * Try low memory first (usually aligned).  The old fallback reserved bytes +
+ * 4 MB and aligned inside it, which wasted the whole 4 MB gap; once free
+ * memory dropped below ~8.6 MB (TLS + self-update code) that stopped fitting
+ * after the 2560 KB stream buffer.  Instead, let the allocator tell us the top
+ * of free memory and ask for the boundary below it, so only the 2 MB block is
+ * charged and the gap stays available. */
 static void *video_block_try(int type, size_t bytes)
 {
     const size_t align = 4u * 1024u * 1024u;
@@ -117,6 +120,49 @@ static void *video_block_try(int type, size_t bytes)
     return NULL;
 }
 
+/* Allocate only the aligned block near the top of free memory.  A plain
+ * PSP_SMEM_High request of 2 MB heads at (top - 2 MB), which is 2 MB aligned
+ * but not 4 MB aligned.  Free that probe and reallocate at the 4 MB boundary
+ * below it, leaving the rest of the free tail usable.  In the observed layout
+ * this lands at 0x09C00000, the same ddrtop the 1.3.0 build used. */
+static void *video_block_high_aligned(size_t bytes)
+{
+    const uintptr_t align = 4u * 1024u * 1024u;
+    SceUID uid;
+    void *base, *p;
+    uintptr_t cand;
+
+    uid = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "aglantha-dec",
+                                        PSP_SMEM_High, (SceSize)bytes, NULL);
+    if (uid < 0) return NULL;
+    base = sceKernelGetBlockHeadAddr(uid);
+    if (!base) {
+        sceKernelFreePartitionMemory(uid);
+        return NULL;
+    }
+    if (((uintptr_t)base & (align - 1u)) == 0) {
+        g_dec_uid = uid;
+        g_dec_base = base;
+        return base;
+    }
+    cand = (uintptr_t)base & ~(align - 1u);
+    sceKernelFreePartitionMemory(uid);
+    if (!cand || cand + bytes < cand) return NULL;
+
+    uid = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "aglantha-dec",
+                                        PSP_SMEM_Addr, (SceSize)bytes,
+                                        (void *)cand);
+    if (uid < 0) return NULL;
+    p = sceKernelGetBlockHeadAddr(uid);
+    if (!p || (uintptr_t)p != cand || ((uintptr_t)p & (align - 1u))) {
+        sceKernelFreePartitionMemory(uid);
+        return NULL;
+    }
+    g_dec_uid = uid;
+    g_dec_base = p;
+    return p;
+}
+
 static void *video_block_alloc(size_t bytes)
 {
     const size_t align = 4u * 1024u * 1024u;
@@ -125,7 +171,7 @@ static void *video_block_alloc(size_t bytes)
 
     p = video_block_try(PSP_SMEM_Low, bytes);
     if (p) return p;
-    p = video_block_try(PSP_SMEM_High, bytes);
+    p = video_block_high_aligned(bytes);
     if (p) return p;
 
     uid = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "aglantha-dec",
@@ -548,9 +594,10 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
                    sizeof(v->err));
         goto fail;
     }
-    pf_logf("video: decoder block %u KB, free %u KB",
-            (unsigned)(VID_DEC_BYTES / 1024u),
-            (unsigned)(sceKernelTotalFreeMemSize() / 1024));
+    pf_logf("video: decoder block %u KB at %p, free %u KB, largest %u KB",
+            (unsigned)(VID_DEC_BYTES / 1024u), v->dec_block,
+            (unsigned)(sceKernelTotalFreeMemSize() / 1024),
+            (unsigned)(sceKernelMaxFreeMemSize() / 1024));
     if (sceMpegInit() < 0) {
         sceMpegFinish();
         if (sceMpegInit() < 0) {
