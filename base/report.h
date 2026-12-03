@@ -21,6 +21,10 @@
 #define PF_REPORT_BODY_MAX  8192
 #define PF_REPORT_JSON_MAX  16384
 
+/* The template value written to report.txt on first run.  The import treats
+ * it as "not configured" so the file stays editable on a PC. */
+#define PF_REPORT_TOKEN_PLACEHOLDER "PASTE_TOKEN_HERE"
+
 const char *pf_report_api_url(void);
 
 /* "Aglantha report: <value>".  The value is trimmed and control characters
