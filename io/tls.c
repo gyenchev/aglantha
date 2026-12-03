@@ -16,6 +16,41 @@
 #include "port/port.h"
 #include "base/mem.h"
 
+#ifdef PF_HOST_BUILD
+/* The host build and simulator deliberately do not carry mbedTLS: the host
+ * tests and fake server use HTTP, and distro mbedTLS versions moved away from
+ * the 2.28 API.  The real TLS client is compiled into the PSP EBOOT only. */
+PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+                     char *err, size_t errcap)
+{
+    (void)fd;
+    (void)host;
+    if (out) *out = NULL;
+    if (err && errcap)
+        snprintf(err, errcap, "HTTPS is only available on the PSP");
+    return PF_E_UNSUPPORTED;
+}
+
+int pf_tls_send(PfTls *t, const void *buf, size_t len)
+{
+    (void)t;
+    (void)buf;
+    (void)len;
+    return PF_E_UNSUPPORTED;
+}
+
+int pf_tls_recv(PfTls *t, void *buf, size_t len)
+{
+    (void)t;
+    (void)buf;
+    (void)len;
+    return PF_E_UNSUPPORTED;
+}
+
+void pf_tls_close(PfTls *t) { (void)t; }
+
+#else
+
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/error.h>
 #include <mbedtls/ssl.h>
@@ -296,3 +331,5 @@ void pf_tls_close(PfTls *t)
     mbedtls_ssl_free(&t->ssl);
     pf_mem_free(t);
 }
+
+#endif /* !PF_HOST_BUILD */

@@ -69,8 +69,9 @@ too; settings, cache and credentials are preserved.
 - A C99 compiler and `make` for the host tests; Python 3 for the fake server.
   On macOS, Homebrew `jpeg` lets the host simulator show real posters and
   Homebrew `freetype`/`pkg-config` provide text rasterization (pspdev includes
-  FreeType for the PSP build). Homebrew `mbedtls` (or `libmbedtls-dev` on
-  Linux) is needed for the HTTPS client; pspdev includes mbedTLS for the PSP.
+  FreeType for the PSP build). The PSP EBOOT uses mbedTLS from pspdev; the
+  host test build uses a TLS stub because the simulator talks to the fake
+  server over HTTP.
 
 ```sh
 make test        # host unit + fake-server tests (real-server part is optional)

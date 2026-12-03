@@ -62,19 +62,7 @@ endif
 CFLAGS  += $(FREETYPE_CFLAGS)
 LDFLAGS += $(FREETYPE_LIBS)
 
-# TLS for the update/GitHub client.  mbedTLS 2.28 on pspdev, 3.x on the host;
-# the code keeps to the API both versions share.
-MBEDTLS_CFLAGS := $(shell pkg-config --cflags mbedtls 2>/dev/null)
-MBEDTLS_LIBS   := $(shell pkg-config --libs mbedtls 2>/dev/null)
-ifeq ($(strip $(MBEDTLS_LIBS)),)
-MBEDTLS_PREFIX ?= /opt/homebrew/opt/mbedtls
-MBEDTLS_CFLAGS := -I$(MBEDTLS_PREFIX)/include
-MBEDTLS_LIBS   := -L$(MBEDTLS_PREFIX)/lib -lmbedtls -lmbedx509 -lmbedcrypto
-else
-MBEDTLS_LIBS   += -lmbedx509 -lmbedcrypto
-endif
-CFLAGS  += $(MBEDTLS_CFLAGS)
-LDFLAGS += $(MBEDTLS_LIBS)
+# The PSP build links mbedTLS; the host build uses a small TLS stub.
 LDFLAGS += -lz
 
 include mk/core.mk
@@ -105,7 +93,7 @@ ASAN_OBJDIR := build/asan/obj
 ASAN_OBJ    := $(HOST_CORE_SRC:%.c=$(ASAN_OBJDIR)/%.o)
 ASAN_TEST_OBJ := $(TEST_SRC:%.c=$(ASAN_OBJDIR)/%.o)
 ASAN_BIN    := build/aglantha-tests-asan
-ASAN_CFLAGS := $(HOST_CFLAGS) -fsanitize=address,undefined \
+ASAN_CFLAGS := $(HOST_CFLAGS) -DPF_ASAN=1 -fsanitize=address,undefined \
                -fno-sanitize-recover=all -fno-omit-frame-pointer
 ASAN_LDFLAGS := $(LDFLAGS) -fsanitize=address,undefined
 

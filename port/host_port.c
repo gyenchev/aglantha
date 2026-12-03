@@ -139,7 +139,25 @@ uint32_t port_random(void)
 
 void port_random_bytes(void *buf, size_t len)
 {
-    arc4random_buf(buf, len);
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        while (got < len) {
+            ssize_t n = read(fd, p + got, len - got);
+            if (n <= 0) break;
+            got += (size_t)n;
+        }
+        close(fd);
+    }
+    /* /dev/urandom is present on macOS and Linux; keep a deterministic-ish
+     * fallback for the rare container where it is not readable. */
+    while (got < len) {
+        uint32_t r = port_random();
+        size_t n = len - got < sizeof(r) ? len - got : sizeof(r);
+        memcpy(p + got, &r, n);
+        got += n;
+    }
 }
 
 void port_sleep_ms(int ms)
@@ -874,6 +892,19 @@ PfResult port_thread_start(PortThread **out, const char *name, PortThreadFn fn,
         return PF_E_MEM;
     }
     pthread_attr_init(&attr);
+    /* Use a fixed floor instead of the platform default: glibc gives threads
+     * 8 MB and hides oversized frames, while musl (Alpine, used by the release
+     * container) gives only 128 KB, which overflowed the network worker.  The
+     * host also needs more than the PSP's 192 KB for the libc resolver and
+     * http redirect recursion.  Sanitizers inflate frames with redzones, so
+     * they keep the platform default. */
+#if !defined(PF_ASAN)
+    {
+        size_t bytes = (size_t)(stack_kb > 0 ? stack_kb : 0) * 1024u;
+        if (bytes < 1024u * 1024u) bytes = 1024u * 1024u;
+        (void)pthread_attr_setstacksize(&attr, bytes);
+    }
+#endif
     __sync_fetch_and_add(&g_threads, 1);
     if (pthread_create(&t->thread, &attr, host_thread_main, t) != 0) {
         __sync_fetch_and_sub(&g_threads, 1);
