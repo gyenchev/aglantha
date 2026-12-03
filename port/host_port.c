@@ -139,7 +139,25 @@ uint32_t port_random(void)
 
 void port_random_bytes(void *buf, size_t len)
 {
-    arc4random_buf(buf, len);
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        while (got < len) {
+            ssize_t n = read(fd, p + got, len - got);
+            if (n <= 0) break;
+            got += (size_t)n;
+        }
+        close(fd);
+    }
+    /* /dev/urandom is present on macOS and Linux; keep a deterministic-ish
+     * fallback for the rare container where it is not readable. */
+    while (got < len) {
+        uint32_t r = port_random();
+        size_t n = len - got < sizeof(r) ? len - got : sizeof(r);
+        memcpy(p + got, &r, n);
+        got += n;
+    }
 }
 
 void port_sleep_ms(int ms)
