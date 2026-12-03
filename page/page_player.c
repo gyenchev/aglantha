@@ -643,12 +643,17 @@ static void panel_line(const Theme *t, int x, int y, int w,
 }
 
 #define INFO_ROW_H 18
+#define INFO_PAD   14
+/* Label column, and the gutter between the two grid columns. */
+#define INFO_LABEL 88
+#define INFO_GAP   8
 
 static void info_cell(const Theme *t, int x, int y, int w, const char *label,
                       const char *value, uint16_t value_color)
 {
-    text_draw_max(x, y + 3, label, 1, t->text_faint, 84);
-    text_draw_max(x + 88, y + 3, value, 1, value_color, w - 88);
+    text_draw_max(x, y + 4, label, 1, t->text_faint, INFO_LABEL);
+    text_draw_max(x + INFO_LABEL, y + 4, value, 1, value_color,
+                  w - INFO_LABEL);
 }
 
 static const char *reason_short(const char *reason)
@@ -668,46 +673,52 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     char value[160];
     long long pos = app_video_position_ticks(a);
     long long ahead = 0;
-    int col_w = (w - 28) / 2;
-    int ry = y - 4;
+    /* Two columns inside the panel's usual 14 px content margin.  The left
+     * column gets the extra width because its values are the longer ones. */
+    int grid_w = w - INFO_PAD * 2;
+    int right_w = INFO_LABEL * 2;
+    int left_w = grid_w - INFO_GAP - right_w;
+    int cx = x + INFO_PAD + left_w + INFO_GAP;
+    int rx = x + INFO_PAD;
+    int ry = y;
 
     if (a->buffer_valid && a->buffer_end_ticks > pos)
         ahead = (a->buffer_end_ticks - pos) / 10000000LL;
 
     snprintf(value, sizeof(value), "%s",
              a->playback.direct ? "Direct play" : "Transcode");
-    info_cell(t, x, ry, col_w, "Stream", value, t->text);
+    info_cell(t, rx, ry, left_w, "Stream", value, t->text);
 
     snprintf(value, sizeof(value), "%s · %d.%dM",
              a->playback.container[0] ? a->playback.container : "?",
              a->playback.source_bitrate / 1000000,
              (a->playback.source_bitrate % 1000000) / 100000);
-    info_cell(t, x + col_w + 28, ry, col_w, "Source", value, t->text_dim);
+    info_cell(t, cx, ry, right_w, "Source", value, t->text_dim);
     ry += INFO_ROW_H;
 
     snprintf(value, sizeof(value), "%s%s%s",
              a->playback.video_codec[0] ? a->playback.video_codec : "?",
              a->playback.video_profile[0] ? " · " : "",
              a->playback.video_profile);
-    info_cell(t, x, ry, col_w, "Video", value, t->text_dim);
+    info_cell(t, rx, ry, left_w, "Video", value, t->text_dim);
     if (a->playback.video_bitrate > 0)
         snprintf(value, sizeof(value), "%dp · %d.%dM", a->playback.height,
                  a->playback.video_bitrate / 1000000,
                  (a->playback.video_bitrate % 1000000) / 100000);
     else
         snprintf(value, sizeof(value), "%dp", a->playback.height);
-    info_cell(t, x + col_w + 28, ry, col_w, "Video rate", value, t->text_dim);
+    info_cell(t, cx, ry, right_w, "Video rate", value, t->text_dim);
     ry += INFO_ROW_H;
 
     snprintf(value, sizeof(value), "%s %dch %dk",
              a->playback.audio_codec[0] ? a->playback.audio_codec : "?",
              a->playback.audio_channels, a->playback.audio_rate / 1000);
-    info_cell(t, x, ry, col_w, "Audio", value, t->text_dim);
+    info_cell(t, rx, ry, left_w, "Audio", value, t->text_dim);
     {
         int cur = a->video_pending_audio_set
                 ? a->video_pending_audio : app_player_active_audio(a);
         audio_choice_label(a, cur, value, sizeof(value));
-        info_cell(t, x + col_w + 28, ry, col_w, "Track", value, t->text_dim);
+        info_cell(t, cx, ry, right_w, "Track", value, t->text_dim);
     }
     ry += INFO_ROW_H;
 
@@ -720,7 +731,7 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         if (cur >= 0)
             snprintf(value + n, sizeof(value) - n, " · %s",
                      a->sub_local_active ? "device" : "burn");
-        info_cell(t, x, ry, col_w, "Subtitles", value,
+        info_cell(t, rx, ry, left_w, "Subtitles", value,
                   cur == -1 ? t->text_dim : t->text);
     }
     if (a->player_item.type == PF_ITEM_EPISODE)
@@ -729,7 +740,7 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     else
         snprintf(value, sizeof(value), "%s",
                  item_type_name(a->player_item.type));
-    info_cell(t, x + col_w + 28, ry, col_w, "Item", value, t->text_dim);
+    info_cell(t, cx, ry, right_w, "Item", value, t->text_dim);
     ry += INFO_ROW_H;
 
     if (a->ram_buffer_ms > 0)
@@ -737,7 +748,7 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
                  (a->ram_buffer_ms + 999) / 1000);
     else
         snprintf(value, sizeof(value), "Buffering...");
-    info_cell(t, x, ry, col_w, "RAM buffer", value, t->text);
+    info_cell(t, rx, ry, left_w, "RAM buffer", value, t->text);
 
     if (a->cache_cap_bytes > 0) {
         unsigned used_mb = (a->cache_used_bytes + 1048575u) / 1048576u;
@@ -750,10 +761,10 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         else
             snprintf(value, sizeof(value), "%lld s · %u/%u MB",
                      ahead, used_mb, cap_mb);
-        info_cell(t, x + col_w + 28, ry, col_w, "SD buffer", value,
+        info_cell(t, cx, ry, right_w, "SD buffer", value,
                   a->cache_used_bytes ? t->accent : t->text_dim);
     } else {
-        info_cell(t, x + col_w + 28, ry, col_w, "SD buffer", "Off",
+        info_cell(t, cx, ry, right_w, "SD buffer", "Off",
                   t->text_faint);
     }
     ry += INFO_ROW_H;
@@ -763,28 +774,28 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
                          : (a->vpn_enabled
                             ? (a->vpn_up ? "Wi-Fi · VPN up" : "Wi-Fi · VPN down")
                             : "Wi-Fi"));
-    info_cell(t, x, ry, col_w, "Network", value,
+    info_cell(t, rx, ry, left_w, "Network", value,
               a->net_down ? t->bad : t->text);
 
     snprintf(value, sizeof(value), "%d ch · %d seg",
              a->chapter_count, a->segment_count);
-    info_cell(t, x + col_w + 28, ry, col_w, "Extras", value, t->text_dim);
+    info_cell(t, cx, ry, right_w, "Extras", value, t->text_dim);
     ry += INFO_ROW_H;
 
     if (a->playback.reason[0]) {
-        info_cell(t, x, ry, w, "Transcode", reason_short(a->playback.reason),
-                  t->warn);
+        info_cell(t, rx, ry, grid_w, "Transcode",
+                  reason_short(a->playback.reason), t->warn);
         ry += INFO_ROW_H;
     }
     snprintf(value, sizeof(value), "%d kbps · %.16s", a->cfg.bitrate_kbps,
              a->playback.play_session_id);
-    info_cell(t, x, ry, w, "Session", value, t->text_dim);
+    info_cell(t, rx, ry, grid_w, "Session", value, t->text_dim);
     ry += INFO_ROW_H;
 
     snprintf(value, sizeof(value), "%d fps · %d frames%s", a->fps,
              a->video_frames,
              a->adapt_steps ? " · auto quality" : "");
-    info_cell(t, x, ry, w, "Player", value, t->text_dim);
+    info_cell(t, rx, ry, grid_w, "Player", value, t->text_dim);
     (void)ry;
 }
 
