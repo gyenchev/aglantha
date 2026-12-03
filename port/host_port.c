@@ -892,14 +892,16 @@ PfResult port_thread_start(PortThread **out, const char *name, PortThreadFn fn,
         return PF_E_MEM;
     }
     pthread_attr_init(&attr);
-    /* Match the PSP's explicit stack size.  Linux/glibc defaults to 8 MB and
-     * hides oversized frames, but musl (Alpine, used by the release container)
-     * defaults to 128 KB, which overflowed the network worker.  Sanitizers
-     * inflate frames with redzones, so they keep the platform default. */
+    /* Use a fixed floor instead of the platform default: glibc gives threads
+     * 8 MB and hides oversized frames, while musl (Alpine, used by the release
+     * container) gives only 128 KB, which overflowed the network worker.  The
+     * host also needs more than the PSP's 192 KB for the libc resolver and
+     * http redirect recursion.  Sanitizers inflate frames with redzones, so
+     * they keep the platform default. */
 #if !defined(PF_ASAN)
     {
-        size_t bytes = (size_t)(stack_kb > 0 ? stack_kb : 64) * 1024u;
-        if (bytes < 64u * 1024u) bytes = 64u * 1024u;
+        size_t bytes = (size_t)(stack_kb > 0 ? stack_kb : 0) * 1024u;
+        if (bytes < 1024u * 1024u) bytes = 1024u * 1024u;
         (void)pthread_attr_setstacksize(&attr, bytes);
     }
 #endif
