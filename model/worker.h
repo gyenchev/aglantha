@@ -5,6 +5,7 @@
 #define MODEL_WORKER_H
 
 #include "base/session.h"
+#include "base/report.h"
 #include "jelly/api.h"
 #include "jelly/trickplay.h"
 #include "model/poster_cache.h"
@@ -54,7 +55,8 @@ enum {
     NW_JOB_EXTRAS,
     NW_JOB_TRICKPLAY,
     NW_JOB_UPDATE_LIST,
-    NW_JOB_UPDATE_DOWNLOAD
+    NW_JOB_UPDATE_DOWNLOAD,
+    NW_JOB_ISSUE
 };
 
 /* Playlist worker operations (NetJob.op). */
@@ -231,6 +233,15 @@ typedef struct NwUpdateDownloadEvent {
     char          err[API_ERR_MAX];
 } NwUpdateDownloadEvent;
 
+/* Created GitHub issue report (Diagnostics -> send this run's log). */
+typedef struct NwIssueEvent {
+    int  req;
+    int  ok;
+    int  number;            /* created issue number, 0 when unknown */
+    char url[PF_REPORT_URL_MAX];          /* html_url of the created issue */
+    char err[API_ERR_MAX];
+} NwIssueEvent;
+
 typedef struct NwError {
     int  req;
     int  kind;              /* job kind */
@@ -340,6 +351,11 @@ void nw_request_update_download(NetWorker *w, int req, const char *url,
                                 int package);
 int  nw_take_update_list(NetWorker *w, NwUpdateListEvent *out);
 int  nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out);
+/* Sends the current run's log as a GitHub issue.  The sealed token is read by
+ * the UI and wiped from the worker after the request. */
+void nw_request_issue(NetWorker *w, int req, const char *title_id,
+                      const char *token);
+int  nw_take_issue(NetWorker *w, NwIssueEvent *out);
 void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
                         unsigned long *total);
 /* Best-effort playback reporting; failures never reach the UI. */

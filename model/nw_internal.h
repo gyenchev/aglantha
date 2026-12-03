@@ -69,6 +69,7 @@
 #define NJ_TRICKPLAY NW_JOB_TRICKPLAY
 #define NJ_UPDATE_LIST NW_JOB_UPDATE_LIST
 #define NJ_UPDATE_DOWNLOAD NW_JOB_UPDATE_DOWNLOAD
+#define NJ_ISSUE NW_JOB_ISSUE
 
 typedef struct NetJob {
     int  kind;
@@ -93,6 +94,7 @@ typedef struct NetJob {
     char name[96];
     char entry[PF_ID_MAX];
     char url[1200];
+    char report_id[PF_REPORT_ID_MAX];
     PfPlaybackReport report;
 } NetJob;
 
@@ -206,6 +208,9 @@ struct NetWorker {
     int update_list_ready;
     NwUpdateDownloadEvent update;
     int update_ready;
+    NwIssueEvent issue;
+    int issue_ready;
+    char issue_token[PF_REPORT_TOKEN_MAX];
     int update_active;
     unsigned long update_bytes;
     unsigned long update_total;
@@ -283,6 +288,15 @@ void nw_job_playlist(NetWorker *w, NetJob *j);
 void nw_job_theme(NetWorker *w, NetJob *j);
 void nw_job_update_list(NetWorker *w, NetJob *j);
 void nw_job_update_download(NetWorker *w, NetJob *j);
+void nw_job_issue(NetWorker *w, NetJob *j);
+
+/* Turn a full URL into the (host, port, path) shape the HTTP client wants,
+ * and surface GitHub's JSON error message.  Used by the update check, the
+ * asset download and the issue report. */
+PfResult nw_resolve_url(const char *url, char *path, size_t pathcap,
+                        PfConnConfig *conn, char *err, size_t errcap);
+void nw_format_http_error(char *err, size_t cap, const char *body, size_t len,
+                          int status, const char *fallback);
 
 /* nw_image.c */
 void nw_job_image(NetWorker *w, NetJob *j);

@@ -360,9 +360,10 @@ static int read_pending(const char *data_dir, PfUpdatePending *p,
 static int root_protected(const char *name)
 {
     static const char *const keep[] = {
-        "settings.txt", "settings.txt.secrets", "wireguard.conf",
-        "aglantha.log", "update.pending", "EBOOT.PBP", "EBOOT.PBP.tmp",
-        "EBOOT.PBP.bak", "staging", "cache", "script.txt", "capture.flag"
+        "settings.txt", "settings.txt.secrets", "settings.txt.report.secrets",
+        "report.txt", "wireguard.conf", "aglantha.log", "update.pending",
+        "EBOOT.PBP", "EBOOT.PBP.tmp", "EBOOT.PBP.bak", "staging", "cache",
+        "script.txt", "capture.flag"
     };
     size_t i;
     for (i = 0; i < sizeof(keep) / sizeof(keep[0]); i++)

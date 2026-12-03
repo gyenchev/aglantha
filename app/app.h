@@ -393,6 +393,12 @@ typedef struct App {
     char update_staged[PF_UPDATE_PATH_MAX];
     char update_version[PF_UPDATE_VERSION_MAX];
 
+    int  issue_state;       /* 0 idle, 1 sending, 2 sent, 3 failed */
+    int  issue_req;
+    int  issue_number;
+    char issue_url[PF_REPORT_URL_MAX];
+    char issue_err[API_ERR_MAX];
+
     int  bw_state;          /* APP_BW_* */
     int  bw_req;
     int  bw_kbps;
@@ -509,6 +515,11 @@ void     app_update_tick(App *a);
 void     app_update_boot_commit(App *a);
 void     app_take_update(App *a);
 
+/* app_issue.c — send this run's log as a GitHub issue from Diagnostics. */
+void     app_issue_import_token(App *a);
+void     app_issue_send(App *a, const char *value);
+void     app_take_issue(App *a);
+
 enum {
     APP_EDIT_HOST = 1,
     APP_EDIT_PORT,
@@ -517,7 +528,8 @@ enum {
     APP_EDIT_DEVICE,
     APP_EDIT_SEARCH,
     APP_EDIT_PLAYLIST,
-    APP_EDIT_PLAYLIST_RENAME
+    APP_EDIT_PLAYLIST_RENAME,
+    APP_EDIT_REPORT
 };
 
 const Theme *app_theme(const App *a);

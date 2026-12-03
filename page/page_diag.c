@@ -76,6 +76,35 @@ void page_diag_draw(App *a)
         text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20);
         y += lh + 2;
     }
+    {
+        char report[240];
+        uint16_t color = t->text_dim;
+
+        if (a->issue_state == 1) {
+            snprintf(report, sizeof(report), "Report: sending to GitHub...");
+        } else if (a->issue_state == 2) {
+            if (a->issue_number > 0)
+                snprintf(report, sizeof(report),
+                         "Report: issue #%d created", a->issue_number);
+            else
+                pf_strlcpy(report, "Report: issue created", sizeof(report));
+            color = t->good;
+        } else if (a->issue_state == 3) {
+            snprintf(report, sizeof(report), "Report: %s", a->issue_err);
+            color = t->bad;
+        } else {
+            snprintf(report, sizeof(report),
+                     UI_BTN_CROSS " Send this run's log to GitHub");
+        }
+        text_draw_max(UI_MARGIN, y, report, 1, color, PORT_SCREEN_W - 20);
+        y += lh;
+        if (a->issue_state == 2 && a->issue_url[0]) {
+            text_draw_max(UI_MARGIN, y, a->issue_url, 1, t->text_faint,
+                          PORT_SCREEN_W - 20);
+            y += log_lh;
+        }
+        y += 2;
+    }
     text_draw(UI_MARGIN, y, "Recent log", 1, t->accent); y += lh;
 
     pf_log_ring(logbuf, sizeof(logbuf) - 1);
@@ -114,5 +143,7 @@ void page_diag_input(App *a, PfKey key)
     } else if (key == PFK_TRIANGLE) {
         Page *vp = app_push(a, PAGE_VPN, "VPN");
         app_enter_page(a, vp);
+    } else if (key == PFK_CROSS) {
+        app_begin_edit(a, APP_EDIT_REPORT);
     }
 }

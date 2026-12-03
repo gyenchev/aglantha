@@ -449,6 +449,20 @@ int nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out)
     return got;
 }
 
+int nw_take_issue(NetWorker *w, NwIssueEvent *out)
+{
+    int got = 0;
+    if (!w || !out) return 0;
+    nw_lock(w);
+    if (w->issue_ready) {
+        *out = w->issue;
+        w->issue_ready = 0;
+        got = 1;
+    }
+    nw_unlock(w);
+    return got;
+}
+
 void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
                         unsigned long *total)
 {

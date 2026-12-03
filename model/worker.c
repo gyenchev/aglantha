@@ -125,6 +125,7 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_THEME: nw_job_theme(w, j); break;
     case NJ_UPDATE_LIST: nw_job_update_list(w, j); break;
     case NJ_UPDATE_DOWNLOAD: nw_job_update_download(w, j); break;
+    case NJ_ISSUE: nw_job_issue(w, j); break;
     case NJ_IMAGE: nw_job_image(w, j); break;
     case NJ_MARK_PLAYED:
     case NJ_MARK_FAV: nw_job_mark(w, j); break;

@@ -84,6 +84,7 @@ class State:
         self.playback_info = 0
         self.segment_requests = 0
         self.trickplay_requests = 0
+        self.report_issues = 0
 
 STATE = State()
 
@@ -562,6 +563,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "playback_info": STATE.playback_info,
                                 "segment_requests": STATE.segment_requests,
                                 "trickplay_requests": STATE.trickplay_requests,
+                                "report_issues": STATE.report_issues,
                                 "played": STATE.played, "favorites": STATE.favorites,
                                 "resume": STATE.resume, "tokens": len(STATE.tokens)})
             return
@@ -858,6 +860,27 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     STATE.auth_failures += 1
                     self.send_json({"error": "bad credentials"}, 401)
+            return
+        if path == "/api/github/issues":
+            # The issue report endpoint: Bearer token, JSON title/body.
+            if self.headers.get("Authorization", "") != "Bearer test-token":
+                self.send_json({"message": "Bad credentials"}, 401)
+                return
+            try:
+                data = json.loads(body.decode() or "{}")
+            except Exception:
+                data = {}
+            title = data.get("title", "")
+            text = data.get("body", "")
+            if not title.startswith("Aglantha report: ") or not text:
+                self.send_json({"message": "Validation Failed"}, 422)
+                return
+            with STATE.lock:
+                STATE.report_issues += 1
+                n = STATE.report_issues
+            self.send_json({"number": n,
+                            "html_url": "https://github.com/gyenchev/aglantha/"
+                                        "issues/%d" % n}, 201)
             return
         if not self.require_auth():
             return
