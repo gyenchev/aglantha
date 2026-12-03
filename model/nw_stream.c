@@ -27,15 +27,15 @@ static int stream_paused(NetWorker *w)
 }
 
 /* The SD feeder needs a full segment buffer next to the network scratch one.
- * Both are 1 MB, and allocating the feeder only when a stream starts can fail
- * even when plenty of heap is free: browsing has already split the heap into
- * smaller blocks.  Reserve it as soon as SD buffering is configured, while the
- * heap is still contiguous, and keep it for the rest of the session. */
+ * Both are 1 MB, but the 6 MB C heap cannot hold them together with the
+ * playlist/audio buffers once fonts and browsing have taken their share.
+ * Keep the feeder in the user partition instead, where the video window also
+ * lives, and reserve it as soon as SD buffering is configured. */
 int nw_stream_reserve_feed(NetWorker *w)
 {
     if (!w) return 0;
     if (w->fseg) return 1;
-    w->fseg = (uint8_t *)pf_mem_alloc_aligned(NW_SEG_CAP, 64);
+    w->fseg = (uint8_t *)port_mem_alloc_large(NW_SEG_CAP);
     if (!w->fseg) {
         uint32_t freemem = 0, maxblock = 0;
         port_memory_info(&freemem, &maxblock);

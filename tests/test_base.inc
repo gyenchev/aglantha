@@ -1997,6 +1997,23 @@ static void port_test_sleeper(void *arg)
 
 static void test_port(void)
 {
+    /* --- large blocks can coexist and are freed by their own pointer ---- */
+    {
+        uint8_t *a = (uint8_t *)port_mem_alloc_large(1024);
+        uint8_t *b = (uint8_t *)port_mem_alloc_large(2048);
+        CHECK(a != NULL);
+        CHECK(b != NULL);
+        CHECK(a != b);
+        if (a && b) {
+            memset(a, 0x11, 1024);
+            memset(b, 0x22, 2048);
+            CHECK_INT(a[0], 0x11);
+            CHECK_INT(b[2047], 0x22);
+        }
+        port_mem_free_large(a);
+        port_mem_free_large(b);
+    }
+
     /* --- mkdir is idempotent ------------------------------------------- */
     {
         const char *dir = test_path("port-mkdir");

@@ -72,8 +72,9 @@ void        port_nickname(char *buf, size_t cap);
 int         port_hw_id(uint8_t *out, size_t cap);
 
 /* --------------------------------------------------------- large buffers */
-/* A user-partition block, for buffers too large for the C heap (the video
- * decode window).  One live block at a time. */
+/* User-partition blocks for buffers too large for the C heap (the video
+ * decode window, the SD feeder scratch buffer).  Allocate a few at a time;
+ * free each with the pointer returned by port_mem_alloc_large(). */
 void *port_mem_alloc_large(size_t bytes);
 void  port_mem_free_large(void *ptr);
 
