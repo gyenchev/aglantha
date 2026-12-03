@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build EBOOT and publish release
+    runs-on: ubuntu-latest
+    container: pspdev/pspdev:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: apk add --no-cache make zip curl jq
+
+      - name: Build EBOOT.PBP and install zip
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          export PATH="/usr/local/pspdev/bin:$PATH"
+          make psp
+          test -s psp/EBOOT.PBP
+          test -s build/aglantha-psp.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          api="https://api.github.com/repos/$REPO"
+          auth="Authorization: Bearer $GH_TOKEN"
+          accept="Accept: application/vnd.github+json"
+
+          rel=""
+          for i in 1 2 3 4 5; do
+            if rel=$(curl -fsS -H "$auth" -H "$accept" "$api/releases/tags/$TAG" 2>/dev/null); then
+              break
+            fi
+            payload=$(jq -n --arg tag "$TAG" --arg name "Aglantha ${TAG#v}" \
+              --arg body "Automated release for $TAG." \
+              '{tag_name:$tag,name:$name,body:$body,draft:false,prerelease:false}')
+            if rel=$(curl -fsS -X POST -H "$auth" -H "$accept" \
+                "$api/releases" -d "$payload" 2>/dev/null); then
+              break
+            fi
+            sleep 5
+          done
+          test -n "$rel" || { echo "could not create or find release $TAG" >&2; exit 1; }
+          id=$(printf '%s' "$rel" | jq -r '.id')
+
+          assets=$(curl -fsS -H "$auth" -H "$accept" "$api/releases/$id/assets")
+          for name in EBOOT.PBP aglantha-psp.zip; do
+            aid=$(printf '%s' "$assets" | jq -r --arg n "$name" '.[] | select(.name == $n) | .id' | head -n1)
+            if [ -n "$aid" ] && [ "$aid" != "null" ]; then
+              curl -fsS -X DELETE -H "$auth" -H "$accept" "$api/releases/assets/$aid"
+            fi
+          done
+
+          curl -fsS -X POST -H "$auth" -H "Content-Type: application/octet-stream" \
+            --data-binary @psp/EBOOT.PBP \
+            "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=EBOOT.PBP" >/dev/null
+          curl -fsS -X POST -H "$auth" -H "Content-Type: application/zip" \
+            --data-binary @build/aglantha-psp.zip \
+            "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=aglantha-psp.zip" >/dev/null
+          echo "published $TAG"
