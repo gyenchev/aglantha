@@ -12,7 +12,7 @@ static const char *const UPDATE_JSON =
     "\"prerelease\":true,\"published_at\":\"2026-01-05T06:00:00Z\","
     "\"body\":\"do not show\",\"assets\":[{\"name\":\"EBOOT.PBP\","
     "\"size\":10,\"browser_download_url\":\"http://h/e1\"}]},"
-    "{\"tag_name\":\"v1.5.0\",\"name\":\"Aglantha 1.5.0\",\"draft\":false,"
+    "{\"tag_name\":\"v99.0.0\",\"name\":\"Aglantha 99.0.0\",\"draft\":false,"
     "\"prerelease\":false,\"published_at\":\"2026-01-02T06:00:00Z\","
     "\"body\":\"First line.\\n\\nSecond   line.\",\"assets\":["
     "{\"name\":\"aglantha-psp.zip\",\"size\":20,"
@@ -55,9 +55,9 @@ static void test_update_json(void)
               PF_OK);
     CHECK_INT(list.count, 3);
     if (list.count < 3) return;
-    CHECK_STR(list.releases[0].tag, "v1.5.0");
-    CHECK_STR(list.releases[0].version, "1.5.0");
-    CHECK_STR(list.releases[0].name, "Aglantha 1.5.0");
+    CHECK_STR(list.releases[0].tag, "v99.0.0");
+    CHECK_STR(list.releases[0].version, "99.0.0");
+    CHECK_STR(list.releases[0].name, "Aglantha 99.0.0");
     CHECK_STR(list.releases[0].date, "2026-01-02");
     CHECK_STR(list.releases[0].notes, "First line. Second line.");
     CHECK_STR(list.releases[0].url, "http://h/z.zip");
@@ -90,7 +90,7 @@ static void test_update_pending(void)
     PfUpdatePending p, q;
     char text[PF_UPDATE_PENDING_MAX];
     memset(&p, 0, sizeof(p));
-    pf_strlcpy(p.version, "1.5.0", sizeof(p.version));
+    pf_strlcpy(p.version, "99.0.0", sizeof(p.version));
     p.size = 12345;
     pf_strlcpy(p.target, "ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP",
                sizeof(p.target));
@@ -384,8 +384,8 @@ static void test_update_worker(void)
     CHECK_INT(le.ok, 1);
     CHECK_INT(le.list.count, 4);
     if (le.list.count > 0) {
-        CHECK_STR(le.list.releases[0].tag, "v1.5.0");
-        CHECK_STR(le.list.releases[0].version, "1.5.0");
+        CHECK_STR(le.list.releases[0].tag, "v99.0.0");
+        CHECK_STR(le.list.releases[0].version, "99.0.0");
         CHECK_STR(le.list.releases[0].date, "2026-01-02");
         CHECK(strstr(le.list.releases[0].notes, "software update") != NULL);
         CHECK(strchr(le.list.releases[0].notes, '\n') == NULL);
@@ -421,7 +421,7 @@ static void test_update_worker(void)
         CHECK_INT(de.req, req);
         CHECK_INT(de.ok, 1);
         CHECK_INT((long long)de.bytes, (long long)le.list.releases[0].size);
-        CHECK_STR(de.version, "1.5.0");
+        CHECK_STR(de.version, "99.0.0");
         CHECK(strstr(de.staged, "staging/pkg/EBOOT.PBP") != NULL);
         CHECK(port_fs_exists(de.staged));
 
@@ -437,7 +437,7 @@ static void test_update_worker(void)
                                     sizeof(pending_text) - 1, &len),
                   PF_OK);
         CHECK_INT(pf_update_pending_parse(pending_text, len, &pending), PF_OK);
-        CHECK_STR(pending.version, "1.5.0");
+        CHECK_STR(pending.version, "99.0.0");
         CHECK_INT(pending.package, 1);
         CHECK(strstr(pending.pkg, "staging/pkg") != NULL);
         CHECK(strstr(pending.staged, "staging/pkg/EBOOT.PBP") != NULL);
@@ -505,7 +505,7 @@ static void test_update_ui(void)
 
     app_tap(&app, PFK_CROSS);
     CHECK_INT(app.confirm_active, 1);
-    CHECK(strstr(app.confirm_msg, "Install v1.5.0") != NULL);
+    CHECK(strstr(app.confirm_msg, "Install v99.0.0") != NULL);
     app_tap(&app, PFK_CROSS);
     CHECK(app_wait(&app, pred_update_done, 20000));
     /* The host has no CFW loader, so the launch returns and the page keeps a

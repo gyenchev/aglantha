@@ -404,7 +404,7 @@ def github_releases(port):
         release("v1.6.0-rc1", "Aglantha 1.6.0 RC1", "2026-01-05",
                 "Release candidate that must not appear.",
                 prerelease=True),
-        release("v1.5.0", "Aglantha 1.5.0", "2026-01-02",
+        release("v99.0.0", "Aglantha 99.0.0", "2026-01-02",
                 "Fixed subtitle centring and poster-cache compaction.\n\n"
                 "Adds the in-app software update."),
         release("v1.4.1", "Aglantha 1.4.1", "2025-12-20",
