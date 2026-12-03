@@ -145,6 +145,8 @@ int main(int argc, char **argv)
     for (i = 0; i < PF_ARRAY_LEN(g_tests); i++) {
         if (g_filter && !strstr(g_tests[i].name, argv[1])) continue;
         g_current = g_tests[i].name;
+        fprintf(stderr, "TEST %s\n", g_current);
+        fflush(stderr);
         g_tests[i].fn();
         passed++;
     }
