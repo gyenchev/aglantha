@@ -33,6 +33,7 @@ void nw_job_issue(NetWorker *w, NetJob *j)
     uint8_t *scratch = NULL;
     char *log, *body, *json, *resp;
     size_t json_len;
+    size_t log_len;
     int number = 0;
     PfResult r;
 
@@ -70,18 +71,23 @@ void nw_job_issue(NetWorker *w, NetJob *j)
 
     nw_get_stats(w, &st);
     port_memory_info(&freemem, &maxblock);
+    /* The file keeps several runs so a broken-network run can be reported
+     * after a reconnect or restart; the ring is the fallback. */
+    log_len = pf_log_tail(log, PF_REPORT_LOG_MAX);
+    if (log_len == 0) pf_log_ring(log, PF_REPORT_LOG_MAX);
     snprintf(meta, sizeof(meta),
              "- Aglantha %s · %s · CPU %d MHz\n"
              "- RAM: %u KB free, largest block %u KB\n"
              "- VPN: %s\n"
              "- Requests: %d done, %d queued\n"
-             "- Poster cache: %d entries, %u KB\n",
+             "- Poster cache: %d entries, %u KB\n"
+             "- Log: %s\n",
              PF_VERSION, port_platform_name(), port_cpu_mhz(),
              (unsigned)(freemem / 1024), (unsigned)(maxblock / 1024),
              st.vpn_enabled ? st.vpn_state : "off", st.jobs_done, st.pending,
-             st.cache_entries, (unsigned)(st.cache_bytes / 1024));
+             st.cache_entries, (unsigned)(st.cache_bytes / 1024),
+             log_len ? "this run and earlier runs" : "this run only");
 
-    pf_log_ring(log, PF_REPORT_LOG_MAX);
     pf_strlcpy(host, w->conn.host, sizeof(host));
     pf_strlcpy(user, w->conn.user, sizeof(user));
     r = pf_report_body(j->report_id, meta, log, host, user, body,

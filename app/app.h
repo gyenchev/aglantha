@@ -455,6 +455,8 @@ void     app_toast(App *a, const char *msg, int bad);
 /* Opens the PSP Wi-Fi dialog, asking first when a connection would be dropped. */
 void     app_open_netconf(App *a);
 void     app_confirm_playlist_delete(App *a, const Item *playlist);
+/* Diagnostics: delete the stored log after a confirmation. */
+void     app_confirm_clear_logs(App *a);
 int      app_next_req(App *a);
 void     app_load_home(App *a);
 void     app_load_list(App *a);

@@ -130,7 +130,8 @@ void page_diag_draw(App *a)
         }
     }
     ui_footer2(t, UI_BTN_UP UI_BTN_DOWN " Scroll  " UI_BTN_TRIANGLE " VPN  "
-               UI_BTN_SQUARE " Clear cache", UI_BTN_CIRCLE " Back");
+               UI_BTN_SQUARE " Cache  " UI_BTN_L " Logs",
+               UI_BTN_CIRCLE " Back");
 }
 
 void page_diag_input(App *a, PfKey key)
@@ -143,6 +144,8 @@ void page_diag_input(App *a, PfKey key)
     } else if (key == PFK_TRIANGLE) {
         Page *vp = app_push(a, PAGE_VPN, "VPN");
         app_enter_page(a, vp);
+    } else if (key == PFK_L) {
+        app_confirm_clear_logs(a);
     } else if (key == PFK_CROSS) {
         app_begin_edit(a, APP_EDIT_REPORT);
     }

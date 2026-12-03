@@ -68,6 +68,7 @@ PfResult app_init(App *a, const char *data_dir)
     char nick[64];
     int had_settings = 0;
     int paths_ok;
+    int report_logs = 0;
     memset(a, 0, sizeof(*a));
     a->held_dir = -1;
     pf_strlcpy(a->data_dir, data_dir && data_dir[0] ? data_dir : port_data_dir(),
@@ -102,7 +103,10 @@ PfResult app_init(App *a, const char *data_dir)
     }
     if (!app_join_path(path, sizeof(path), a->data_dir, "aglantha.log"))
         paths_ok = 0;
-    pf_log_init(path, a->cfg.logging);
+    /* A configured report token keeps a multi-run log, so a run that broke
+     * the network can still be reported after a reconnect or restart. */
+    report_logs = app_issue_token_configured(a);
+    pf_log_init(path, a->cfg.logging || report_logs);
     pf_logf("Aglantha %s on %s (%s)", PF_VERSION, port_platform_name(),
             port_on_psp() ? "PSP" : "host");
     pf_logf("data dir: %s", a->data_dir);
@@ -135,6 +139,10 @@ PfResult app_init(App *a, const char *data_dir)
         pf_logf("net: startup profile %d (network dialog skipped)",
                 a->cfg.network_profile);
     app_issue_import_token(a);
+    if (!pf_log_enabled() && app_issue_token_configured(a)) {
+        pf_log_set_enabled(1);
+        pf_logf("report: log history enabled");
+    }
     a->worker = nw_start(&a->cfg, &a->poster_px[0][0], a->backdrop_px);
     if (!a->worker) {
         pf_logf("fatal: network worker could not start");

@@ -19,6 +19,19 @@ static int issue_secret_path(App *a, char *out, size_t cap)
     return 1;
 }
 
+int app_issue_token_configured(App *a)
+{
+    char sealed[340];
+    PfSecrets sec;
+    PfResult r;
+
+    if (!a || !issue_secret_path(a, sealed, sizeof(sealed))) return 0;
+    memset(&sec, 0, sizeof(sec));
+    r = pf_secret_load(sealed, &sec);
+    memset(&sec, 0, sizeof(sec));
+    return r == PF_OK;
+}
+
 void app_issue_import_token(App *a)
 {
     static const char template_text[] =
