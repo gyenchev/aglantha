@@ -15,6 +15,9 @@ typedef enum {
 PfResult     port_net_init(void);
 void         port_net_shutdown(void);
 PortNetState port_net_state(void);
+/* Increments on every APCTL state change, so the VPN can notice a link
+ * transition that happened between two pump calls. */
+uint32_t port_net_generation(void);
 PfResult     port_net_ensure(int timeout_ms);   /* may open APCTL dialog? no */
 /* Called from the network wait loops so a player can keep feeding its ring
  * from the card while a connect/handshake/receive is stalled. */
@@ -40,8 +43,9 @@ int          port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms);
 int          port_tcp_recv(int fd, void *buf, size_t len, int timeout_ms);
 void         port_tcp_close(int fd);
 
-/* UDP for the WireGuard transport.  Addresses are IPv4 in network byte order. */
-int  port_udp_open(char *err, size_t errcap);
+/* UDP for the WireGuard transport.  Addresses are IPv4 in network byte order.
+ * `port` 0 binds an ephemeral port; otherwise the configured ListenPort. */
+int  port_udp_open(int port, char *err, size_t errcap);
 int  port_udp_resolve(const char *host, uint32_t *addr_be, char *err, size_t errcap);
 int  port_udp_sendto(int fd, uint32_t addr_be, int port, const void *buf,
                      size_t len, int timeout_ms);

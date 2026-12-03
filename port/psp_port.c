@@ -828,6 +828,7 @@ int port_fs_write_file_atomic(const char *path, const void *buf, size_t len)
 /* ---------------------------------------------------------------- network */
 static int g_net_inited;
 static int g_net_state;
+static volatile uint32_t g_net_generation;
 static int g_saved_wlan_power_save = -1;
 static int g_pref_profile;
 /* The UI kicks the link every couple of seconds while the worker may already
@@ -840,6 +841,7 @@ static void apctl_handler(int old_state, int new_state, int event, int error, vo
     (void)arg;
     pf_logf("net: apctl %d -> %d (event %d, error 0x%08X)", old_state,
             new_state, event, error);
+    if (new_state != old_state) g_net_generation++;
     if (new_state == PSP_NET_APCTL_STATE_GOT_IP) g_net_state = PORT_NET_CONNECTED;
     else if (new_state >= PSP_NET_APCTL_STATE_SCANNING &&
              new_state <= PSP_NET_APCTL_STATE_KEY_EXCHANGE)
@@ -947,6 +949,8 @@ PortNetState port_net_state(void)
     default: return PORT_NET_DOWN;
     }
 }
+
+uint32_t port_net_generation(void) { return g_net_generation; }
 
 int port_wlan_switch_on(void)
 {
@@ -1312,7 +1316,7 @@ void port_tcp_close(int fd)
 }
 
 /* -------------------------------------------------------------------- UDP */
-int port_udp_open(char *err, size_t errcap)
+int port_udp_open(int port, char *err, size_t errcap)
 {
     struct sockaddr_in sa;
     int fd, one = 1;
@@ -1346,7 +1350,7 @@ int port_udp_open(char *err, size_t errcap)
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
-    sa.sin_port = 0;
+    sa.sin_port = htons((uint16_t)port);
     if (sceNetInetBind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         sceNetInetClose(fd);
         if (err) pf_strlcpy(err, "Could not bind UDP socket", errcap);

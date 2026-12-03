@@ -35,17 +35,51 @@ so it can be registered on the server.
 The private and preshared keys remain in clear text in `wireguard.conf` on the
 Memory Stick; revoke the peer if the card is lost.
 
+## Socket and retries
+
+The UDP socket is opened once per tunnel, not per retry. It binds `ListenPort`
+when the config sets one (otherwise an ephemeral port) and is kept until the
+Wi-Fi link changes or a hard UDP error occurs, like the official clients.
+Retries reuse the same socket and source port. A link transition is detected
+with an APCTL generation counter, so a short drop between two pump calls is
+not missed.
+
 ## Handshake timestamps
 
-WireGuard rejects an initiation unless its TAI64N timestamp is strictly greater
-than the last one accepted for that peer, so a client clock that goes backwards
-locks the peer out until the server restarts. Aglantha therefore persists a TAI64N
-*ceiling* in `vpn.state.a`/`vpn.state.b`: every timestamp sent is below the
-saved value, and the ceiling is extended a few minutes ahead before a packet can
-cross it. A battery pull or forced exit cannot replay a timestamp, and a reset
-PSP RTC still produces a monotonic value. Failed retries step the timestamp
-forward (1 h, 2 h, … up to 24 h per attempt) to repair a ceiling that is somehow
-behind the server; WireGuard accepts future timestamps.
+The initiation carries the TAI64N form of the wall clock, like the official
+clients. The peer keeps the greatest timestamp it has seen and rejects anything
+not greater, so the PSP clock must be roughly correct: a clock reset to 2000 is
+refused until it is set (or the server peer is recreated). Nothing is persisted
+across restarts; within one run the client never repeats a value. Responders
+accept future timestamps, so a clock that is simply ahead is not a rejection
+cause by itself. The `vpn.state.a`/`vpn.state.b` ceiling used by earlier builds
+is ignored and removed on startup.
+
+## Troubleshooting a silent handshake
+
+When the VPN page stays at "Handshaking" and the log shows `wg: initiation
+peer ...` with no `diag: rx` lines, the console is sending but nothing comes
+back. After 30 s the VPN line changes to `No reply from the VPN endpoint`
+instead of waiting forever. Check, in this order:
+
+1. **UDP to the endpoint is allowed.** WireGuard is UDP only. A guest Wi-Fi or
+   firewall that drops outbound UDP looks exactly like this.
+2. **The peer public key on the server matches the key shown on the VPN page.**
+   An unknown key is dropped silently.
+3. **The endpoint address and port are the server's current ones.** A changed
+   ISP address, a moved listen port or a port forward to the wrong host also
+   produces silence.
+4. **Same-LAN testing needs NAT loopback.** If the console and the server are on
+   the same network and the endpoint is the router's public IP, the packet has
+   to hairpin back in; use the server's LAN address while testing at home.
+5. **Reset a stuck peer on the server.** RouterOS can hold a peer's
+   `current-endpoint-address` from an old network and keep answering there;
+   disabling and re-enabling the peer (or the WireGuard interface) clears it.
+
+A timestamp does not explain silence. Every mainstream client sends the current
+wall clock, every responder only rejects a timestamp that is not greater than
+the last one it stored for that peer, and a future timestamp is accepted.
+Aglantha now does the same; it no longer persists a timestamp across restarts.
 
 ## Limits
 

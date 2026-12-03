@@ -11,35 +11,17 @@
 static void test_wg(void)
 {
     {
+        /* Official clients stamp each initiation with the wall clock; keep a
+         * monotonic guard in-process so a clock step cannot repeat a value. */
         const uint64_t last = 1796001941ULL;
         const uint64_t wall = 1795949977ULL;
-        CHECK_INT(wg_next_timestamp(0, wall, 0), wall);
-        CHECK_INT(wg_next_timestamp(last, wall, 0), last + 1);
-        CHECK_INT(wg_next_timestamp(last, last, 0), last + 1);
-        CHECK_INT(wg_next_timestamp(last, last + 10, 0), last + 10);
-        CHECK_INT(wg_next_timestamp(last + 30, last + 10, 0), last + 31);
-        CHECK_INT(wg_next_timestamp(last, wall, 3600), last + 3601);
-        CHECK_INT(wg_next_timestamp(0, wall, 7200), wall + 7200);
-        CHECK_INT(wg_next_timestamp(0, 0, 0), 1);
-        CHECK_INT(wg_next_timestamp(0, 0, 7200), 7201);
-    }
-    {
-        /* The persisted ceiling must stay above every timestamp sent, so a
-         * crash that loses the in-memory "last" cannot replay a value. */
-        const uint64_t wall = 1795951810ULL;
-        uint64_t ceil = 1796059848ULL;
-        uint64_t last = ceil;
-        uint64_t sent = 0;
-        int i;
-        for (i = 0; i < 8; i++) {
-            uint64_t sec = wg_next_timestamp(last, wall + (uint64_t)i * 120, 0);
-            if (sec + 1 >= ceil) ceil = sec + 300;
-            CHECK(sec < ceil);
-            CHECK(sec > sent);
-            sent = sec;
-            last = sec;
-        }
-        CHECK(wg_next_timestamp(ceil, wall, 0) > sent);
+        CHECK_INT(wg_next_timestamp(0, wall), wall);
+        CHECK_INT(wg_next_timestamp(last, wall), last + 1);
+        CHECK_INT(wg_next_timestamp(last, last), last + 1);
+        CHECK_INT(wg_next_timestamp(last, last + 10), last + 10);
+        CHECK_INT(wg_next_timestamp(last + 30, last + 10), last + 31);
+        CHECK_INT(wg_next_timestamp(0, 0), 1);
+        CHECK_INT(wg_next_timestamp(123, 0), 124);
     }
     {
         uint8_t hash[32];
@@ -85,6 +67,7 @@ static void test_wg(void)
             "Address = 10.8.0.2/24\n"
             "DNS = 192.168.1.1\n"
             "MTU = 1420\n"
+            "ListenPort = 51999\n"
             "[Peer]\n"
             "PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
             "PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
@@ -98,6 +81,7 @@ static void test_wg(void)
         CHECK_INT(c.endpoint_port, 51820);
         CHECK_STR(c.endpoint_host, "127.0.0.1");
         CHECK_STR(c.dns_first, "192.168.1.1");
+        CHECK_INT(c.listen_port, 51999);
         CHECK_INT(c.keepalive, 25);
         CHECK_INT(c.has_psk, 1);
     }

@@ -46,9 +46,10 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] VPN handshake waits for Wi-Fi; rekey recovers after Wi-Fi reconnects
 - [ ] Remove Wi-Fi → VPN status error; reconnect → recovers
 - [ ] Suspend/resume → tunnel resets and reconnects without a stale session
-- [ ] PSP clock set backwards → handshake still succeeds (`vpn.state` ceiling)
+- [ ] PSP clock set back after a handshake → handshake is refused until the
+      clock is corrected or the server peer is recreated (official behaviour)
 - [ ] Kill/exit the app without a clean VPN close → next launch reconnects
-      (the log shows `probe` on at most a few initiations)
+      (no persisted handshake timestamp)
 - [ ] Private key/PSK never appear in logs; config survives restart
 - [ ] Playback still starts and runs while the VPN is up
 - [ ] Drop the VPN mid-playback → corner link glyph, playback resumes after the

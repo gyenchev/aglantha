@@ -313,6 +313,7 @@ static int  g_fake_port;
 PfResult port_net_init(void) { return PF_OK; }
 void port_net_shutdown(void) {}
 PortNetState port_net_state(void) { return PORT_NET_CONNECTED; }
+uint32_t port_net_generation(void) { return 0; }
 static PortWaitHook g_wait_hook;
 static void *g_wait_ctx;
 void port_set_wait_hook(PortWaitHook fn, void *ctx)
@@ -441,7 +442,7 @@ void port_tcp_close(int fd)
 }
 
 /* -------------------------------------------------------------------- UDP */
-int port_udp_open(char *err, size_t errcap)
+int port_udp_open(int port, char *err, size_t errcap)
 {
     struct sockaddr_in sa;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -453,7 +454,7 @@ int port_udp_open(char *err, size_t errcap)
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
-    sa.sin_port = 0;
+    sa.sin_port = htons((uint16_t)port);
     if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         close(fd);
         if (err) pf_strlcpy(err, "Could not bind UDP socket", errcap);
