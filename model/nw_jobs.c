@@ -181,6 +181,13 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
     if (!w->subtext) {
         w->subtext = (char *)pf_mem_alloc(NW_SUBTEXT_CAP);
         if (!w->subtext) {
+            uint32_t freemem = 0, maxblock = 0;
+            port_memory_info(&freemem, &maxblock);
+            pf_logf("subtitles: no memory for the %u KB buffer "
+                    "(free %u KB, largest %u KB); track %d not fetched",
+                    (unsigned)(NW_SUBTEXT_CAP / 1024u),
+                    (unsigned)(freemem / 1024u), (unsigned)(maxblock / 1024u),
+                    j->sub_index);
             nw_post_subtitle(w, j->req, 0, NULL, 0, "No memory for subtitles");
             return;
         }
@@ -191,18 +198,20 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
              "/Videos/%s/%s/Subtitles/%d/Stream.srt", j->id, media,
              j->sub_index);
     pf_conn_path(&w->api.conn, api_path, path, sizeof(path));
+    pf_logf("subtitles: GET %s", api_path);
     r = api_fetch_path(&w->api, path, (uint8_t *)w->subtext,
                        w->subtext_cap - 1, &len, err, sizeof(err));
     if (r != PF_OK || len == 0) {
-        pf_logf("subtitles: track %d fetch failed: %s", j->sub_index,
-                err[0] ? err : pf_result_str(r));
+        pf_logf("subtitles: track %d fetch failed: %s (HTTP %d, %u bytes)",
+                j->sub_index, err[0] ? err : pf_result_str(r),
+                w->api.last_http, (unsigned)len);
         nw_post_subtitle(w, j->req, 0, NULL, 0,
                       err[0] ? err : "Subtitle track is not available");
         return;
     }
     w->subtext[len] = 0;
-    pf_logf("subtitles: track %d fetched %u bytes", j->sub_index,
-            (unsigned)len);
+    pf_logf("subtitles: track %d fetched %u bytes (HTTP %d)", j->sub_index,
+            (unsigned)len, w->api.last_http);
     nw_post_subtitle(w, j->req, 1, w->subtext, len, NULL);
 }
 

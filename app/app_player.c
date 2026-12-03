@@ -198,7 +198,10 @@ int app_player_fetch_sub(App *a, int index)
     a->subtitle_pending_index = index;
     nw_request_subtitle(a->worker, a->subtitle_req, a->player_item.id,
                         a->playback.media_source_id, index);
-    pf_logf("subtitles: fetching track %d for local render", index);
+    pf_logf("subtitles: fetching track %d for local render (item %s, source %s)",
+            index, a->player_item.id,
+            a->playback.media_source_id[0] ? a->playback.media_source_id
+                                           : "(item)");
     return 1;
 }
 
