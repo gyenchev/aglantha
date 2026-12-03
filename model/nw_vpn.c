@@ -40,6 +40,12 @@ void nw_vpn_refresh_stats(NetWorker *w)
     }
     nw_lock(w);
     w->vpn_stats = vs;
+    /* The page reads these without waiting for a job, so a tunnel that is
+     * handshaking or errored shows the truth immediately. */
+    if (w->vpn_enabled) {
+        pf_strlcpy(w->vpn_state, vpn_state(), sizeof(w->vpn_state));
+        pf_strlcpy(w->vpn_error, vpn_error(), sizeof(w->vpn_error));
+    }
     nw_unlock(w);
 }
 
@@ -96,8 +102,10 @@ void nw_job_vpn_test(NetWorker *w, NetJob *j)
 
 int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
 {
+    int retry;
     if (!w->vpn_enabled) {
         if (vpn_started()) vpn_stop();
+        nw_lock(w);
         w->vpn_active = 0;
         w->vpn_retry = 0;
         w->vpn_last_path[0] = 0;
@@ -107,14 +115,20 @@ int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
         w->vpn_rate_head = w->vpn_rate_count = 0;
         memset(w->vpn_rx_rate, 0, sizeof(w->vpn_rx_rate));
         memset(w->vpn_tx_rate, 0, sizeof(w->vpn_tx_rate));
+        nw_unlock(w);
         pf_net_use_vpn(0);
         return 0;
     }
-    if (w->vpn_retry) {
+    nw_lock(w);
+    retry = w->vpn_retry;
+    w->vpn_retry = 0;
+    nw_unlock(w);
+    if (retry) {
         if (vpn_started()) vpn_stop();
+        nw_lock(w);
         w->vpn_active = 0;
         w->vpn_last_path[0] = 0;
-        w->vpn_retry = 0;
+        nw_unlock(w);
     }
     if (vpn_started() && w->vpn_active &&
         !strcmp(w->vpn_last_path, w->vpn_config_path)) {
@@ -122,18 +136,25 @@ int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
         return 0;
     }
     if (vpn_started()) vpn_stop();
+    nw_lock(w);
     w->vpn_active = 0;
+    nw_unlock(w);
     if (vpn_start(w->vpn_config_path, err, errcap) != PF_OK) {
-        pf_strlcpy(w->vpn_error, err[0] ? err : "VPN failed to start", sizeof(w->vpn_error));
+        nw_lock(w);
+        pf_strlcpy(w->vpn_error, err[0] ? err : "VPN failed to start",
+                   sizeof(w->vpn_error));
         pf_strlcpy(w->vpn_state, "error", sizeof(w->vpn_state));
+        nw_unlock(w);
         /* Fail closed: never silently fall back to LAN when VPN is enabled. */
         pf_net_use_vpn(1);
         return -1;
     }
+    nw_lock(w);
     w->vpn_active = 1;
     w->vpn_error[0] = 0;
     pf_strlcpy(w->vpn_last_path, w->vpn_config_path, sizeof(w->vpn_last_path));
     pf_strlcpy(w->vpn_state, vpn_state(), sizeof(w->vpn_state));
+    nw_unlock(w);
     pf_net_use_vpn(1);
     return 0;
 }

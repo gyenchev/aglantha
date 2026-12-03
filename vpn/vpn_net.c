@@ -22,6 +22,9 @@
 #define VPN_MAX_CONN 4
 #define VPN_RXQ_MAX 64
 #define VPN_FRAME_MAX 1600
+/* A handshake that never completes must not keep retrying on a socket that may
+ * have gone stale with the old network; reopen it once per interval. */
+#define VPN_REOPEN_MS 30000u
 
 /* One slot per outstanding lwIP DNS request. The storage is static because
  * lwIP may invoke dns_cb() long after vpn_resolve() has timed out and returned:
@@ -69,6 +72,7 @@ static PortMutex *g_stats_mutex;
 static WgStats g_stats_snapshot;
 static uint32_t g_stats_log_ms;
 static PortNetState g_last_net_state = PORT_NET_DOWN;
+static uint32_t g_last_reopen_ms;
 
 static void vpn_publish_up(int up)
 {
@@ -175,12 +179,46 @@ static void vpn_inject(const uint8_t *packet, size_t len)
     (void)ip_input(p, &g_netif);
 }
 
+/* wg_reopen() closes the UDP socket, forgets the resolved endpoint and queues
+ * a fresh handshake.  That is what the Retry button and an app restart do, so
+ * using it here lets a tunnel recover from a stale socket instead of retrying
+ * on it forever. */
+static void vpn_reopen(void)
+{
+    if (!g_wg) return;
+    wg_reopen(g_wg);
+    g_last_reopen_ms = port_now_ms();
+    g_err[0] = 0;
+}
+
+static void vpn_reopen_if_due(uint32_t min_ms)
+{
+    if (!g_wg) return;
+    if (!pf_elapsed_ms_at_least(g_last_reopen_ms, port_now_ms(), min_ms))
+        return;
+    pf_logf("vpn: reopening the tunnel socket (%us without a handshake)",
+            (unsigned)(min_ms / 1000u));
+    vpn_reopen();
+}
+
 static void vpn_service(void)
 {
     uint8_t packet[VPN_FRAME_MAX];
+    PortNetState ns;
     int i;
     if (!g_started) return;
-    if (port_net_state() != PORT_NET_CONNECTED) {
+    /* Every pump path (worker loop, TCP send/recv, DNS waits, stream fetches)
+     * comes through here, so the link check must live here too: a transition
+     * during a long request used to be missed, leaving the tunnel on a dead
+     * socket until the app was restarted. */
+    ns = port_net_state();
+    if (ns == PORT_NET_CONNECTED && g_last_net_state != PORT_NET_CONNECTED) {
+        pf_logf("vpn: Wi-Fi returned, resetting the tunnel (last=%d)",
+                (int)g_last_net_state);
+        vpn_reopen();
+    }
+    g_last_net_state = ns;
+    if (ns != PORT_NET_CONNECTED) {
         vpn_publish_up(0);
         pf_strlcpy(g_state, "idle", sizeof(g_state));
         vpn_refresh_stats();
@@ -193,6 +231,7 @@ static void vpn_service(void)
         if (r < 0) {
             pf_strlcpy(g_state, "error", sizeof(g_state));
             pf_strlcpy(g_err, wg_error(g_wg), sizeof(g_err));
+            vpn_reopen_if_due(2000u);
             break;
         }
         if (r == 0) break;
@@ -210,21 +249,12 @@ static void vpn_service(void)
     } else {
         vpn_publish_up(0);
     }
+    if (!vpn_up()) vpn_reopen_if_due(VPN_REOPEN_MS);
     vpn_refresh_stats();
 }
 
 void vpn_maintenance(void)
 {
-    PortNetState ns;
-    if (!g_started) return;
-    ns = port_net_state();
-    if (ns == PORT_NET_CONNECTED && g_last_net_state != PORT_NET_CONNECTED) {
-        pf_logf("vpn: Wi-Fi returned, resetting the tunnel (last=%d)",
-                (int)g_last_net_state);
-        wg_reopen(g_wg);
-        g_err[0] = 0;
-    }
-    g_last_net_state = ns;
     vpn_service();
 }
 
@@ -398,6 +428,13 @@ static void vpn_set_error(const char *msg)
     pf_logf("vpn: %s", msg);
 }
 
+/* The UI thread reads the snapshot every few seconds; create the mutex before
+ * the worker starts instead of racing the first vpn_start(). */
+void vpn_init(void)
+{
+    if (!g_stats_mutex) port_mutex_init(&g_stats_mutex);
+}
+
 PfResult vpn_start(const char *config_path, char *err, size_t errcap)
 {
     ip4_addr_t ip, mask, gw;
@@ -405,7 +442,7 @@ PfResult vpn_start(const char *config_path, char *err, size_t errcap)
     char cerr[160] = "";
 
     if (g_started) vpn_stop();
-    if (!g_stats_mutex) port_mutex_init(&g_stats_mutex);
+    vpn_init();
     vpn_publish_up(0);
     g_err[0] = 0;
     if (!config_path || wg_config_load(&g_cfg, config_path, cerr, sizeof(cerr)) != PF_OK) {
@@ -458,6 +495,7 @@ PfResult vpn_start(const char *config_path, char *err, size_t errcap)
         }
     }
     g_started = 1;
+    g_last_reopen_ms = port_now_ms();
     {
         PortNetState ns = port_net_state();
         pf_logf("diag: vpn start net=%d prev_net=%d", (int)ns,

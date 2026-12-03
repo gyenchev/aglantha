@@ -252,6 +252,7 @@ NetWorker *nw_start(const Settings *settings,
     w->last_put_ms = port_now_ms();
     w->last_flush_ms = w->last_put_ms;
 
+    vpn_init();
     if (port_thread_start(&w->thread, "net", worker_main, w, 192) != PF_OK) {
         pf_logf("worker: could not start thread");
         goto fail;
