@@ -244,6 +244,7 @@ void nw_auth_cb(void *ud, ApiCtx *ctx);
 
 /* nw_stream.c / nw_stream_fetch.c */
 int  nw_job_cancelled(NetWorker *w);
+int  nw_stream_reserve_feed(NetWorker *w);
 void nw_stream_stage(NetWorker *w, int stage, int ms, const char *err);
 void nw_stream_fail(NetWorker *w, int req, const char *err);
 PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
