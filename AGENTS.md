@@ -24,6 +24,7 @@ before modifying files.
   stale mention is left behind.
 - The latest release is the highest `v*` semver tag. If no tag exists, start
   from `v0.1.0`.
+- The release workflow bumps the patch version; do not bump it by hand.
 
 ## PR and patch release workflow
 
@@ -37,13 +38,26 @@ When asked to fix an issue or add a feature:
 5. After sign-off (or an explicit auto-merge request):
    - `gh pr merge --squash --delete-branch`
    - `git checkout main && git pull`
-   - find the latest `v*` tag, bump the patch version
-     (for example `v1.5.1` -> `v1.5.2`)
-   - run `tools/set_version.sh <old> <new>`, commit, and push
-   - `git push origin vX.Y.Z`
-6. The tag push triggers `.github/workflows/release.yml`, which builds
-   `EBOOT.PBP` and publishes/updates the GitHub Release with the binary and
-   `aglantha-psp.zip` attached.
+
+## Publishing a release
+
+Releases are produced by the `Release` workflow
+(`.github/workflows/release.yml`), which runs daily at 04:00 UTC and can also
+be started manually with `gh workflow run release.yml`. If there are no commits
+since the latest release, it exits without doing anything.
+
+The workflow:
+
+- computes the next patch version from `base/base.h`;
+- runs `tools/set_version.sh`, opens a `release/vX.Y.Z` PR, and merges it
+  (main requires a PR);
+- tags `vX.Y.Z` on the merged main commit;
+- builds `EBOOT.PBP` and `aglantha-psp.zip`;
+- publishes the GitHub Release with the standard description structure:
+  commit list, first-install steps, update steps, and the custom-firmware note.
+
+Do not push version-bump commits or release tags by hand. A manual dispatch with
+`dry_run=true` builds the artifacts without bumping, merging, or publishing.
 
 ## Post-sign-off build and test cleanup
 
