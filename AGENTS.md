@@ -34,12 +34,50 @@ When asked to fix an issue or add a feature:
 
 1. Create a branch: `fix/<slug>` or `feat/<slug>`.
 2. Implement the change, run `make psp` (and relevant tests), and commit.
-3. Open a PR with `gh pr create --fill`.
+3. Open a PR with `gh pr create --fill`. When screenshots were requested, use
+   the attachment flow below instead.
 4. Unless auto-merge was explicitly requested, send the PR link to the user and
    ask for confirmation/sign-off. Do not merge before that confirmation.
 5. After sign-off (or an explicit auto-merge request):
    - `gh pr merge --squash --delete-branch`
    - `git checkout main && git pull`
+
+## PR screenshots
+
+When the user asks for screenshots or pictures in a PR, put them only in the PR
+description. Do not commit image files (PNG, JPG, PPM, ...) to the repository.
+
+- Save the images in a temporary directory outside the repository, for example
+  `/tmp/opencode/pr-shots/`.
+- Reference each image in the PR body with a relative path, for example
+  `![Resume popup](./02-resume-popup.png)`.
+- Attach the files with the GitHub CLI `--attach` flag. It uploads them and
+  rewrites the relative references in the body to permanent
+  `https://github.com/user-attachments/assets/...` URLs.
+
+For a new PR:
+
+```sh
+gh pr create --title "..." --body-file /tmp/opencode/pr-shots/body.md \
+  --attach /tmp/opencode/pr-shots/01.png \
+  --attach /tmp/opencode/pr-shots/02.png
+```
+
+For an existing PR:
+
+```sh
+gh pr edit <number> --body-file /tmp/opencode/pr-shots/body.md \
+  --attach /tmp/opencode/pr-shots/01.png \
+  --attach /tmp/opencode/pr-shots/02.png
+```
+
+Verify that the description now contains the uploaded
+`github.com/user-attachments/assets` URLs and that `git status --porcelain`
+shows no image files. Remove the temporary images and body file afterwards.
+
+Only update tracked images under `docs/screenshots/` when the task explicitly
+changes documentation. Keep generated captures in `build/` (gitignored)
+otherwise.
 
 ## Publishing a release
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Regenerates docs/screenshots/detail-resume/*.png from the host simulator.
+# Regenerates build/shots/detail-resume/*.png from the host simulator.
 #
 # The walkthrough opens a partly watched movie, shows the single Resume button
 # and its Resume/Start over popup, then does the same for a season whose
@@ -12,7 +12,7 @@ cd "$ROOT"
 PORT=${AGLANTHA_FAKE_PORT:-18104}
 DATA=build/sim-data
 SHOTS=build/shots
-OUT=docs/screenshots/detail-resume
+OUT=build/shots/detail-resume
 
 mkdir -p "$SHOTS" "$OUT"
 rm -rf "$DATA"
