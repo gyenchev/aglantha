@@ -1,7 +1,7 @@
 # Jellyfin API used
 
 All calls use `Authorization: MediaBrowser Token="…", Client="Aglantha",
-Device="<name>", DeviceId="<stable id>", Version="1.5.1"`. The sign-in call
+Device="<name>", DeviceId="<stable id>", Version="1.5.2"`. The sign-in call
 omits `Token`. Responses are parsed by a small DOM parser; unknown fields are
 ignored so 10.9+ and newer servers work.
 
