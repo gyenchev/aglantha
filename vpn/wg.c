@@ -39,25 +39,7 @@
 #define WG_COOKIE_MS           120000u
 #define WG_SESSION_ZERO_MS     540000u
 #define WG_RETRY_BACKOFF_MS     30000u
-/* The server rejects an initiation unless its TAI64N timestamp is strictly
- * greater than the last one it accepted for the peer.  The persisted value is
- * therefore a *ceiling*: every timestamp we send must be below it, and it is
- * written before the packet goes out.  Reserving a few minutes at a time
- * keeps the Memory Stick writes rare while still guaranteeing that a battery
- * pull or a forced exit cannot replay a timestamp.  WireGuard accepts future
- * timestamps, so a restart may begin up to this far ahead. */
-#define WG_TS_RESERVE_SEC       300ULL
-#define WG_TS_VALID_MIN         1600000000ULL
 
-static uint64_t ts_probe_sec(int tries)
-{
-    /* A failed initiation can still mean the persisted ceiling is behind the
-     * server (a lost/corrupt write, or state from an older client).  Step
-     * forward on retries; WireGuard only requires an increase. */
-    if (tries <= 0) return 0;
-    if (tries >= 6) return 24ULL * 3600ULL;
-    return 3600ULL << (tries - 1);   /* 1h, 2h, 4h, 8h, 16h, then 24h */
-}
 #define WG_REKEY_AFTER_MESSAGES (1ULL << 60)
 #define WG_REJECT_AFTER_MESSAGES (0xFFFFFFFFFFFFFFFFULL - (1ULL << 13))
 
@@ -95,7 +77,6 @@ typedef struct WgPeer {
 
     int      hs_pending;
     int      hs_attempts;
-    int      hs_ts_tries;       /* initiations since the last success */
     int      hs_want;
     uint32_t hs_local_index;
     uint32_t hs_last_ms;
@@ -154,56 +135,6 @@ struct WgTunnel {
 };
 
 /* --------------------------------------------------------------- helpers */
-static uint64_t g_ts_ceil;   /* persisted: every sent timestamp is below this */
-static uint64_t g_ts_last;   /* last timestamp used in this process */
-static int g_ts_loaded;
-static int g_ts_slot;
-
-static uint64_t ts_read_slot(const char *path)
-{
-    char buf[96];
-    size_t len = 0;
-    unsigned long long v = 0;
-    if (port_fs_read_file(path, buf, sizeof(buf) - 1, &len) != PF_OK) return 0;
-    buf[len] = 0;
-    if (sscanf(buf, "v1 %llu", &v) == 1 && v > 1600000000ULL)
-        return (uint64_t)v;
-    return 0;
-}
-
-static void ts_load(void)
-{
-    char path[320];
-    uint64_t a, b;
-    if (g_ts_loaded) return;
-    g_ts_loaded = 1;
-    snprintf(path, sizeof(path), "%s/vpn.state.a", port_data_dir());
-    a = ts_read_slot(path);
-    snprintf(path, sizeof(path), "%s/vpn.state.b", port_data_dir());
-    b = ts_read_slot(path);
-    if (a || b) {
-        g_ts_ceil = a > b ? a : b;
-        g_ts_slot = a > b ? 1 : 0;
-        return;
-    }
-    /* Migrate the first implementation's single file. */
-    snprintf(path, sizeof(path), "%s/vpn.state", port_data_dir());
-    g_ts_ceil = ts_read_slot(path);
-}
-
-static int ts_save(void)
-{
-    char path[320];
-    char buf[64];
-    int n;
-    if (!g_ts_ceil) return 0;
-    g_ts_slot ^= 1;
-    snprintf(path, sizeof(path), "%s/vpn.state.%c", port_data_dir(),
-             g_ts_slot ? 'a' : 'b');
-    n = snprintf(buf, sizeof(buf), "v1 %llu\n", (unsigned long long)g_ts_ceil);
-    return port_fs_write_file_atomic(path, buf, (size_t)n) == PF_OK ? 0 : -1;
-}
-
 static void set_error(WgTunnel *t, const char *msg)
 {
     if (!t || !msg) return;
@@ -254,48 +185,21 @@ static uint32_t now_ms(void)
     return port_now_ms();
 }
 
-uint64_t wg_next_timestamp(uint64_t last, uint64_t wall, uint64_t probe_sec)
+uint64_t wg_next_timestamp(uint64_t last, uint64_t wall)
 {
-    uint64_t sec = wall >= WG_TS_VALID_MIN ? wall : 0;
-    if (last && sec <= last) sec = last + 1;
-    if (!sec) sec = 1;
-    if (probe_sec) {
-        uint64_t base = last > sec ? last : sec;
-        if (base + probe_sec > sec) sec = base + probe_sec;
-    }
-    return sec;
+    if (wall && (!last || wall > last)) return wall;
+    return last ? last + 1 : 1;
 }
 
-static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12],
-                               uint64_t probe_sec)
+static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12])
 {
     uint64_t wall = port_wall_seconds();
-    uint64_t last, sec;
     uint32_t nsec = (port_now_us() % 1000000u) * 1000u;
-    int first = t->last_timestamp == 0;
-    ts_load();
-    /* g_ts_ceil is a persisted reservation, not the last value sent.  On the
-     * first handshake of a process start above it so the server can never see
-     * a replay; within a process keep using the real last value so a tunnel
-     * restart does not drift. */
-    last = g_ts_last > t->last_timestamp ? g_ts_last : t->last_timestamp;
-    if (!last) last = g_ts_ceil;
-    sec = wg_next_timestamp(last, wall, probe_sec);
-    if (first)
-        pf_logf("diag: ts seed wall=%llu last=%llu ceil=%llu probe=%llu -> %llu",
-                (unsigned long long)wall, (unsigned long long)last,
-                (unsigned long long)g_ts_ceil, (unsigned long long)probe_sec,
-                (unsigned long long)sec);
-    g_ts_last = sec;
+    uint64_t sec = wg_next_timestamp(t->last_timestamp, wall);
+    if (t->last_timestamp == 0)
+        pf_logf("diag: ts wall=%llu -> %llu",
+                (unsigned long long)wall, (unsigned long long)sec);
     t->last_timestamp = sec;
-    /* Reserve the next block *before* sending, so a battery pull or forced
-     * exit leaves a ceiling above every timestamp that may have gone out. */
-    if (!g_ts_ceil || sec + 1 >= g_ts_ceil) {
-        g_ts_ceil = sec + WG_TS_RESERVE_SEC;
-        if (ts_save() != 0)
-            pf_logf("wg: timestamp %llu was not persisted",
-                    (unsigned long long)sec);
-    }
     pf_wr_be64(out, sec + 0x400000000000000aULL);
     out[8] = (uint8_t)(nsec >> 24);
     out[9] = (uint8_t)(nsec >> 16);
@@ -406,7 +310,14 @@ static int ensure_socket(WgTunnel *t)
     if (!t) return PF_E_ARG;
     if (t->udp_fd >= 0) return PF_OK;
     err[0] = 0;
-    t->udp_fd = port_udp_open(err, sizeof(err));
+    /* Official clients bind ListenPort and keep the socket for the interface
+     * lifetime; use the configured port when there is one. */
+    t->udp_fd = port_udp_open(t->cfg.listen_port, err, sizeof(err));
+    if (t->udp_fd < 0 && t->cfg.listen_port) {
+        pf_logf("wg: local port %d unavailable; using an ephemeral port",
+                t->cfg.listen_port);
+        t->udp_fd = port_udp_open(0, err, sizeof(err));
+    }
     if (t->udp_fd < 0) {
         set_error(t, err[0] ? err : "VPN could not open the UDP socket");
         return PF_E_NET;
@@ -467,7 +378,7 @@ static int send_initiation(WgTunnel *t, WgPeer *p)
     uint8_t ts[12], mac_key[32], mac[16];
     uint32_t idx;
     uint32_t now = now_ms();
-    uint64_t ts_sec, probe = p ? ts_probe_sec(p->hs_ts_tries) : 0;
+    uint64_t ts_sec;
 
     if (!t || !p || !p->cfg) return PF_E_ARG;
     if (!p->hs_pending && p->hs_retry_at && due(now, p->hs_retry_at))
@@ -515,7 +426,7 @@ static int send_initiation(WgTunnel *t, WgPeer *p)
     }
     memcpy(ck, c, 32);
     wg_kdf2(c, key, ck, dh, 32);
-    make_timestamp(t, ts, probe);
+    make_timestamp(t, ts);
     ts_sec = t->last_timestamp;
     wg_aead_encrypt(msg + 88, msg + 100, key, 0, h, 32, ts, 12);
     wg_hash2(h, h, 32, msg + 88, 28);
@@ -536,15 +447,14 @@ static int send_initiation(WgTunnel *t, WgPeer *p)
     memcpy(p->hs_chain, c, 32);
     p->hs_pending = 1;
     p->hs_attempts++;
-    p->hs_ts_tries++;
     p->hs_want = 1;
     p->hs_last_ms = now;
     p->retries++;
     t->state[0] = 0;
-    pf_logf("wg: initiation peer %d -> %s:%d (attempt %d, ts %llu%s)",
+    pf_logf("wg: initiation peer %d -> %s:%d (attempt %d, ts %llu)",
             (int)(p - t->peers) + 1, p->cfg->endpoint_host,
             p->cfg->endpoint_port, p->hs_attempts,
-            (unsigned long long)ts_sec, probe ? " probe" : "");
+            (unsigned long long)ts_sec);
     if (send_packet(t, p, msg, sizeof(msg)) != PF_OK) {
         p->hs_pending = 0;
         return PF_E_NET;
@@ -610,7 +520,6 @@ static int process_response(WgTunnel *t, WgPeer *p, const uint8_t *msg,
     p->last_handshake_ms = now;
     p->hs_pending = 0;
     p->hs_attempts = 0;
-    p->hs_ts_tries = 0;
     p->hs_want = 0;
     p->hs_retry_at = 0;
     p->rekeys++;
@@ -1119,7 +1028,6 @@ void wg_close(WgTunnel *t)
 {
     if (!t) return;
     if (t->udp_fd >= 0) port_udp_close(t->udp_fd);
-    (void)ts_save();
     wg_wipe(t, sizeof(*t));
     pf_mem_free(t);
 }

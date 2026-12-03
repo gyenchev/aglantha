@@ -73,9 +73,9 @@ Marks are exercised against the fake server.
   subtitles on the server and local paths
 - WireGuard to the real server: handshake, lwIP TCP, Jellyfin HTTP, home rails;
   VIP chip and the VPN tabs show endpoint, handshake age and counters
-- WireGuard timestamps: first handshake after a clean exit connected on
-  `attempt 1` with the persisted ceiling; two rekeys also completed on the
-  first attempt. A stale floor recovered with the 1 h/2 h/4 h/8 h/16 h probes
+- WireGuard timestamps: the first handshake connects on the wall clock and two
+  rekeys also completed on the first attempt (earlier builds persisted a
+  TAI64N ceiling; the app now matches the official clients)
 - Network dialog: opening it while connected asks first, Circle keeps the link,
   Cross reconnects the previous profile when the dialog is cancelled
 - Player link loss: the full-width bar was replaced by a 16×16 corner glyph

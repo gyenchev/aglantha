@@ -22,9 +22,9 @@
 #define VPN_MAX_CONN 4
 #define VPN_RXQ_MAX 64
 #define VPN_FRAME_MAX 1600
-/* A handshake that never completes must not keep retrying on a socket that may
- * have gone stale with the old network; reopen it once per interval. */
-#define VPN_REOPEN_MS 30000u
+/* After this long without any handshake the endpoint is almost certainly
+ * unreachable or rejecting us silently, so say so instead of "connecting". */
+#define VPN_NO_REPLY_MS 30000u
 
 /* One slot per outstanding lwIP DNS request. The storage is static because
  * lwIP may invoke dns_cb() long after vpn_resolve() has timed out and returned:
@@ -73,6 +73,8 @@ static WgStats g_stats_snapshot;
 static uint32_t g_stats_log_ms;
 static PortNetState g_last_net_state = PORT_NET_DOWN;
 static uint32_t g_last_reopen_ms;
+static uint32_t g_net_generation;
+static uint32_t g_hs_fail_ms;
 
 static void vpn_publish_up(int up)
 {
@@ -201,24 +203,52 @@ static void vpn_reopen_if_due(uint32_t min_ms)
     vpn_reopen();
 }
 
+/* A silent server and a dropped packet look identical on the wire.  Once a
+ * handshake has been failing for a while, name the endpoint instead of
+ * showing "Handshaking" forever; a success clears it. */
+static void vpn_track_handshake(int up, uint32_t now)
+{
+    if (up) {
+        g_hs_fail_ms = 0;
+        return;
+    }
+    if (!g_hs_fail_ms) {
+        g_hs_fail_ms = now ? now : 1;
+        return;
+    }
+    if (!g_err[0] &&
+        pf_elapsed_ms_at_least(g_hs_fail_ms, now, VPN_NO_REPLY_MS)) {
+        pf_strlcpy(g_err,
+                   "No reply from the VPN endpoint (port, firewall or peer key)",
+                   sizeof(g_err));
+        pf_logf("vpn: no reply from %s:%d", g_cfg.endpoint_host,
+                g_cfg.endpoint_port);
+    }
+}
+
 static void vpn_service(void)
 {
     uint8_t packet[VPN_FRAME_MAX];
     PortNetState ns;
+    uint32_t gen;
     int i;
     if (!g_started) return;
     /* Every pump path (worker loop, TCP send/recv, DNS waits, stream fetches)
-     * comes through here, so the link check must live here too: a transition
-     * during a long request used to be missed, leaving the tunnel on a dead
-     * socket until the app was restarted. */
+     * comes through here, so the link check must live here too.  The generation
+     * counter notices a transition even when no pump ran while the link was
+     * down.  Like the official clients, the socket is kept for the tunnel's
+     * lifetime; only a real link change or a hard UDP error replaces it. */
     ns = port_net_state();
-    if (ns == PORT_NET_CONNECTED && g_last_net_state != PORT_NET_CONNECTED) {
-        pf_logf("vpn: Wi-Fi returned, resetting the tunnel (last=%d)",
-                (int)g_last_net_state);
+    gen = port_net_generation();
+    if (gen != g_net_generation) {
+        pf_logf("vpn: link changed, resetting the tunnel (state %d, last %d)",
+                (int)ns, (int)g_last_net_state);
+        g_net_generation = gen;
         vpn_reopen();
     }
     g_last_net_state = ns;
     if (ns != PORT_NET_CONNECTED) {
+        g_hs_fail_ms = 0;
         vpn_publish_up(0);
         pf_strlcpy(g_state, "idle", sizeof(g_state));
         vpn_refresh_stats();
@@ -246,10 +276,10 @@ static void vpn_service(void)
         if (up) g_err[0] = 0;
         else if (!strcmp(state, "error"))
             pf_strlcpy(g_err, wg_error(g_wg), sizeof(g_err));
+        vpn_track_handshake(up, port_now_ms());
     } else {
         vpn_publish_up(0);
     }
-    if (!vpn_up()) vpn_reopen_if_due(VPN_REOPEN_MS);
     vpn_refresh_stats();
 }
 
@@ -428,6 +458,19 @@ static void vpn_set_error(const char *msg)
     pf_logf("vpn: %s", msg);
 }
 
+/* Earlier builds persisted a TAI64N ceiling in these files.  Timestamps are
+ * now the wall clock, like the official clients. */
+static void vpn_drop_legacy_timestamp_state(void)
+{
+    char path[320];
+    snprintf(path, sizeof(path), "%s/vpn.state", port_data_dir());
+    port_fs_remove(path);
+    snprintf(path, sizeof(path), "%s/vpn.state.a", port_data_dir());
+    port_fs_remove(path);
+    snprintf(path, sizeof(path), "%s/vpn.state.b", port_data_dir());
+    port_fs_remove(path);
+}
+
 /* The UI thread reads the snapshot every few seconds; create the mutex before
  * the worker starts instead of racing the first vpn_start(). */
 void vpn_init(void)
@@ -443,6 +486,7 @@ PfResult vpn_start(const char *config_path, char *err, size_t errcap)
 
     if (g_started) vpn_stop();
     vpn_init();
+    vpn_drop_legacy_timestamp_state();
     vpn_publish_up(0);
     g_err[0] = 0;
     if (!config_path || wg_config_load(&g_cfg, config_path, cerr, sizeof(cerr)) != PF_OK) {
@@ -496,6 +540,8 @@ PfResult vpn_start(const char *config_path, char *err, size_t errcap)
     }
     g_started = 1;
     g_last_reopen_ms = port_now_ms();
+    g_net_generation = port_net_generation();
+    g_hs_fail_ms = 0;
     {
         PortNetState ns = port_net_state();
         pf_logf("diag: vpn start net=%d prev_net=%d", (int)ns,
@@ -529,6 +575,7 @@ void vpn_stop(void)
         g_wg = NULL;
     }
     g_started = 0;
+    g_hs_fail_ms = 0;
     pf_strlcpy(g_state, "off", sizeof(g_state));
     vpn_refresh_stats();
 }

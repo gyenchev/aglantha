@@ -41,12 +41,10 @@ typedef struct WgStats {
     int      socket_reopens;
 } WgStats;
 
-/* Pick the next TAI64N timestamp (seconds only) for a handshake initiation.
- * The server drops initiations whose timestamp is not greater than the last
- * one it accepted for the peer, so the result is always greater than `last`.
- * A non-zero `probe_sec` also jumps that far ahead, which repairs a persisted
- * state that fell behind the server after an unclean exit. */
-uint64_t wg_next_timestamp(uint64_t last, uint64_t wall, uint64_t probe_sec);
+/* Pick the TAI64N timestamp (seconds only) for a handshake initiation: the
+ * wall clock, like the official clients, with an in-process monotonic guard so
+ * a clock step cannot repeat a value. */
+uint64_t wg_next_timestamp(uint64_t last, uint64_t wall);
 
 WgTunnel *wg_open(const WgConfig *cfg, char *err, size_t errcap);
 void      wg_close(WgTunnel *t);

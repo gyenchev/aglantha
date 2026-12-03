@@ -23,7 +23,6 @@ aglantha.log            run history: kept while logging is enabled in
 capture.flag          development aid: dump capture.ppm after ~900 frames
 cache/posters.pak     poster cache (one file, 4–128 MB, 2048 entries)
 cache/playback.pak    SD read-ahead buffer and seek cache for the current film
-vpn.state.a/b         persisted WireGuard TAI64N ceiling (do not edit)
 ```
 
 `.jellyfin`, `run/`, `jellyfin.txt`, logs and caches are ignored by git; never

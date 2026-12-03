@@ -376,16 +376,13 @@ tunnel comes up.
 
 The lwIP netif is an IP (not Ethernet) interface with MTU from the config. lwIP
 uses a larger TCP window and pbuf pool for Jellyfin streaming. The PSP UDP
-socket requests larger receive/send buffers, and the port resets the tunnel when
-APCTL reports that Wi-Fi has returned. `vpn.state.a`/`vpn.state.b` store a
-TAI64N *ceiling* in alternating slots: every timestamp sent is below the saved
-value, and the ceiling is extended a few minutes ahead before a packet can
-cross it. A battery pull or forced exit therefore cannot replay a timestamp,
-even though the client only writes to the Memory Stick every few minutes. On
-startup the first handshake begins above the saved ceiling; WireGuard accepts
-future timestamps, and the probe on retries repairs a ceiling that is somehow
-behind the server. A reset PSP RTC is handled the same way: the persisted
-ceiling keeps the value monotonic.
+socket requests larger receive/send buffers and is kept for the tunnel's
+lifetime, like the official clients; an APCTL generation counter resets it when
+the Wi-Fi link changes. The handshake timestamp is the TAI64N wall clock, like
+the official clients, with an in-process monotonic guard; nothing is persisted
+across restarts. A PSP RTC reset to 2000 is refused until the clock is set (or
+the server peer is recreated). Builds before this change stored a ceiling in
+`vpn.state.a`/`vpn.state.b`; those files are removed on startup.
 
 The PSP still has no hardware CSPRNG and no user-mode system-wide VPN. The
 private key and PSK live in clear text in `wireguard.conf`; use a dedicated
