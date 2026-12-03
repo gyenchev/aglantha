@@ -21,6 +21,8 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 
+#include <time.h>
+
 #include "io/tls_roots.inc"
 
 #define TLS_IO_TIMEOUT_MS 15000
@@ -64,17 +66,53 @@ static int tls_entropy(void *ctx, unsigned char *out, size_t len)
     return 0;
 }
 
-/* Only the calendar flags are cleared, and only for a console whose clock is
- * obviously unset.  Chain and hostname checks stay enabled. */
-static int tls_skip_expiry(void *data, mbedtls_x509_crt *crt, int depth,
-                           uint32_t *flags)
+/* mbedTLS's built-in date check calls libc time(), which on the PSP is not
+ * the RTC the rest of the client reads: a correctly set console still saw
+ * "certificate validity starts in the future" because libc reported 1970.
+ * Clear mbedTLS's date flags and re-check them against port_wall_seconds().
+ * Chain and hostname checks are untouched.  When the RTC is clearly unset,
+ * only the calendar flags are dropped. */
+static int x509_time_cmp(const mbedtls_x509_time *a, const mbedtls_x509_time *b)
+{
+    if (a->year != b->year) return a->year < b->year ? -1 : 1;
+    if (a->mon != b->mon) return a->mon < b->mon ? -1 : 1;
+    if (a->day != b->day) return a->day < b->day ? -1 : 1;
+    if (a->hour != b->hour) return a->hour < b->hour ? -1 : 1;
+    if (a->min != b->min) return a->min < b->min ? -1 : 1;
+    if (a->sec != b->sec) return a->sec < b->sec ? -1 : 1;
+    return 0;
+}
+
+static void tls_now(mbedtls_x509_time *out)
+{
+    time_t t = (time_t)port_wall_seconds();
+    struct tm tm;
+    memset(out, 0, sizeof(*out));
+    if (gmtime_r(&t, &tm) != NULL) {
+        out->year = tm.tm_year + 1900;
+        out->mon = tm.tm_mon + 1;
+        out->day = tm.tm_mday;
+        out->hour = tm.tm_hour;
+        out->min = tm.tm_min;
+        out->sec = tm.tm_sec;
+    }
+}
+
+static int tls_check_time(void *data, mbedtls_x509_crt *crt, int depth,
+                          uint32_t *flags)
 {
     (void)data;
-    (void)crt;
     (void)depth;
-    if (flags) {
-        *flags &= ~(uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED |
-                              MBEDTLS_X509_BADCERT_FUTURE);
+    if (!flags) return 0;
+    *flags &= ~(uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED |
+                          MBEDTLS_X509_BADCERT_FUTURE);
+    if (crt && port_wall_seconds() >= 1700000000ULL) {
+        mbedtls_x509_time now;
+        tls_now(&now);
+        if (x509_time_cmp(&crt->valid_from, &now) > 0)
+            *flags |= MBEDTLS_X509_BADCERT_FUTURE;
+        if (x509_time_cmp(&crt->valid_to, &now) < 0)
+            *flags |= MBEDTLS_X509_BADCERT_EXPIRED;
     }
     return 0;
 }
@@ -135,8 +173,7 @@ static int tls_init(char *err, size_t errcap)
     mbedtls_ssl_conf_rng(&g_conf, mbedtls_ctr_drbg_random, &g_drbg);
     mbedtls_ssl_conf_authmode(&g_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&g_conf, &g_roots, NULL);
-    if (port_wall_seconds() < 1700000000ULL)
-        mbedtls_ssl_conf_verify(&g_conf, tls_skip_expiry, NULL);
+    mbedtls_ssl_conf_verify(&g_conf, tls_check_time, NULL);
 #if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
     mbedtls_ssl_conf_min_tls_version(&g_conf, MBEDTLS_SSL_VERSION_TLS1_2);
 #else
