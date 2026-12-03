@@ -118,14 +118,6 @@ static TestCase g_tests[] = {
     { "wg", test_wg },
 };
 
-static void test_segv(int sig)
-{
-    fprintf(stderr, "\ncrash signal %d in test group '%s'\n", sig,
-            g_current ? g_current : "(startup)");
-    fflush(stderr);
-    _exit(128 + sig);
-}
-
 int main(int argc, char **argv)
 {
     size_t i;
@@ -134,9 +126,6 @@ int main(int argc, char **argv)
     snprintf(g_test_data_dir, sizeof(g_test_data_dir), "build/test-data-%ld",
              (long)getpid());
     setenv("AGLANTHA_DATA", g_test_data_dir, 1);
-    signal(SIGSEGV, test_segv);
-    signal(SIGBUS, test_segv);
-    signal(SIGABRT, test_segv);
     if (port_init() != PF_OK) {
         fprintf(stderr, "port_init failed\n");
         return 2;
@@ -145,8 +134,6 @@ int main(int argc, char **argv)
     for (i = 0; i < PF_ARRAY_LEN(g_tests); i++) {
         if (g_filter && !strstr(g_tests[i].name, argv[1])) continue;
         g_current = g_tests[i].name;
-        fprintf(stderr, "TEST %s\n", g_current);
-        fflush(stderr);
         g_tests[i].fn();
         passed++;
     }

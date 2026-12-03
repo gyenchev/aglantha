@@ -93,7 +93,7 @@ ASAN_OBJDIR := build/asan/obj
 ASAN_OBJ    := $(HOST_CORE_SRC:%.c=$(ASAN_OBJDIR)/%.o)
 ASAN_TEST_OBJ := $(TEST_SRC:%.c=$(ASAN_OBJDIR)/%.o)
 ASAN_BIN    := build/aglantha-tests-asan
-ASAN_CFLAGS := $(HOST_CFLAGS) -fsanitize=address,undefined \
+ASAN_CFLAGS := $(HOST_CFLAGS) -DPF_ASAN=1 -fsanitize=address,undefined \
                -fno-sanitize-recover=all -fno-omit-frame-pointer
 ASAN_LDFLAGS := $(LDFLAGS) -fsanitize=address,undefined
 
