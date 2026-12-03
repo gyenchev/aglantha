@@ -79,16 +79,6 @@ const SettingsOptions settings_ui_sizes = {
     ui_size_items, (int)PF_ARRAY_LEN(ui_size_items)
 };
 
-/* Permille.  The PSP decoder runs at 1.0x; the setting is kept so a future
- * port with real rate control can honour it. */
-static const SettingsOption speed_items[] = {
-    { 500, "0.5x" },   { 750, "0.75x" }, { 1000, "1.0x" },
-    { 1250, "1.25x" }, { 1500, "1.5x" }, { 2000, "2.0x" }
-};
-const SettingsOptions settings_speeds = {
-    speed_items, (int)PF_ARRAY_LEN(speed_items)
-};
-
 static const SettingsLang audio_lang_items[] = {
     { "", "Default" },       { "eng", "English" },
     { "jpn", "Japanese" },   { "spa", "Spanish" },
@@ -243,7 +233,6 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("sub_delay_ms",     sub_delay_ms,      0),
     SETTINGS_INT("audio_boost_db",   audio_boost_db,    0),
     SETTINGS_INT("autoplay_next",    autoplay_next,     0),
-    SETTINGS_INT("playback_speed",   playback_speed,    PF_PLAYBACK_SPEED_HW),
     SETTINGS_INT("ui_size",          ui_size,           0),
     SETTINGS_TEXT("ui_font",         ui_font,           ""),
     SETTINGS_INT("vpn_enabled",      vpn_enabled,       0),
@@ -528,8 +517,6 @@ void settings_sanitize(Settings *s)
     if (s->audio_boost_db > 18) s->audio_boost_db = 18;
     s->audio_boost_db -= s->audio_boost_db % 3;
     s->autoplay_next = s->autoplay_next ? 1 : 0;
-    s->playback_speed = sanitize_option(&settings_speeds,
-                                        s->playback_speed);
     s->ui_size       = sanitize_option(&settings_ui_sizes, s->ui_size);
     s->vpn_enabled   = s->vpn_enabled ? 1 : 0;
     if (s->network_profile < 0 || s->network_profile > 8)
@@ -652,12 +639,6 @@ const char *settings_boost_name(int db)
     for (i = 0; i < PF_AUDIO_BOOST_COUNT; i++)
         if (pf_audio_boost_steps[i] == db) return boost_names[i];
     return boost_names[0];
-}
-
-const char *settings_speed_name(int permille)
-{
-    return lookup_name(speed_items, (int)PF_ARRAY_LEN(speed_items), permille,
-                       "1.0x");
 }
 
 /* ------------------------------------------------- subtitle style memory */

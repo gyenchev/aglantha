@@ -37,7 +37,6 @@ enum {
 enum {
     VROW_QUALITY = 0,
     VROW_AUDIO,
-    VROW_SPEED,
     VROW_CHAPTERS,
     VROW_BOOST,
     VROW_BUFFER,
@@ -601,11 +600,6 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
         *pending = a->video_pending_audio_set;
         break;
     }
-    case VROW_SPEED:
-        pf_strlcpy(label, "Playback speed", lcap);
-        snprintf(value, vcap, "%s · PSP fixed",
-                 settings_speed_name(a->cfg.playback_speed));
-        break;
     case VROW_CHAPTERS:
         pf_strlcpy(label, "Chapters", lcap);
         snprintf(value, vcap, "%d", a->chapter_count);
@@ -1065,15 +1059,6 @@ static void panel_change(App *a, int row, int dir)
         }
         break;
     }
-    case VROW_SPEED:
-        a->cfg.playback_speed = settings_option_cycle(&settings_speeds,
-                                                      a->cfg.playback_speed,
-                                                      dir);
-        a->cfg.dirty = 1;
-        /* Honest about the hardware: sceMpeg/sceAudio have no rate control. */
-        if (a->cfg.playback_speed != PF_PLAYBACK_SPEED_HW)
-            app_toast(a, "The PSP decoder runs at 1.0x only", 0);
-        break;
     case VROW_CHAPTERS:
         break;
     case VROW_BOOST:

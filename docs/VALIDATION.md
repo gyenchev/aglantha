@@ -44,7 +44,7 @@ Covered:
 - chapters, media-segment lookup/sorting, trickplay tile geometry and the
   cropped RGBA->RGB565 preview scaler
 - per-language subtitle style memory, ASS bold/italic/underline and \anN
-  placement, autoplay/playback-speed settings, direct-play compatibility
+  placement, autoplay settings, direct-play compatibility
 - player extras: chapters and segments from the fake server, next-episode
   resolution, the extended playback info fields and the seek-preview path
 - library navigation, viewport scrolling, list rows and view-mode persistence
@@ -108,8 +108,8 @@ Browsing and networking only; PPSSPP does not implement the Media Engine path.
   a tile at 512x384, so the default 320 px / 10x10 server grid cannot be
   decoded. Use a smaller trickplay resolution/tile grid to see previews on
   hardware.
-- Playback speed is UI/settings only: `sceMpeg` and `sceAudio` have no rate
-  control, so the player stays at 1.0x.
+- There is no playback speed control: `sceMpeg` and `sceAudio` have no rate
+  control, so the setting and its UI row were removed.
 - WireGuard outer IPv6 is impossible from a user-mode EBOOT, and the lwIP build
   routes IPv4 only.
 - PPSSPP cannot validate video playback, so playback regressions need hardware.

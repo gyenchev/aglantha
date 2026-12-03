@@ -783,9 +783,8 @@ static void test_settings(void)
     CHECK_STR(s.recent_searches[PF_RECENT_SEARCHES - 1], "NIGHT");
     settings_recent_search_clear(&s);
     CHECK_STR(s.recent_searches[0], "");
-    /* Autoplay, playback speed and per-language subtitle styles (PLY-1/6/11). */
+    /* Autoplay and per-language subtitle styles (PLY-11). */
     s.autoplay_next = 1;
-    s.playback_speed = 1500;
     {
         char key[16];
         settings_sub_profile_key("EN", key, sizeof(key));
@@ -798,7 +797,6 @@ static void test_settings(void)
     CHECK_INT(settings_save(&s, path), PF_OK);
     CHECK_INT(settings_load(&t, path), PF_OK);
     CHECK_INT(t.autoplay_next, 1);
-    CHECK_INT(t.playback_speed, 1500);
     {
         int delay = 0, size = 0;
         CHECK_INT(settings_sub_profile_lookup(&t, "en", &delay, &size), 1);
@@ -808,11 +806,6 @@ static void test_settings(void)
         CHECK_INT(size, PF_SUB_SIZE_SMALL);
         CHECK_INT(settings_sub_profile_lookup(&t, "jpn", &delay, &size), 0);
     }
-    t.playback_speed = 1234;
-    settings_sanitize(&t);
-    CHECK_INT(t.playback_speed, 1250);
-    CHECK_STR(settings_speed_name(1000), "1.0x");
-    CHECK_STR(settings_speed_name(500), "0.5x");
 }
 
 static void test_subtitles(void)

@@ -118,8 +118,8 @@ the commit and publishes the release with both attached.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
   must transcode other sources; H.264/AAC MP4/MOV files are attempted as direct
   play.
-- The PSP decoder runs at 1.0x only: the playback-speed setting is stored and
-  shown, but rate control needs hardware the Media Engine does not expose.
+- The PSP decoder has no playback rate control, so Aglantha does not offer a
+  speed setting; video plays at 1.0x.
 - Trickplay seek previews need a tile that fits the PSP JPEG decoder's 512x384
   limit; Jellyfin's default 10x10 grid at 320 px is too large, so previews may
   only appear on servers configured with smaller tiles.

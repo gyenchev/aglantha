@@ -89,7 +89,6 @@ extern const SettingsOptions settings_seek_repeats;
 extern const SettingsOptions settings_sub_delays;
 extern const SettingsOptions settings_cpu_speeds;
 extern const SettingsOptions settings_ui_sizes;
-extern const SettingsOptions settings_speeds;
 extern const SettingsLangs   settings_audio_langs;
 extern const SettingsLangs   settings_sub_langs;
 
@@ -144,7 +143,6 @@ typedef struct Settings {
     int  sub_delay_ms;       /* positive shows subtitles later */
     int  audio_boost_db;     /* digital pre-amp: 0..18 in 3 dB steps */
     int  autoplay_next;
-    int  playback_speed;     /* permille; the PSP decoder is fixed at 1000 */
     char sub_profiles[PF_SUB_PROFILE_MAX][40];  /* "lang,delay,size" */
     int  ui_size;
     char ui_font[64];        /* file name in <data>/fonts, "" = default */
@@ -204,9 +202,5 @@ int  settings_sub_profile_lookup(const Settings *s, const char *key,
                                  int *delay_ms, int *size);
 void settings_sub_profile_store(Settings *s, const char *key, int delay_ms,
                                 int size);
-const char *settings_speed_name(int permille);
-/* The PSP Media Engine cannot change playback speed; this is the rate the
- * decoder actually runs at. */
-#define PF_PLAYBACK_SPEED_HW 1000
 
 #endif
