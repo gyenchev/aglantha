@@ -33,8 +33,7 @@ static const char *const UPDATE_JSON =
     "\"browser_download_url\":\"http://h/e4\"}]},"
     "{\"tag_name\":\"v1.1.0\",\"name\":\"No asset\",\"draft\":false,"
     "\"prerelease\":false,\"published_at\":\"2025-10-01T06:00:00Z\","
-    "\"body\":\"no asset\",\"assets\":[{\"name\":\"aglantha-psp.zip\","
-    "\"size\":20,\"browser_download_url\":\"http://h/z.zip\"}]}"
+    "\"body\":\"no asset\",\"assets\":[]}"
     "]";
 
 static void test_update_versions(void)
@@ -61,8 +60,9 @@ static void test_update_json(void)
     CHECK_STR(list.releases[0].name, "Aglantha 1.5.0");
     CHECK_STR(list.releases[0].date, "2026-01-02");
     CHECK_STR(list.releases[0].notes, "First line. Second line.");
-    CHECK_STR(list.releases[0].url, "http://h/EBOOT.PBP");
-    CHECK_INT((long long)list.releases[0].size, 12345);
+    CHECK_STR(list.releases[0].url, "http://h/z.zip");
+    CHECK_INT((long long)list.releases[0].size, 20);
+    CHECK_INT(list.releases[0].package, 1);
     CHECK_STR(list.releases[1].tag, "v1.4.1");
     CHECK_STR(list.releases[2].tag, "v1.3.0");
 
@@ -98,6 +98,8 @@ static void test_update_pending(void)
                sizeof(p.staged));
     pf_strlcpy(p.tmp, "ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP.tmp",
                sizeof(p.tmp));
+    pf_strlcpy(p.pkg, "ms0:/PSP/GAME/AGLANTHA/staging/pkg", sizeof(p.pkg));
+    p.package = 1;
 
     CHECK_INT(pf_update_pending_format(&p, text, sizeof(text)), PF_OK);
     CHECK(strstr(text, "v1\n") == text);
@@ -107,6 +109,8 @@ static void test_update_pending(void)
     CHECK_STR(q.target, p.target);
     CHECK_STR(q.staged, p.staged);
     CHECK_STR(q.tmp, p.tmp);
+    CHECK_STR(q.pkg, p.pkg);
+    CHECK_INT(q.package, 1);
 
     CHECK_INT(pf_update_pending_parse("v1\nversion=1.0\n",
                                       strlen("v1\nversion=1.0\n"), &q),
@@ -253,6 +257,69 @@ static void test_update_commit(void)
         pf_path_join(path, sizeof(path), dir, "EBOOT.PBP.tmp");
         CHECK(!port_fs_exists(path));
     }
+
+    /* Package: fonts are applied before the EBOOT swap, while settings and
+     * the packaged EBOOT itself are never copied over user/app files. */
+    snprintf(dir, sizeof(dir), "%s/update-commit-pkg", g_test_data_dir);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    CHECK_INT(system(cmd), 0);
+    {
+        PfUpdatePending pk;
+        char pkg[PF_UPDATE_PATH_MAX], fonts[PF_UPDATE_PATH_MAX];
+        char staging[PF_UPDATE_PATH_MAX];
+        char path[PF_UPDATE_PATH_MAX];
+        char pending_text[PF_UPDATE_PENDING_MAX];
+        char font_buf[16];
+        uint32_t staged_size = 0;
+
+        port_fs_mkdir(dir);
+        update_write(dir, "EBOOT.PBP", "OLD", 3);
+        update_write(dir, "settings.txt", "USER", 4);
+        pf_path_join(staging, sizeof(staging), dir, "staging");
+        pf_path_join(pkg, sizeof(pkg), staging, "pkg");
+        pf_path_join(fonts, sizeof(fonts), pkg, "fonts");
+        CHECK_INT(port_fs_mkdir(staging), 0);
+        CHECK_INT(port_fs_mkdir(pkg), 0);
+        CHECK_INT(port_fs_mkdir(fonts), 0);
+        update_write(pkg, "EBOOT.PBP", newpbp, sizeof(newpbp));
+        update_write(pkg, "settings.txt", "EVIL", 4);
+        update_write(fonts, "Test.ttf", "FONT", 4);
+        update_write(dir, "EBOOT.PBP.tmp", newpbp, sizeof(newpbp));
+
+        memset(&pk, 0, sizeof(pk));
+        pf_strlcpy(pk.version, PF_VERSION, sizeof(pk.version));
+        pk.size = sizeof(newpbp);
+        pk.package = 1;
+        pf_strlcpy(pk.pkg, pkg, sizeof(pk.pkg));
+        snprintf(pk.target, sizeof(pk.target), "%s/EBOOT.PBP", dir);
+        snprintf(pk.staged, sizeof(pk.staged), "%s/EBOOT.PBP", pkg);
+        snprintf(pk.tmp, sizeof(pk.tmp), "%s/EBOOT.PBP.tmp", dir);
+        CHECK_INT(pf_update_pending_format(&pk, pending_text,
+                                           sizeof(pending_text)), PF_OK);
+        pf_path_join(path, sizeof(path), dir, "update.pending");
+        CHECK_INT(port_fs_write_file_atomic(path, pending_text,
+                                            strlen(pending_text)), PF_OK);
+
+        CHECK_INT(pf_update_apply_files(dir, detail, sizeof(detail)), PF_OK);
+        pf_path_join(path, sizeof(path), fonts, "Test.ttf");
+        memset(font_buf, 0, sizeof(font_buf));
+        CHECK_INT(port_fs_read_file(path, font_buf, sizeof(font_buf) - 1,
+                                    NULL), PF_OK);
+        CHECK_STR(font_buf, "FONT");
+        update_read(dir, "settings.txt", font_buf, sizeof(font_buf));
+        CHECK_STR(font_buf, "USER");
+
+        CHECK_INT(port_fs_stat(pk.staged, &staged_size, NULL), PF_OK);
+        CHECK_INT((long long)staged_size, (long long)sizeof(newpbp));
+        r = pf_update_commit_eboot(dir, version, sizeof(version), detail,
+                                   sizeof(detail));
+        CHECK_INT(r, PF_UPDATE_COMMITTED);
+        update_read(dir, "EBOOT.PBP", font_buf, sizeof(font_buf));
+        CHECK(memcmp(font_buf, newpbp, sizeof(newpbp)) == 0);
+        update_read(dir, "settings.txt", font_buf, sizeof(font_buf));
+        CHECK_STR(font_buf, "USER");
+        pf_update_clean_staging(dir);
+    }
 }
 
 static int update_wait_list(NetWorker *w, NwUpdateListEvent *ev, int timeout_ms)
@@ -323,7 +390,8 @@ static void test_update_worker(void)
         CHECK(strstr(le.list.releases[0].notes, "software update") != NULL);
         CHECK(strchr(le.list.releases[0].notes, '\n') == NULL);
         CHECK(le.list.releases[0].size > 1000);
-        CHECK(strstr(le.list.releases[0].url, "/aglantha/EBOOT.PBP") != NULL);
+        CHECK(strstr(le.list.releases[0].url, "/aglantha/aglantha-psp.zip") != NULL);
+        CHECK_INT(le.list.releases[0].package, 1);
     }
 
     /* GitHub's rate-limit text reaches the UI instead of a bare 403. */
@@ -346,14 +414,15 @@ static void test_update_worker(void)
     if (le.list.count > 0) {
         nw_request_update_download(w, ++req, le.list.releases[0].url,
                                    le.list.releases[0].size,
-                                   le.list.releases[0].version);
+                                   le.list.releases[0].version,
+                                   le.list.releases[0].package);
         memset(&de, 0, sizeof(de));
         CHECK(update_wait_download(w, &de, 20000));
         CHECK_INT(de.req, req);
         CHECK_INT(de.ok, 1);
         CHECK_INT((long long)de.bytes, (long long)le.list.releases[0].size);
         CHECK_STR(de.version, "1.5.0");
-        CHECK(strstr(de.staged, "staging/EBOOT.PBP") != NULL);
+        CHECK(strstr(de.staged, "staging/pkg/EBOOT.PBP") != NULL);
         CHECK(port_fs_exists(de.staged));
 
         pf_path_join(path, sizeof(path), dir, "EBOOT.PBP.tmp");
@@ -369,9 +438,14 @@ static void test_update_worker(void)
                   PF_OK);
         CHECK_INT(pf_update_pending_parse(pending_text, len, &pending), PF_OK);
         CHECK_STR(pending.version, "1.5.0");
-        CHECK_INT((long long)pending.size,
-                  (long long)le.list.releases[0].size);
-        CHECK(strstr(pending.staged, "staging/EBOOT.PBP") != NULL);
+        CHECK_INT(pending.package, 1);
+        CHECK(strstr(pending.pkg, "staging/pkg") != NULL);
+        CHECK(strstr(pending.staged, "staging/pkg/EBOOT.PBP") != NULL);
+        {
+            uint32_t staged_size = 0;
+            CHECK_INT(port_fs_stat(de.staged, &staged_size, NULL), PF_OK);
+            CHECK_INT((long long)pending.size, (long long)staged_size);
+        }
     }
 
     nw_stop(w);
@@ -439,6 +513,7 @@ static void test_update_ui(void)
     CHECK_INT(app.update_dl_state, 3);
     CHECK(strstr(app.update_err, "Automatic install") != NULL);
     CHECK(app.update_staged[0] != 0);
+    CHECK(strstr(app.update_staged, "staging/pkg/EBOOT.PBP") != NULL);
     CHECK(port_fs_exists(app.update_staged));
 
     app_shutdown(&app);

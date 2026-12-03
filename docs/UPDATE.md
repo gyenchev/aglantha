@@ -1,15 +1,18 @@
 # Software update
 
-Aglantha can check GitHub for a newer release, download its `EBOOT.PBP` and
+Aglantha can check GitHub for a newer release, download the release zip and
 install it without a helper application or a manual copy. The running EBOOT
 cannot replace itself, so the download stages the new build and launches it;
-the new build performs the swap on its first frames.
+the new build applies the loose files and performs the EBOOT swap on its first
+frames.
 
 Open **Settings → System → Software update**:
 
 - **Installed** shows the running version.
-- **Releases** lists the stable GitHub releases that carry an `EBOOT.PBP`
-  asset, newest first. The first entry is the latest release.
+- **Releases** lists the stable GitHub releases that carry an update asset,
+  newest first. The first entry is the latest release. The full
+  `aglantha-psp.zip` is preferred; older releases that only attach
+  `EBOOT.PBP` still work.
 - The left panel shows the selected release's tag, date, size and notes.
 - **Cross** asks `Install vX? Aglantha will restart.`; **Circle** backs out.
 - **Square** checks again.
@@ -23,7 +26,7 @@ Accept: application/vnd.github+json
 
 The request goes through the TLS transport (ACC-1) and the client's usual
 `User-Agent: aglantha/<version>`. Drafts and prereleases are skipped, as are
-releases without an `EBOOT.PBP` asset. Up to eight stable releases are kept.
+releases without an update asset. Up to eight stable releases are kept.
 Notes are flattened to one paragraph and truncated to the UI's notes limit.
 
 The host simulator and tests point at a fake server instead:
@@ -46,15 +49,21 @@ uses the GitHub URL.
 
 ## Staged self-commit
 
-The download writes the same bytes to two files while streaming:
+The download streams the release zip to `<data>/staging/package.zip`, then
+extracts it below `<data>/staging/pkg/` with zlib (`stored` and `deflate`
+entries, CRC checked, paths confined to the app folder). The extracted EBOOT
+is copied to `<data>/EBOOT.PBP.tmp`; the rest of the tree (fonts and any future
+files) stays in the package.
 
 ```
-<data>/staging/EBOOT.PBP       canonical staged copy
+<data>/staging/pkg/EBOOT.PBP   staged build launched by the CFW loader
+<data>/staging/pkg/fonts/...   loose files applied before font_init
 <data>/EBOOT.PBP.tmp           rename source for the commit
 ```
 
 `<data>` is `port_data_dir()` (`ms0:/PSP/GAME/AGLANTHA` on the PSP). Nothing
-is buffered in RAM: the HTTP body is streamed in 8 KB chunks to both files.
+is buffered in RAM: the HTTP body is streamed, and the zip is extracted entry
+by entry. A bare `EBOOT.PBP` release asset is still supported as a fallback.
 
 When the download finishes, the worker checks the GitHub asset size and the PBP
 magic (`00 50 42 50`), then writes `<data>/update.pending`:
@@ -62,13 +71,16 @@ magic (`00 50 42 50`), then writes `<data>/update.pending`:
 ```
 v1
 version=1.5.0
-size=<bytes>
+size=<EBOOT bytes>
+package=1
+pkg=ms0:/PSP/GAME/AGLANTHA/staging/pkg
 target=ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP
-staged=ms0:/PSP/GAME/AGLANTHA/staging/EBOOT.PBP
+staged=ms0:/PSP/GAME/AGLANTHA/staging/pkg/EBOOT.PBP
 tmp=ms0:/PSP/GAME/AGLANTHA/EBOOT.PBP.tmp
 ```
 
-`phase=1` is implicit. The UI syncs the card, flushes the log and calls the CFW
+`phase=1` is implicit.  A bare-EBOOT pending file has `package=0` and an empty
+`pkg` value. The UI syncs the card, flushes the log and calls the CFW
 loader with the **absolute** staged path:
 
 ```c
@@ -91,6 +103,9 @@ The staged build starts normally. After its first few frames, the app reads
    `EBOOT.PBP.tmp` → `EBOOT.PBP`. If the second rename fails, restore the
    backup.
 5. Sync the card, delete `update.pending`, log and toast `Updated to <version>`.
+
+If applying the package files fails, the EBOOT swap is skipped and the old
+build stays in place. The pending file is cleaned on the next boot.
 
 The staged build keeps running from `staging/EBOOT.PBP` for the rest of that
 session; the next boot from `EBOOT.PBP` removes the staging folder. A crash
@@ -116,8 +131,9 @@ shows the manual fallback. A reboot after that removes the stale staging folder.
   exceeded`) and the page offers a retry.
 - **Stable releases only.** Drafts and prereleases are hidden. Older stable
   versions are listed and can be selected, but there is no channel picker.
-- **The EBOOT only.** Fonts and other packaged files are not updated; a font
-  change still needs the full `aglantha-psp.zip` extracted over the install.
+- **Package extraction limits.** ZIP64, encryption and methods other than
+  stored/deflate are rejected. The extractor caps entries at 4,096, a file at
+  8 MB and the whole package at 16 MB, and refuses absolute/`..` paths.
 - **CFW with `SystemCtrlForUser` is required** for the staged launch (ARK-4/5,
   PRO, LME). The EBOOT links `-lpspsystemctrl_user`.
 - **No boot-counter rollback after a post-commit crash.** Once the swap has

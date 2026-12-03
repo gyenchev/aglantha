@@ -75,6 +75,7 @@ MBEDTLS_LIBS   += -lmbedx509 -lmbedcrypto
 endif
 CFLAGS  += $(MBEDTLS_CFLAGS)
 LDFLAGS += $(MBEDTLS_LIBS)
+LDFLAGS += -lz
 
 include mk/core.mk
 

@@ -358,13 +358,15 @@ void nw_request_update_list(NetWorker *w, int req)
 }
 
 void nw_request_update_download(NetWorker *w, int req, const char *url,
-                                unsigned long size, const char *version)
+                                unsigned long size, const char *version,
+                                int package)
 {
     NetJob j;
     if (!w) return;
     fill_base_job(&j, NJ_UPDATE_DOWNLOAD, req);
     pf_strlcpy(j.url, url ? url : "", sizeof(j.url));
     pf_strlcpy(j.name, version ? version : "", sizeof(j.name));
+    j.package = package ? 1 : 0;
     j.ticks = (long long)size;
     nw_enqueue(w, &j);
 }

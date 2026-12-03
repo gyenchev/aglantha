@@ -57,9 +57,10 @@ the EBOOT keeps them. `fonts/` is replaceable: drop in other `.ttf`/`.otf`
 faces and pick one in Settings → System → Font.
 
 Once installed, **Settings → System → Software update** checks GitHub and can
-install a newer EBOOT in place ([`docs/UPDATE.md`](docs/UPDATE.md)). The staged
-launch needs CFW with `SystemCtrlForUser` (ARK-4/5, PRO or LME). It updates the
-EBOOT only, so a font change still needs the zip.
+install a newer release in place ([`docs/UPDATE.md`](docs/UPDATE.md)). The staged
+launch needs CFW with `SystemCtrlForUser` (ARK-4/5, PRO or LME). It prefers the
+full `aglantha-psp.zip`, so bundled fonts and future loose files are updated
+too; settings, cache and credentials are preserved.
 
 ## Building instructions
 

@@ -2,6 +2,7 @@
 #include "model/update.h"
 
 #include "base/json.h"
+#include "base/mem.h"
 #include "base/kv.h"
 #include "base/str.h"
 #include "port/port.h"
@@ -88,18 +89,25 @@ static void flatten_notes(const char *body, char *out, size_t cap)
     out[n] = 0;
 }
 
-static int find_eboot_asset(const PfJson *assets, char *url, size_t urlcap,
-                            unsigned long *size)
+/* Prefer the full package (EBOOT + fonts + future files); fall back to the
+ * bare EBOOT for older releases that do not carry the zip. */
+static int find_update_asset(const PfJson *assets, char *url, size_t urlcap,
+                             unsigned long *size, int *package)
 {
-    int i, count = pf_json_count(assets);
-    for (i = 0; i < count; i++) {
-        PfJson *a = pf_json_at(assets, i);
-        const char *name = pf_json_str(pf_json_get(a, "name"), "");
-        if (strcmp(name, "EBOOT.PBP") != 0) continue;
-        pf_strlcpy(url, pf_json_str(pf_json_get(a, "browser_download_url"), ""),
-                   urlcap);
-        *size = (unsigned long)pf_json_int(pf_json_get(a, "size"), 0);
-        return url[0] != 0 && *size > 0;
+    static const char *const names[2] = { "aglantha-psp.zip", "EBOOT.PBP" };
+    int pass, i, count = pf_json_count(assets);
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < count; i++) {
+            PfJson *a = pf_json_at(assets, i);
+            const char *name = pf_json_str(pf_json_get(a, "name"), "");
+            if (strcmp(name, names[pass]) != 0) continue;
+            pf_strlcpy(url,
+                       pf_json_str(pf_json_get(a, "browser_download_url"), ""),
+                       urlcap);
+            *size = (unsigned long)pf_json_int(pf_json_get(a, "size"), 0);
+            *package = pass == 0;
+            return url[0] != 0 && *size > 0;
+        }
     }
     return 0;
 }
@@ -107,18 +115,28 @@ static int find_eboot_asset(const PfJson *assets, char *url, size_t urlcap,
 PfResult pf_update_parse_releases(const char *json, size_t len,
                                   PfUpdateList *out)
 {
-    static PfArena arena;
-    static uint8_t arena_mem[128 * 1024];
+    PfArena arena;
+    uint8_t *arena_mem;
     PfJson *root = NULL;
     int i, count;
     PfResult r;
 
     if (!json || !out) return PF_E_ARG;
     memset(out, 0, sizeof(*out));
-    pf_arena_init(&arena, arena_mem, sizeof(arena_mem));
+    /* The arena is temporary: keeping 128 KB in BSS permanently costs the
+     * video decoder its aligned block on a loaded PSP. */
+    arena_mem = (uint8_t *)pf_mem_alloc(128 * 1024);
+    if (!arena_mem) return PF_E_MEM;
+    pf_arena_init(&arena, arena_mem, 128 * 1024);
     r = pf_json_parse(json, len, &arena, &root);
-    if (r != PF_OK) return r;
-    if (!root || root->type != PF_JSON_ARRAY) return PF_E_PARSE;
+    if (r != PF_OK) {
+        pf_mem_free(arena_mem);
+        return r;
+    }
+    if (!root || root->type != PF_JSON_ARRAY) {
+        pf_mem_free(arena_mem);
+        return PF_E_PARSE;
+    }
 
     count = pf_json_count(root);
     for (i = 0; i < count && out->count < PF_UPDATE_MAX_RELEASES; i++) {
@@ -126,6 +144,7 @@ PfResult pf_update_parse_releases(const char *json, size_t len,
         PfUpdateRelease *dst;
         const char *tag, *published;
         unsigned long size = 0;
+        int package = 0;
         char url[PF_UPDATE_URL_MAX];
 
         if (!rel || rel->type != PF_JSON_OBJECT) continue;
@@ -134,8 +153,8 @@ PfResult pf_update_parse_releases(const char *json, size_t len,
         tag = pf_json_str(pf_json_get(rel, "tag_name"), "");
         if (!tag[0]) continue;
         url[0] = 0;
-        if (!find_eboot_asset(pf_json_get(rel, "assets"), url, sizeof(url),
-                              &size))
+        if (!find_update_asset(pf_json_get(rel, "assets"), url, sizeof(url),
+                               &size, &package))
             continue;
 
         dst = &out->releases[out->count];
@@ -153,8 +172,10 @@ PfResult pf_update_parse_releases(const char *json, size_t len,
                       sizeof(dst->notes));
         pf_strlcpy(dst->url, url, sizeof(dst->url));
         dst->size = size;
+        dst->package = package;
         out->count++;
     }
+    pf_mem_free(arena_mem);
     return PF_OK;
 }
 
@@ -181,10 +202,13 @@ PfResult pf_update_pending_format(const PfUpdatePending *p, char *out,
                  "v1\n"
                  "version=%s\n"
                  "size=%lu\n"
+                 "package=%d\n"
+                 "pkg=%s\n"
                  "target=%s\n"
                  "staged=%s\n"
                  "tmp=%s\n",
-                 p->version, p->size, p->target, p->staged, p->tmp);
+                 p->version, p->size, p->package, p->pkg, p->target,
+                 p->staged, p->tmp);
     if (n < 0 || (size_t)n >= cap) {
         out[0] = 0;
         return PF_E_MEM;
@@ -226,6 +250,10 @@ PfResult pf_update_pending_parse(const char *text, size_t len,
             pf_strlcpy(out->staged, value, sizeof(out->staged));
         else if (!strcmp(key, "tmp"))
             pf_strlcpy(out->tmp, value, sizeof(out->tmp));
+        else if (!strcmp(key, "pkg"))
+            pf_strlcpy(out->pkg, value, sizeof(out->pkg));
+        else if (!strcmp(key, "package"))
+            out->package = pf_parse_int(value, 0) ? 1 : 0;
         /* Unknown keys are ignored for forward compatibility. */
     }
     if (!have_header || !out->version[0] || out->size == 0) return PF_E_PARSE;
@@ -244,13 +272,49 @@ static int update_path(char *dst, size_t cap, const char *dir,
     return 1;
 }
 
+#define UPDATE_MAX_NAMES 32
+
+typedef struct UpdateNames {
+    char names[UPDATE_MAX_NAMES][128];
+    int  count;
+} UpdateNames;
+
+static void update_collect_name(const char *name, void *ctx)
+{
+    UpdateNames *list = (UpdateNames *)ctx;
+    if (!list || !name || !name[0]) return;
+    if (list->count >= UPDATE_MAX_NAMES) return;
+    pf_strlcpy(list->names[list->count], name, sizeof(list->names[0]));
+    list->count++;
+}
+
+static void remove_tree(const char *path, int depth)
+{
+    UpdateNames list;
+    int i;
+    if (!path || depth > 8) return;
+    memset(&list, 0, sizeof(list));
+    if (port_fs_list_dir(path, update_collect_name, &list) == 0) {
+        for (i = 0; i < list.count; i++) {
+            char child[PF_UPDATE_PATH_MAX];
+            uint32_t size = 0;
+            int is_dir = 0;
+            if (pf_path_join(child, sizeof(child), path, list.names[i]) >=
+                sizeof(child))
+                continue;
+            if (port_fs_stat(child, &size, &is_dir) != PF_OK) continue;
+            if (is_dir) remove_tree(child, depth + 1);
+            else port_fs_remove(child);
+        }
+    }
+    port_fs_rmdir(path);
+}
+
 static void remove_staging_dir(const char *data_dir)
 {
-    char dir[PF_UPDATE_PATH_MAX], file[PF_UPDATE_PATH_MAX];
+    char dir[PF_UPDATE_PATH_MAX];
     if (!update_path(dir, sizeof(dir), data_dir, "staging")) return;
-    if (update_path(file, sizeof(file), dir, "EBOOT.PBP"))
-        port_fs_remove(file);
-    port_fs_rmdir(dir);
+    remove_tree(dir, 0);
 }
 
 void pf_update_clean_staging(const char *data_dir)
@@ -293,8 +357,139 @@ static int read_pending(const char *data_dir, PfUpdatePending *p,
     return PF_UPDATE_COMMITTED;   /* a pending file is present */
 }
 
-int pf_update_commit(const char *data_dir, char *version, size_t vcap,
-                     char *detail, size_t dcap)
+static int root_protected(const char *name)
+{
+    static const char *const keep[] = {
+        "settings.txt", "settings.txt.secrets", "wireguard.conf",
+        "aglantha.log", "update.pending", "EBOOT.PBP", "EBOOT.PBP.tmp",
+        "EBOOT.PBP.bak", "staging", "cache", "script.txt", "capture.flag"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(keep) / sizeof(keep[0]); i++)
+        if (strcmp(name, keep[i]) == 0) return 1;
+    return 0;
+}
+
+PfResult pf_update_copy_file(const char *src, const char *dst,
+                             char *detail, size_t dcap)
+{
+    char tmp[PF_UPDATE_PATH_MAX + 8];
+    uint8_t buf[8192];
+    int in, out;
+    PfResult r = PF_OK;
+
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", dst) >= (int)sizeof(tmp)) {
+        snprintf(detail, dcap, "a package path is too long");
+        return PF_E_MEM;
+    }
+    in = port_fs_open(src, PORT_OPEN_READ, 0);
+    if (in < 0) {
+        snprintf(detail, dcap, "could not read %s", src);
+        return PF_E_IO;
+    }
+    out = port_fs_open(tmp, PORT_OPEN_WRITE | PORT_OPEN_CREATE |
+                                PORT_OPEN_TRUNC, 0666);
+    if (out < 0) {
+        port_fs_close(in);
+        snprintf(detail, dcap, "could not write %s", dst);
+        return PF_E_IO;
+    }
+    for (;;) {
+        int n = port_fs_read(in, buf, sizeof(buf));
+        if (n == 0) break;
+        if (n < 0) { r = PF_E_IO; break; }
+        {
+            int off = 0;
+            while (off < n) {
+                int w = port_fs_write(out, buf + off, n - off);
+                if (w <= 0) { r = PF_E_IO; break; }
+                off += w;
+            }
+        }
+        if (r != PF_OK) break;
+    }
+    port_fs_close(in);
+    port_fs_close(out);
+    if (r != PF_OK) {
+        port_fs_remove(tmp);
+        snprintf(detail, dcap, "could not copy %s", dst);
+        return r;
+    }
+    port_fs_remove(dst);
+    if (port_fs_rename(tmp, dst) != 0) {
+        port_fs_remove(tmp);
+        snprintf(detail, dcap, "could not replace %s", dst);
+        return PF_E_IO;
+    }
+    return PF_OK;
+}
+
+static PfResult apply_tree(const char *src, const char *dst, int depth,
+                           int *files, char *detail, size_t dcap)
+{
+    UpdateNames list;
+    int i;
+    PfResult r;
+
+    if (depth > 8 || *files >= 128) return PF_OK;
+    memset(&list, 0, sizeof(list));
+    if (port_fs_list_dir(src, update_collect_name, &list) != 0) {
+        snprintf(detail, dcap, "could not read the package tree");
+        return PF_E_IO;
+    }
+    for (i = 0; i < list.count; i++) {
+        char s[PF_UPDATE_PATH_MAX], d[PF_UPDATE_PATH_MAX];
+        uint32_t size = 0;
+        int is_dir = 0;
+
+        if (depth == 0 && root_protected(list.names[i])) continue;
+        if (pf_path_join(s, sizeof(s), src, list.names[i]) >= sizeof(s) ||
+            pf_path_join(d, sizeof(d), dst, list.names[i]) >= sizeof(d)) {
+            snprintf(detail, dcap, "a package path is too long");
+            return PF_E_MEM;
+        }
+        if (port_fs_stat(s, &size, &is_dir) != PF_OK) continue;
+        if (is_dir) {
+            (void)port_fs_mkdir(d);
+            r = apply_tree(s, d, depth + 1, files, detail, dcap);
+        } else {
+            r = pf_update_copy_file(s, d, detail, dcap);
+            if (r == PF_OK) (*files)++;
+        }
+        if (r != PF_OK) return r;
+    }
+    return PF_OK;
+}
+
+PfResult pf_update_apply_files(const char *data_dir, char *detail, size_t dcap)
+{
+    PfUpdatePending p;
+    int pending, files = 0;
+    PfResult r;
+
+    if (detail && dcap) detail[0] = 0;
+    if (!data_dir) return PF_E_ARG;
+    pending = read_pending(data_dir, &p, detail, dcap);
+    if (pending == PF_UPDATE_NOTHING) return PF_OK;
+    if (pending < 0) return (PfResult)pending;
+    if (strcmp(p.version, PF_VERSION) != 0) return PF_OK;   /* stale */
+    if (!p.package || !p.pkg[0]) return PF_OK;
+    if (strncmp(p.pkg, data_dir, strlen(data_dir)) != 0) {
+        snprintf(detail, dcap, "the package path is outside the app");
+        return PF_E_PARSE;
+    }
+    if (!port_fs_exists(p.pkg)) {
+        snprintf(detail, dcap, "the extracted package is missing");
+        return PF_E_NOTFOUND;
+    }
+    r = apply_tree(p.pkg, data_dir, 0, &files, detail, dcap);
+    if (r == PF_OK)
+        snprintf(detail, dcap, "applied %d package file(s)", files);
+    return r;
+}
+
+int pf_update_commit_eboot(const char *data_dir, char *version, size_t vcap,
+                           char *detail, size_t dcap)
 {
     PfUpdatePending p;
     char pending_path[PF_UPDATE_PATH_MAX];
@@ -377,4 +572,12 @@ int pf_update_commit(const char *data_dir, char *version, size_t vcap,
     if (version && vcap) pf_strlcpy(version, p.version, vcap);
     snprintf(detail, dcap, "installed %s; EBOOT.PBP.bak kept", p.version);
     return PF_UPDATE_COMMITTED;
+}
+
+int pf_update_commit(const char *data_dir, char *version, size_t vcap,
+                     char *detail, size_t dcap)
+{
+    PfResult r = pf_update_apply_files(data_dir, detail, dcap);
+    if (r != PF_OK) return (int)r;
+    return pf_update_commit_eboot(data_dir, version, vcap, detail, dcap);
 }

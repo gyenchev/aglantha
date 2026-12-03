@@ -336,7 +336,8 @@ void nw_request_bandwidth(NetWorker *w, int req, const char *fallback_item_id);
  * update.pending behind; the UI launches the staged build. */
 void nw_request_update_list(NetWorker *w, int req);
 void nw_request_update_download(NetWorker *w, int req, const char *url,
-                                unsigned long size, const char *version);
+                                unsigned long size, const char *version,
+                                int package);
 int  nw_take_update_list(NetWorker *w, NwUpdateListEvent *out);
 int  nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out);
 void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,

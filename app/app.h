@@ -388,6 +388,7 @@ typedef struct App {
     uint32_t update_launch_at;
     int  update_launch_pending;
     int  update_commit_done;
+    int  update_files_ok;   /* package files applied before font_init */
     char update_err[API_ERR_MAX];
     char update_staged[PF_UPDATE_PATH_MAX];
     char update_version[PF_UPDATE_VERSION_MAX];
