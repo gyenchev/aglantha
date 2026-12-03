@@ -59,10 +59,9 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
                sizeof(w->api.session.device_id));
     w->buffer_mode = s->video_buffer;
     w->cache_mb = s->video_cache_mb;
-    /* Reserve the SD feeder buffer while the heap is still contiguous.  Doing
-     * this only when a stream starts is too late on the PSP: browsing has
-     * already fragmented the 6 MB heap, so the 1 MB block cannot be found and
-     * playback silently falls back to RAM. */
+    /* Reserve the SD feeder buffer as soon as SD buffering is configured.
+     * It lives in the user partition, so it neither fragments the 6 MB heap
+     * nor competes with the network scratch buffer at stream start. */
     if (w->buffer_mode == PF_BUFFER_SD && w->cache_mb > 0)
         nw_stream_reserve_feed(w);
     w->api.on_auth = nw_auth_cb;
@@ -273,7 +272,7 @@ fail:
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
-    pf_mem_free_aligned(w->fseg);
+    port_mem_free_large(w->fseg);
     pf_mem_free(w->update_body);
     port_mem_free_large(w->psmf);
     port_mem_free_large(w->audio_file);
@@ -313,7 +312,7 @@ void nw_stop(NetWorker *w)
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);
-    pf_mem_free_aligned(w->fseg);
+    port_mem_free_large(w->fseg);
     pf_mem_free(w->update_body);
     port_mem_free_large(w->psmf);
     port_mem_free_large(w->audio_file);

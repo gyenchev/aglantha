@@ -1796,26 +1796,46 @@ int port_hw_id(uint8_t *out, size_t cap)
 }
 
 /* --------------------------------------------------------- large buffers */
-static SceUID g_large_uid = -1;
+/* The decoder window, the SD feeder buffer and the music file buffer can be
+ * live at the same time, so keep a small table instead of a single block. */
+#define PORT_LARGE_SLOTS 4
+static SceUID g_large_uid[PORT_LARGE_SLOTS] = { -1, -1, -1, -1 };
+static void *g_large_ptr[PORT_LARGE_SLOTS];
 
 void *port_mem_alloc_large(size_t bytes)
 {
+    int i;
     void *p;
-    if (g_large_uid >= 0) return NULL;
-    g_large_uid = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER,
-                                                "aglantha-video", PSP_SMEM_Low,
-                                                (SceSize)bytes, NULL);
-    if (g_large_uid < 0) return NULL;
-    p = sceKernelGetBlockHeadAddr(g_large_uid);
-    if (!p) { sceKernelFreePartitionMemory(g_large_uid); g_large_uid = -1; }
-    return p;
+    for (i = 0; i < PORT_LARGE_SLOTS; i++) {
+        if (g_large_uid[i] >= 0) continue;
+        g_large_uid[i] = sceKernelAllocPartitionMemory(
+            PSP_MEMORY_PARTITION_USER, "aglantha-large", PSP_SMEM_Low,
+            (SceSize)bytes, NULL);
+        if (g_large_uid[i] < 0) {
+            g_large_uid[i] = -1;
+            return NULL;
+        }
+        p = sceKernelGetBlockHeadAddr(g_large_uid[i]);
+        if (!p) {
+            sceKernelFreePartitionMemory(g_large_uid[i]);
+            g_large_uid[i] = -1;
+            return NULL;
+        }
+        g_large_ptr[i] = p;
+        return p;
+    }
+    return NULL;
 }
 
 void port_mem_free_large(void *ptr)
 {
-    (void)ptr;
-    if (g_large_uid >= 0) {
-        sceKernelFreePartitionMemory(g_large_uid);
-        g_large_uid = -1;
+    int i;
+    if (!ptr) return;
+    for (i = 0; i < PORT_LARGE_SLOTS; i++) {
+        if (g_large_ptr[i] != ptr) continue;
+        sceKernelFreePartitionMemory(g_large_uid[i]);
+        g_large_uid[i] = -1;
+        g_large_ptr[i] = NULL;
+        return;
     }
 }
