@@ -122,11 +122,11 @@ when nothing is unwatched) and a row of season posters; picking a season opens
 that season's page with its episodes listed underneath. Long descriptions open
 in a full-height popup; up/down scroll when they do not fit.
 
-When the episode Play Next would start is partly watched, **Start over** sits
-beside it and begins from the beginning. Movies and episodes show the same pair:
-**Resume** is the default, **Start over** ignores the saved position. Start over
-only appears while there is a position to skip, and the selection stays on
-Resume.
+When the episode Play Next would start is partly watched, the series or season
+button reads **Resume Next MM:SS**; movies and episodes read **Resume MM:SS**.
+Selecting it opens a small popup with **Resume from MM:SS** (the default) and
+**Start over**, which ignores the saved position. With no saved position the
+button is simply **Play Next** or **Play** and starts immediately.
 
 ## Credentials
 

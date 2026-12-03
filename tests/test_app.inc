@@ -745,13 +745,13 @@ static void test_app(void)
     app_pump(&app, 3);
     CHECK_INT(app_page(&app)->id, PAGE_DETAIL);
 
-    /* Resume is the default; Start over sits beside it while a position
-     * exists, and the arrow keys reach it. */
+    /* There is a single Play button; a saved position moves the choice into
+     * its popup, so Right goes straight to Watched. */
     CHECK_INT(app_page(&app)->detail_focus, 0);
     app_tap(&app, PFK_RIGHT);
-    CHECK_INT(app_page(&app)->detail_focus, 1);   /* Start over */
+    CHECK_INT(app_page(&app)->detail_focus, 3);   /* Watched */
     app_tap(&app, PFK_LEFT);
-    CHECK_INT(app_page(&app)->detail_focus, 0);   /* Resume */
+    CHECK_INT(app_page(&app)->detail_focus, 0);   /* Play / Resume */
 
     /* Watched and favourite marks (fake server only). */
     app_tap(&app, PFK_SQUARE);
@@ -805,12 +805,16 @@ static void test_app(void)
     CHECK_INT(app_page(&app)->menu, 0);
     CHECK_STR(app.cfg.sub_lang, "eng");
 
-    /* Start over plays the same item from the top, ignoring the saved
-     * position.  The marks above cleared it, so put one back first. */
+    /* Start over in the resume popup plays the same item from the top,
+     * ignoring the saved position.  The marks above cleared it, so put one
+     * back first. */
     app.detail.item.position_ticks = 10LL * 10000000LL;
     app_page(&app)->detail_focus = 0;
-    app_tap(&app, PFK_RIGHT);
-    CHECK_INT(app_page(&app)->detail_focus, 1);   /* Start over */
+    app_tap(&app, PFK_CROSS);
+    CHECK_INT(app_page(&app)->resume_prompt, 1);
+    CHECK_INT(app_page(&app)->resume_focus, 0);
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->resume_focus, 1);
     app_tap(&app, PFK_CROSS);
     CHECK(app_wait(&app, pred_player, 1000));
     CHECK_INT(app.player_item.position_ticks, 0);
