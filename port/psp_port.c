@@ -830,6 +830,10 @@ static int g_net_inited;
 static int g_net_state;
 static int g_saved_wlan_power_save = -1;
 static int g_pref_profile;
+/* The UI kicks the link every couple of seconds while the worker may already
+ * be waiting on the same connect; two threads issuing sceNetApctlConnect
+ * restarts the association. */
+static uint32_t g_net_connect_ms;
 
 static void apctl_handler(int old_state, int new_state, int event, int error, void *arg)
 {
@@ -1073,12 +1077,15 @@ PfResult port_net_ensure(int timeout_ms)
         g_net_state = ns;
         return PF_OK;
     }
-    if (ns == PORT_NET_DOWN) {
+    if (ns == PORT_NET_DOWN &&
+        (!g_net_connect_ms ||
+         pf_elapsed_ms_at_least(g_net_connect_ms, port_now_ms(), 5000u))) {
         int ids[PF_NETPROFILE_SLOTS];
         int cr = -1;
         int n = pf_netprofile_candidates(g_pref_profile, ids,
                                          PF_NETPROFILE_SLOTS);
         int i;
+        g_net_connect_ms = port_now_ms();
         for (i = 0; i < n; i++) {
             cr = sceNetApctlConnect(ids[i]);
             if (g_pref_profile > 0)

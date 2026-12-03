@@ -7,6 +7,7 @@
 #include "vpn/wg.h"
 
 PfResult vpn_start(const char *config_path, char *err, size_t errcap);
+void     vpn_init(void);
 void     vpn_stop(void);
 void     vpn_cancel(void);
 void     vpn_maintenance(void);

@@ -103,6 +103,37 @@ static void test_wg(void)
     }
 
     {
+        /* Reopening must leave the engine idle and ready for a new handshake;
+         * the stale-socket recovery path depends on it. */
+        WgConfig c;
+        char err[160];
+        WgTunnel *t;
+        WgStats s;
+        const char *text =
+            "[Interface]\n"
+            "PrivateKey = dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=\n"
+            "Address = 10.8.0.2/24\n"
+            "[Peer]\n"
+            "PublicKey = 3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=\n"
+            "Endpoint = 127.0.0.1:51820\n"
+            "AllowedIPs = 0.0.0.0/0\n";
+        CHECK_INT(wg_config_parse(&c, text, strlen(text), err, sizeof(err)),
+                  PF_OK);
+        t = wg_open(&c, err, sizeof(err));
+        CHECK(t != NULL);
+        if (t) {
+            wg_get_stats(t, &s);
+            CHECK_INT(s.socket_reopens, 0);
+            wg_reopen(t);
+            wg_get_stats(t, &s);
+            CHECK_INT(s.socket_reopens, 1);
+            CHECK_INT(s.up, 0);
+            CHECK_STR(wg_state(t), "idle");
+            wg_close(t);
+        }
+    }
+
+    {
         WgConfig c;
         char err[160];
         const char *text =

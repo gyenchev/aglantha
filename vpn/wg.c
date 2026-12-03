@@ -434,8 +434,14 @@ static int resolve_peer(WgTunnel *t, WgPeer *p)
     p->endpoint_port = p->cfg->endpoint_port;
     p->resolved = 1;
     p->resolved_ms = now_ms();
-    pf_logf("wg: peer %d endpoint %s:%d", (int)(p - t->peers) + 1,
-            p->cfg->endpoint_host, p->cfg->endpoint_port);
+    {
+        union { uint32_t addr; uint8_t octet[4]; } ip;
+        ip.addr = addr;
+        pf_logf("wg: peer %d endpoint %s:%d -> %u.%u.%u.%u",
+                (int)(p - t->peers) + 1, p->cfg->endpoint_host,
+                p->cfg->endpoint_port, ip.octet[0], ip.octet[1],
+                ip.octet[2], ip.octet[3]);
+    }
     return PF_OK;
 }
 
