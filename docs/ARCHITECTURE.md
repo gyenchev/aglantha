@@ -171,8 +171,7 @@ Left/Right seek 10 seconds when the deck is down and move focus when it is up.
 
 Above the deck the player draws the active trickplay seek preview, a Skip
 Intro/Credits chip while a media segment is on screen, and the autoplay
-countdown when an episode finishes. The Video panel adds a playback-speed row
-(stored, but fixed at 1.0x by the PSP decoder) and a Chapters panel with
+countdown when an episode finishes. The Video panel adds a Chapters panel with
 Previous/Next and the full chapter list.
 
 Subtitles opens a panel over the running film. Text tracks are fetched as cues

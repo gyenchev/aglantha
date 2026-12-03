@@ -154,14 +154,6 @@ once, PlaybackInfo retries once, and segment/playlist fetches keep retrying
 while the network is down or the server answers 5xx/408/429. A playlist 404
 still refreshes the playlist as before.
 
-## Playback speed
-
-Settings store a preferred speed (0.5x to 2.0x) and the Video panel shows it,
-but the PSP Media Engine has no rate control: `sceMpeg` decodes at the stream's
-PTS pace and `sceAudiocodec`/`sceAudio` run in real time. The player therefore
-always runs at **1.0x** and the row says "PSP fixed" instead of pretending
-otherwise. A platform with a resampler can honour the stored value later.
-
 ## Playback buffer
 
 Settings → Playback exposes **Seek repeat** (Off, 100–500 ms), controlling how

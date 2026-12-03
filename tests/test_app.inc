@@ -525,9 +525,8 @@ static void test_player_osd(void)
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_VIDEO);
     page_player_input(&a, PFK_DOWN);   /* Audio */
-    page_player_input(&a, PFK_DOWN);   /* Speed */
     page_player_input(&a, PFK_DOWN);   /* Chapters */
-    CHECK_INT(a.video_panel_focus, 3);   /* Chapters */
+    CHECK_INT(a.video_panel_focus, 2);   /* Chapters */
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_CHAPTERS);
     CHECK_INT(a.chapter_focus, 0);
@@ -536,24 +535,6 @@ static void test_player_osd(void)
     CHECK_INT(a.chapter_focus, 2);     /* first chapter row */
     page_player_input(&a, PFK_CROSS);  /* jump */
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
-
-    /* Speed is a stored preference, but the PSP decoder stays at 1.0x. */
-    a.video_osd = 1;
-    a.video_osd_sel = PF_OSD_VIDEO;
-    page_player_input(&a, PFK_CROSS);
-    page_player_input(&a, PFK_DOWN);
-    page_player_input(&a, PFK_DOWN);
-    CHECK_INT(a.video_panel_focus, 2);   /* Playback speed */
-    a.cfg.playback_speed = PF_PLAYBACK_SPEED_HW;
-    CHECK_INT(a.cfg.playback_speed, PF_PLAYBACK_SPEED_HW);
-    page_player_input(&a, PFK_RIGHT);
-    CHECK_INT(a.cfg.playback_speed, 1250);
-    page_player_input(&a, PFK_LEFT);
-    page_player_input(&a, PFK_LEFT);
-    CHECK_INT(a.cfg.playback_speed, 750);
-    page_player_input(&a, PFK_LEFT);
-    CHECK_INT(a.cfg.playback_speed, 500);
-    page_player_input(&a, PFK_CIRCLE);
 
     /* An active intro offers Square as Skip; skipping clears the chip. */
     a.segment_count = 1;

@@ -109,7 +109,7 @@ video playback inside PPSSPP.
   - [X] Fetch trickplay tiles from the server
   - [X] Decode/resize one preview per seek step
   - [X] Cache trickplay tiles on the Memory Stick
-- [X] **PLY-6 Playback speed** — 0.5×–2× with pitch correction. `M`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) (stored/shown; Media Engine stays 1.0x)
+- [ ] **PLY-6 Playback speed** — Removed: the PSP decoder has no rate control, so there is no speed setting or UI row.
 - [ ] **PLY-7 A-B repeat** — Set and clear an A-B loop. `S`, Low
 - [ ] **PLY-8 Aspect / zoom / fit modes** — Fit, fill, stretch, 4:3, 16:9, zoom. `S`, Med
 - [ ] **PLY-9 Audio delay** — Positive/negative delay for out-of-sync audio. `S`, Low
@@ -351,9 +351,9 @@ add a note if the scope or priority changes. The diagnostics half of #39
 
 ### PLY-1 … PLY-20 Playback ([#42](https://github.com/gyenchev/aglantha/pull/42))
 
-- [ ] **PLAY-1 — Speed stays 1.0×.** `sceMpeg` decodes at the stream’s PTS pace
-  and `sceAudio` runs in real time, so the speed setting is stored and shown but
-  cannot be applied. The UI says so.
+- [ ] **PLAY-1 — No playback speed control.** `sceMpeg` decodes at the stream’s
+  PTS pace and `sceAudio` runs in real time. The speed setting and its video
+  panel row were removed rather than keeping a control that could not work.
 - [ ] **PLAY-2 — Trickplay needs small tiles.** PSP `port_jpeg_decode` accepts
   at most 512×384. Jellyfin’s default 10×10 tile grid at 320 px is larger, so
   previews work on the host simulator and on servers configured with small tiles
