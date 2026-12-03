@@ -99,7 +99,7 @@ void app_update_install(App *a)
     a->update_staged[0] = 0;
     pf_strlcpy(a->update_version, rel->version, sizeof(a->update_version));
     nw_request_update_download(a->worker, a->update_dl_req, rel->url,
-                               rel->size, rel->version);
+                               rel->size, rel->version, rel->package);
     pf_logf("update: downloading %s (%lu bytes)", rel->tag, rel->size);
 }
 
@@ -207,10 +207,15 @@ void app_update_boot_commit(App *a)
     char detail[200];
     int r;
     if (!a) return;
+    if (!a->update_files_ok) {
+        pf_logf("update: package files failed; keeping the old EBOOT");
+        app_toast(a, "Update files failed; the old EBOOT is intact.", 1);
+        return;
+    }
     version[0] = 0;
     detail[0] = 0;
-    r = pf_update_commit(a->data_dir, version, sizeof(version), detail,
-                         sizeof(detail));
+    r = pf_update_commit_eboot(a->data_dir, version, sizeof(version), detail,
+                               sizeof(detail));
     if (r == PF_UPDATE_COMMITTED) {
         char msg[120];
         pf_logf("update: %s", detail);

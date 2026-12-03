@@ -381,9 +381,10 @@ add a note if the scope or priority changes. The diagnostics half of #39
   feed needs signed manifests first.
 - [ ] **UPD-2 — GitHub's 60/hour unauthenticated limit.** The API can reject a
   check with 403/429; the page shows GitHub's message and a retry.
-- [ ] **UPD-3 — Stable releases and EBOOT only.** Drafts and prereleases are
-  hidden; older stable versions are selectable. Fonts and other packaged files
-  still need the full zip.
+- [ ] **UPD-3 — Stable releases and package limits.** Drafts and prereleases
+  are hidden; older stable versions are selectable. The full
+  `aglantha-psp.zip` is preferred and its fonts/extra files are applied;
+  ZIP64/encrypted archives and methods other than stored/deflate are rejected.
 - [ ] **UPD-4 — CFW with `SystemCtrlForUser`.** ARK-4/5, PRO or LME is required
   for the staged launch; the EBOOT links `-lpspsystemctrl_user`.
 - [ ] **UPD-5 — No boot-counter rollback after commit.** A post-commit startup

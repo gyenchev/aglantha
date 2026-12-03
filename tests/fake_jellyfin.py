@@ -8,12 +8,14 @@ real server; test-only state lives in this process.
 """
 import argparse
 import base64
+import io
 import json
 import os
 import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The host test harness points every process at its own data directory.
@@ -31,7 +33,15 @@ FALLBACK_BLOB = bytes(range(256)) * 4096  # 1 MiB
 # A small but valid PBP for the GitHub update fixtures.  The magic and size
 # are what the client validates before staging it for the self-commit.
 UPDATE_PBP = b"\x00PBP" + b"AGLANTHA-TEST-EBOOT\n" + bytes(range(256)) * 6000
-UPDATE_ZIP = b"PK\x03\x04" + b"Z" * 2000
+def make_update_zip():
+    """The same layout the release job produces: EBOOT plus the font folder."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("PSP/GAME/AGLANTHA/EBOOT.PBP", UPDATE_PBP)
+        z.writestr("PSP/GAME/AGLANTHA/fonts/Test.ttf", b"font data\n" * 100)
+    return buf.getvalue()
+
+UPDATE_ZIP = make_update_zip()
 AUDIO = (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" +
          bytes(32768))
 
@@ -375,12 +385,14 @@ def github_releases(port):
 
     def release(tag, name, date, body, draft=False, prerelease=False,
                 with_asset=True):
-        assets = [{"name": "aglantha-psp.zip", "size": len(UPDATE_ZIP),
-                   "browser_download_url": base + "/aglantha/aglantha-psp.zip"}]
+        assets = []
         if with_asset:
-            assets.insert(0, {
-                "name": "EBOOT.PBP", "size": len(UPDATE_PBP),
-                "browser_download_url": base + "/aglantha/EBOOT.PBP"})
+            assets = [
+                {"name": "aglantha-psp.zip", "size": len(UPDATE_ZIP),
+                 "browser_download_url": base + "/aglantha/aglantha-psp.zip"},
+                {"name": "EBOOT.PBP", "size": len(UPDATE_PBP),
+                 "browser_download_url": base + "/aglantha/EBOOT.PBP"},
+            ]
         return {
             "tag_name": tag, "name": name, "draft": draft,
             "prerelease": prerelease,

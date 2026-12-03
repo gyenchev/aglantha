@@ -109,6 +109,21 @@ PfResult app_init(App *a, const char *data_dir)
 
     port_cpu_set(a->cfg.cpu_mhz);
     pf_logf("cpu: %d MHz", port_cpu_mhz());
+    /* The release zip may carry fonts or other loose files.  Apply them
+     * before FreeType opens the faces, and remember whether the package was
+     * complete so the EBOOT swap can be skipped if it was not. */
+    a->update_files_ok = 1;
+    {
+        char update_detail[200];
+        PfResult ur = pf_update_apply_files(a->data_dir, update_detail,
+                                            sizeof(update_detail));
+        if (ur != PF_OK) {
+            a->update_files_ok = 0;
+            pf_logf("update: package files failed: %s", update_detail);
+        } else if (update_detail[0]) {
+            pf_logf("update: %s", update_detail);
+        }
+    }
     font_init();
     if (a->cfg.ui_font[0]) font_select(a->cfg.ui_font);
     ui_icons_init();

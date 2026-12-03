@@ -22,7 +22,7 @@
 #define PF_UPDATE_NOTES_MAX 400
 #define PF_UPDATE_URL_MAX 300
 #define PF_UPDATE_PATH_MAX 320
-#define PF_UPDATE_PENDING_MAX 768
+#define PF_UPDATE_PENDING_MAX 1024
 
 /* One stable release that has an EBOOT.PBP asset. */
 typedef struct PfUpdateRelease {
@@ -33,6 +33,7 @@ typedef struct PfUpdateRelease {
     char          notes[PF_UPDATE_NOTES_MAX];   /* body, newlines flattened */
     char          url[PF_UPDATE_URL_MAX];       /* browser_download_url */
     unsigned long size;                         /* asset size in bytes */
+    int           package;                      /* 1 = aglantha-psp.zip, 0 = bare EBOOT */
 } PfUpdateRelease;
 
 typedef struct PfUpdateList {
@@ -49,6 +50,8 @@ typedef struct PfUpdatePending {
     char          target[PF_UPDATE_PATH_MAX];
     char          staged[PF_UPDATE_PATH_MAX];
     char          tmp[PF_UPDATE_PATH_MAX];
+    char          pkg[PF_UPDATE_PATH_MAX];      /* extracted release tree */
+    int           package;                      /* 1 = apply pkg files too */
 } PfUpdatePending;
 
 enum {
@@ -99,10 +102,27 @@ PfResult pf_update_pending_parse(const char *text, size_t len,
  * deliberately kept for manual recovery. */
 void pf_update_clean_staging(const char *data_dir);
 
-/* Runs the staged self-commit at startup.  Returns PF_UPDATE_COMMITTED after
- * EBOOT.PBP was replaced, PF_UPDATE_NOTHING when there was nothing to do (the
- * stale files are cleaned), or a negative PfResult on failure.  On success
- * `version` receives the new version and `detail` gets a log message. */
+/* Applies the non-EBOOT files from the extracted release tree (fonts and any
+ * future package files).  Called before the font loader opens the files.  It
+ * must never overwrite settings, secrets, cache, logs or the EBOOT itself.
+ * Returns PF_OK when applied or when there is nothing to apply, and a negative
+ * PfResult when a file could not be copied. */
+PfResult pf_update_apply_files(const char *data_dir, char *detail, size_t dcap);
+
+/* Copies one package file through a temporary sibling and replaces the
+ * destination.  Shared with the worker, which stages the zip EBOOT. */
+PfResult pf_update_copy_file(const char *src, const char *dst, char *detail,
+                             size_t dcap);
+
+/* Swaps EBOOT.PBP.tmp into EBOOT.PBP after the staged build has drawn its
+ * first frames.  Returns PF_UPDATE_COMMITTED after the swap, PF_UPDATE_NOTHING
+ * when there was nothing to do (stale files are cleaned), or a negative
+ * PfResult on failure.  On success `version` receives the new version. */
+int pf_update_commit_eboot(const char *data_dir, char *version, size_t vcap,
+                           char *detail, size_t dcap);
+
+/* Applies the package files and then commits the EBOOT.  Kept as one call for
+ * tests and as the documented full sequence. */
 int pf_update_commit(const char *data_dir, char *version, size_t vcap,
                      char *detail, size_t dcap);
 

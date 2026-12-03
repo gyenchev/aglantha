@@ -80,6 +80,7 @@ typedef struct NetJob {
     int  bitrate;
     int  audio_index, sub_index;
     int  op;
+    int  package;            /* update download: 1 = release zip */
     int  tp_width, tp_tile_w, tp_tile_h;
     int  tp_thumb_w, tp_thumb_h, tp_index, tp_sx, tp_sy;
     long long ticks;
