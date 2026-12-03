@@ -67,8 +67,8 @@ create and approve pull requests* must stay enabled. It:
 - tags `vX.Y.Z` on the merged main commit;
 - builds `EBOOT.PBP` and `aglantha-psp.zip`;
 - publishes the GitHub Release with the standard description structure:
-  commit list since the previous tag, first-install steps, update steps, and the
-  custom-firmware note.
+  commit list since the previous tag, first-install steps, in-app updater and
+  manual update steps, and the custom-firmware note.
 
 Do not push version-bump commits or release tags by hand. A manual dispatch with
 `dry_run=true` builds and tests the artifacts without bumping, merging, or

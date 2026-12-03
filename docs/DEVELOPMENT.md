@@ -327,7 +327,8 @@ with `dry_run=true` builds and tests without bumping, merging, or publishing.
 - opens a release PR, merges it (branch protection requires a PR, not a direct
   push), tags the merge commit `v<version>` and publishes a release whose notes
   follow the standard structure: the commit list since the previous tag,
-  first-install steps, update steps, and the custom-firmware note,
+  first-install steps, the in-app updater and manual update steps, and the
+  custom-firmware note,
 - attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`.
 
 The job runs with the repository's `GITHUB_TOKEN`; the repository setting

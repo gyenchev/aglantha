@@ -167,7 +167,9 @@ jobs:
             echo
             echo "**Updating from an earlier version**"
             echo
-            echo "Extract the new zip at the memory stick root again (or copy \`EBOOT.PBP\` and the \`fonts/\` folder into \`PSP/GAME/AGLANTHA\`). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
+            echo "Use the in-app updater: open **Settings → System → Software update**, select the new release and choose **Install**. Aglantha downloads the release zip, stages it, and restarts to apply it."
+            echo
+            echo "Alternatively, extract the new zip at the memory stick root again (or copy \`EBOOT.PBP\` and the \`fonts/\` folder into \`PSP/GAME/AGLANTHA\`). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
             echo
             echo "The bare \`EBOOT.PBP\` is also attached; it is only useful when \`fonts/\` is already installed."
             echo
