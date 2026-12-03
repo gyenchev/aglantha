@@ -5,6 +5,13 @@ on:
     - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options:
+          - minor
+          - patch
+        default: minor
       dry_run:
         description: Build only, do not bump the version or publish
         type: boolean
@@ -63,6 +70,8 @@ jobs:
       - name: Bump the version
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
         id: version
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           set -eu
           old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
@@ -71,7 +80,10 @@ jobs:
           minor=${rest%%.*}
           patch=${rest#*.}
           patch=${patch%%.*}
-          new="$major.$minor.$((patch + 1))"
+          case "${BUMP:-minor}" in
+            patch) new="$major.$minor.$((patch + 1))" ;;
+            *) new="$major.$((minor + 1)).0" ;;
+          esac
           tools/set_version.sh "$old" "$new"
           echo "old=$old" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"

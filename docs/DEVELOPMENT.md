@@ -310,17 +310,18 @@ revoke or delete the device in Jellyfin's dashboard when done.
 ## Releases (GitHub Actions)
 
 `.github/workflows/release.yml` runs once a day at 06:00 EET (04:00 UTC; GitHub
-cron has no DST, so it lands at 07:00 EEST in summer) and can be started on
-demand with `gh workflow run release.yml`. Both paths produce **patch** releases
-(`X.Y.Z` -> `X.Y.(Z+1)`); a manual dispatch with `dry_run=true` builds and tests
-without bumping, merging, or publishing.
+cron has no DST, so it lands at 07:00 EEST in summer) for a **minor** bump
+(`X.Y.Z` -> `X.(Y+1).0`). It can also be started on demand with
+`gh workflow run release.yml`; the manual `bump` input defaults to minor and can
+be set to `patch` for a patch release (`X.Y.Z` -> `X.Y.(Z+1)`). A manual dispatch
+with `dry_run=true` builds and tests without bumping, merging, or publishing.
 
 - checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
   runner,
 - skips when the newest release already points at `main`'s commit,
-- runs `make test`, bumps the patch version with `tools/set_version.sh`, which
-  updates every tracked place the version appears (`base/base.h`,
-  `docs/API.md`) and fails if a new one shows up,
+- runs `make test`, bumps the version with `tools/set_version.sh`, which updates
+  every tracked place the version appears (`base/base.h`, `docs/API.md`) and
+  fails if a new one shows up,
 - builds `make psp` (EBOOT plus `build/aglantha-psp.zip`; the image needs
   `$PSPDEV/bin` on `PATH` and the `zip` package),
 - opens a release PR, merges it (branch protection requires a PR, not a direct
