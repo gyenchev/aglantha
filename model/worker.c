@@ -247,25 +247,6 @@ NetWorker *nw_start(const Settings *settings,
     w->last_put_ms = port_now_ms();
     w->last_flush_ms = w->last_put_ms;
 
-    /* The subtitle scratch buffer is a fixed 256 KB and only needed once a
-     * film renders subtitles locally, but asking for it that late fails on
-     * the PSP: the 6 MB C heap is fragmented by browsing/playback long before
-     * then, so a 256 KB block is no longer available even with system RAM
-     * free.  Reserve it here, with the other long-lived worker buffers. */
-    if (!w->subtext) {
-        w->subtext = (char *)pf_mem_alloc(NW_SUBTEXT_CAP);
-        if (w->subtext) {
-            w->subtext_cap = NW_SUBTEXT_CAP;
-        } else {
-            uint32_t freemem = 0, maxblock = 0;
-            port_memory_info(&freemem, &maxblock);
-            pf_logf("worker: no memory for the %u KB subtitle buffer "
-                    "(free %u KB, largest %u KB)",
-                    (unsigned)(NW_SUBTEXT_CAP / 1024u),
-                    (unsigned)(freemem / 1024u), (unsigned)(maxblock / 1024u));
-        }
-    }
-
     if (port_thread_start(&w->thread, "net", worker_main, w, 192) != PF_OK) {
         pf_logf("worker: could not start thread");
         goto fail;

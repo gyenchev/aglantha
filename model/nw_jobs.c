@@ -175,23 +175,40 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
 {
     char api_path[800], path[1000], err[API_ERR_MAX] = "";
     const char *media;
-    size_t len = 0;
+    char *buf;
+    size_t cap, len = 0;
+    int temp = 0;
     PfResult r;
 
-    if (!w->subtext) {
-        w->subtext = (char *)pf_mem_alloc(NW_SUBTEXT_CAP);
+    /* Reuse the resident playlist scratch buffer while a stream is active.
+     * The worker is single-threaded and the playlist text is not needed
+     * between stream jobs.  A separate 256 KB subtitle buffer (the previous
+     * fix) stays on the 6 MB heap for the whole session and leaves too little
+     * room for the SD cache's 1 MB feed buffer, so the cache falls back to
+     * RAM.  Before any stream has run, allocate one-shot and release it. */
+    if (w->plist && w->plist_cap > 0) {
+        buf = (char *)w->plist;
+        cap = w->plist_cap;
+    } else {
         if (!w->subtext) {
-            uint32_t freemem = 0, maxblock = 0;
-            port_memory_info(&freemem, &maxblock);
-            pf_logf("subtitles: no memory for the %u KB buffer "
-                    "(free %u KB, largest %u KB); track %d not fetched",
-                    (unsigned)(NW_SUBTEXT_CAP / 1024u),
-                    (unsigned)(freemem / 1024u), (unsigned)(maxblock / 1024u),
-                    j->sub_index);
-            nw_post_subtitle(w, j->req, 0, NULL, 0, "No memory for subtitles");
-            return;
+            w->subtext = (char *)pf_mem_alloc(NW_SUBTEXT_CAP);
+            if (!w->subtext) {
+                uint32_t freemem = 0, maxblock = 0;
+                port_memory_info(&freemem, &maxblock);
+                pf_logf("subtitles: no memory for the %u KB buffer "
+                        "(free %u KB, largest %u KB); track %d not fetched",
+                        (unsigned)(NW_SUBTEXT_CAP / 1024u),
+                        (unsigned)(freemem / 1024u),
+                        (unsigned)(maxblock / 1024u), j->sub_index);
+                nw_post_subtitle(w, j->req, 0, NULL, 0,
+                                 "No memory for subtitles");
+                return;
+            }
+            w->subtext_cap = NW_SUBTEXT_CAP;
         }
-        w->subtext_cap = NW_SUBTEXT_CAP;
+        buf = w->subtext;
+        cap = w->subtext_cap;
+        temp = 1;
     }
     media = j->parent[0] ? j->parent : j->id;
     snprintf(api_path, sizeof(api_path),
@@ -199,20 +216,30 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
              j->sub_index);
     pf_conn_path(&w->api.conn, api_path, path, sizeof(path));
     pf_logf("subtitles: GET %s", api_path);
-    r = api_fetch_path(&w->api, path, (uint8_t *)w->subtext,
-                       w->subtext_cap - 1, &len, err, sizeof(err));
+    r = api_fetch_path(&w->api, path, (uint8_t *)buf, cap - 1, &len,
+                       err, sizeof(err));
     if (r != PF_OK || len == 0) {
         pf_logf("subtitles: track %d fetch failed: %s (HTTP %d, %u bytes)",
                 j->sub_index, err[0] ? err : pf_result_str(r),
                 w->api.last_http, (unsigned)len);
+        if (temp) {
+            pf_mem_free(w->subtext);
+            w->subtext = NULL;
+            w->subtext_cap = 0;
+        }
         nw_post_subtitle(w, j->req, 0, NULL, 0,
                       err[0] ? err : "Subtitle track is not available");
         return;
     }
-    w->subtext[len] = 0;
+    buf[len] = 0;
     pf_logf("subtitles: track %d fetched %u bytes (HTTP %d)", j->sub_index,
             (unsigned)len, w->api.last_http);
-    nw_post_subtitle(w, j->req, 1, w->subtext, len, NULL);
+    nw_post_subtitle(w, j->req, 1, buf, len, NULL);
+    if (temp) {
+        pf_mem_free(w->subtext);
+        w->subtext = NULL;
+        w->subtext_cap = 0;
+    }
 }
 
 /* Chapters and intro/credits segments are nice-to-have: a failure is logged
