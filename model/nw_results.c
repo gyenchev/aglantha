@@ -142,6 +142,8 @@ void nw_post_subtitle(NetWorker *w, int req, int ok, const char *data,
             memcpy(copy, data, len);
             copy[len] = 0;
         } else {
+            pf_logf("subtitles: no memory for the %u byte event copy",
+                    (unsigned)len);
             ok = 0;
             err = "No memory for subtitles";
         }

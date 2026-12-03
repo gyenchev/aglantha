@@ -475,17 +475,28 @@ void app_take_subtitle(App *a)
         {
             int index = a->subtitle_pending_index;
             int live = a->video_state == 2;
+            int parsed = 0;
             pf_subtitle_free(&a->subtitle);
             a->subtitle_loaded = 0;
             a->subtitle_index = -1;
-            if (se.ok && se.data && se.len &&
-                pf_subtitle_parse(&a->subtitle, se.data, se.len) == PF_OK) {
+            if (se.ok && se.data && se.len) {
+                PfResult pr = pf_subtitle_parse(&a->subtitle, se.data, se.len);
+                parsed = pr == PF_OK;
+                if (!parsed)
+                    pf_logf("subtitles: track %d parse failed (%s, %u bytes)",
+                            index, pf_result_str(pr), (unsigned)se.len);
+            }
+            if (parsed) {
                 a->subtitle_loaded = 1;
                 a->subtitle_index = index;
                 text_prewarm(a->subtitle.text);
                 pf_logf("subtitles: %d cues loaded for track %d",
                         a->subtitle.count, index);
             } else {
+                if (!se.ok || !se.data || !se.len)
+                    pf_logf("subtitles: track %d unavailable: %s (ok %d, %u bytes)",
+                            index, se.err[0] ? se.err : "no data", se.ok,
+                            (unsigned)se.len);
                 pf_logf("subtitles: local track unavailable; no overlay");
                 app_toast(a, "Subtitles unavailable", 1);
             }

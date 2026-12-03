@@ -725,25 +725,33 @@ static void test_worker(void)
         CHECK_STR(sr.items[0].name, "Night Bus");
     }
 
-    /* Local subtitle fetch: a text track comes back as SRT. */
+    /* Local subtitle fetch: a text track comes back as SRT.  The worker keeps
+     * its 256 KB scratch buffer, so a second fetch (track switch) must work
+     * after the UI released the first event's copy. */
     {
         NwSubtitleEvent sube;
-        int sub_req = ++req;
-        int sub_got = 0;
-        memset(&sube, 0, sizeof(sube));
-        nw_request_subtitle(w, sub_req, "m1", "m1", 3);
-        for (waited = 0; waited < 5000; waited += 20) {
-            if (nw_take_subtitle(w, &sube)) { sub_got = 1; break; }
-            port_sleep_ms(20);
+        int sub_req;
+        int sub_got;
+        int pass;
+        for (pass = 0; pass < 2; pass++) {
+            sub_req = ++req;
+            sub_got = 0;
+            memset(&sube, 0, sizeof(sube));
+            nw_request_subtitle(w, sub_req, "m1", "m1", 3);
+            for (waited = 0; waited < 5000; waited += 20) {
+                if (nw_take_subtitle(w, &sube)) { sub_got = 1; break; }
+                port_sleep_ms(20);
+            }
+            CHECK_INT(sub_got, 1);
+            CHECK_INT(sube.req, sub_req);
+            CHECK_INT(sube.ok, 1);
+            CHECK_INT(sube.err[0], 0);
+            CHECK(sube.len > 0);
+            CHECK(sube.data != NULL && strstr(sube.data, "Hello from the server") != NULL);
+            CHECK_INT(sube.data[sube.len], 0);
+            /* The event now owns the text; the UI must release it. */
+            pf_mem_free((void *)sube.data);
         }
-        CHECK_INT(sub_got, 1);
-        CHECK_INT(sube.req, sub_req);
-        CHECK_INT(sube.ok, 1);
-        CHECK(sube.len > 0);
-        CHECK(sube.data != NULL && strstr(sube.data, "Hello from the server") != NULL);
-        CHECK_INT(sube.data[sube.len], 0);
-        /* The event now owns the text; the UI must release it. */
-        pf_mem_free((void *)sube.data);
     }
 
     /* Player extras: chapters and media segments (PLY-2/3/4). */
