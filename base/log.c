@@ -6,12 +6,15 @@
 
 #define LOG_BUF_CAP 8192
 #define LOG_RING_CAP 4096
+/* Keep the file bounded; reports read only the newest NF KB of it. */
+#define LOG_FILE_CAP (64 * 1024)
 
 static char   g_path[256];
 static int    g_enabled;
 static int    g_fd = -1;
 static char   g_buf[LOG_BUF_CAP];
 static size_t g_len;
+static size_t g_written;   /* bytes in the open file, for the size cap */
 static int    g_dropped;
 static char   g_ring[LOG_RING_CAP];
 static size_t g_ring_len;
@@ -39,6 +42,7 @@ void pf_log_init(const char *path, int enabled)
     pf_strlcpy(g_path, path ? path : "", sizeof(g_path));
     g_enabled = enabled ? 1 : 0;
     g_len = 0;
+    g_written = 0;
     g_dropped = 0;
     g_ring_len = g_ring_pos = 0;
     if (g_fd >= 0) { port_fs_close(g_fd); g_fd = -1; }
@@ -77,8 +81,20 @@ static void ring_add(const char *text, size_t len)
 
 static void open_if_needed(void)
 {
+    uint32_t size = 0;
+    int have;
+    int flags = PORT_OPEN_WRITE | PORT_OPEN_CREATE | PORT_OPEN_APPEND;
+
     if (g_fd >= 0 || !g_enabled || !g_path[0]) return;
-    g_fd = port_fs_open(g_path, PORT_OPEN_WRITE | PORT_OPEN_CREATE | PORT_OPEN_APPEND, 0644);
+    /* Start a fresh file once the old one is full, so the card cannot fill
+     * up over months of run history. */
+    have = port_fs_stat(g_path, &size, NULL) == PF_OK;
+    if (have && size >= LOG_FILE_CAP) {
+        flags = PORT_OPEN_WRITE | PORT_OPEN_CREATE | PORT_OPEN_TRUNC;
+        size = 0;
+    }
+    g_fd = port_fs_open(g_path, flags, 0644);
+    g_written = g_fd >= 0 ? (size_t)size : 0;
 }
 
 static void flush_locked(void)
@@ -88,6 +104,14 @@ static void flush_locked(void)
         g_dropped++;
         port_fs_close(g_fd);
         g_fd = -1;
+        g_written = 0;
+    } else {
+        g_written += g_len;
+        if (g_written >= LOG_FILE_CAP) {
+            /* The next line reopens through open_if_needed() and truncates. */
+            port_fs_close(g_fd);
+            g_fd = -1;
+        }
     }
     g_len = 0;
 }
@@ -161,4 +185,67 @@ int pf_log_dropped(void)
     dropped = g_dropped;
     unlock_log();
     return dropped;
+}
+
+void pf_log_clear(void)
+{
+    lock_log();
+    if (g_fd >= 0) {
+        port_fs_close(g_fd);
+        g_fd = -1;
+    }
+    if (g_path[0]) port_fs_remove(g_path);
+    g_len = 0;
+    g_written = 0;
+    g_dropped = 0;
+    g_ring_len = g_ring_pos = 0;
+    unlock_log();
+}
+
+size_t pf_log_tail(char *out, size_t cap)
+{
+    uint32_t size = 0;
+    int64_t start;
+    size_t got = 0;
+    int fd;
+
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    lock_log();
+    flush_locked();
+    if (!g_path[0] || port_fs_stat(g_path, &size, NULL) != PF_OK || size == 0) {
+        unlock_log();
+        return 0;
+    }
+    start = (int64_t)size - (int64_t)(cap - 1);
+    if (start < 0) start = 0;
+    fd = port_fs_open(g_path, PORT_OPEN_READ, 0);
+    if (fd < 0) {
+        unlock_log();
+        return 0;
+    }
+    if (start > 0 && port_fs_seek(fd, start, 0) < 0) {
+        port_fs_close(fd);
+        unlock_log();
+        return 0;
+    }
+    while (got < cap - 1) {
+        int n = port_fs_read(fd, out + got, (int)(cap - 1 - got));
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    port_fs_close(fd);
+    unlock_log();
+    out[got] = 0;
+    /* A tail starts mid-line; drop the partial first line. */
+    if (start > 0) {
+        char *nl = memchr(out, '\n', got);
+        if (nl) {
+            size_t skip = (size_t)(nl - out) + 1;
+            memmove(out, out + skip, got - skip);
+            got -= skip;
+            out[got] = 0;
+        }
+    }
+    return got;
 }

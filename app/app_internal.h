@@ -14,7 +14,8 @@ enum {
     APP_CONFIRM_NETCONF,
     APP_CONFIRM_BANDWIDTH,
     APP_CONFIRM_PLAYLIST_DELETE,
-    APP_CONFIRM_UPDATE
+    APP_CONFIRM_UPDATE,
+    APP_CONFIRM_CLEAR_LOGS
 };
 
 /* app_requests.c — worker result handlers, called once per frame. */
@@ -73,5 +74,8 @@ void app_input(App *a, const PortInput *in);
 int  app_netconf_restore(App *a);
 void app_suspend_check(App *a);
 void app_net_poll(App *a);
+
+/* app_issue.c */
+int  app_issue_token_configured(App *a);
 
 #endif

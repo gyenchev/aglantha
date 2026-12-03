@@ -65,6 +65,14 @@ void app_confirm_playlist_delete(App *a, const Item *playlist)
                      playlist->name);
 }
 
+void app_confirm_clear_logs(App *a)
+{
+    if (!a) return;
+    app_confirm_open(a, APP_CONFIRM_CLEAR_LOGS, "Clear logs?",
+                     "Delete aglantha.log and the in-memory log? Later "
+                     "reports will only contain new lines.");
+}
+
 void app_confirm_draw(App *a, const Theme *t)
 {
     int w = 300;
@@ -111,6 +119,11 @@ void app_confirm_action(App *a)
         break;
     case APP_CONFIRM_UPDATE:
         app_update_install(a);
+        break;
+    case APP_CONFIRM_CLEAR_LOGS:
+        pf_log_clear();
+        app_toast(a, "Logs cleared", 0);
+        pf_logf("logs: cleared by the user");
         break;
     default:
         break;

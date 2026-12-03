@@ -18,7 +18,8 @@ report.txt            GitHub report token: placeholder on first run, deleted
                       after it is sealed (see "Sending a report")
 jellyfin.txt          optional connection seed (see below)
 wireguard.conf        optional WireGuard config (see WIREGUARD.md)
-aglantha.log            only while logging is enabled in Settings
+aglantha.log            run history: kept while logging is enabled in
+                        Settings or a report token is configured (64 KB cap)
 capture.flag          development aid: dump capture.ppm after ~900 frames
 cache/posters.pak     poster cache (one file, 4–128 MB, 2048 entries)
 cache/playback.pak    SD read-ahead buffer and seek cache for the current film
@@ -179,3 +180,10 @@ asterisks, and credentials are never logged. The Diagnostics screen shows the
 created issue number and URL, or GitHub's error message if the request failed.
 Reports are public issues; anyone can read them, and a stolen card can be used
 to spam issues until you revoke the token on GitHub.
+
+Once a token is configured, Aglantha keeps `aglantha.log` even when the Logging
+setting is off (the file is capped at 64 KB). A report includes the newest
+16 KB, which usually covers several runs, so a run that broke the VPN or Wi-Fi
+can be sent after a reconnect or restart. **Diagnostics → L (Logs)** deletes
+the stored log and the in-memory tail after a confirmation; subsequent reports
+only contain lines written after that point.

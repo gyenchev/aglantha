@@ -17,9 +17,9 @@
 #define PF_REPORT_TITLE_MAX 128
 #define PF_REPORT_TOKEN_MAX 160
 #define PF_REPORT_URL_MAX   200
-#define PF_REPORT_LOG_MAX   4096
-#define PF_REPORT_BODY_MAX  8192
-#define PF_REPORT_JSON_MAX  16384
+#define PF_REPORT_LOG_MAX   16384
+#define PF_REPORT_BODY_MAX  20480
+#define PF_REPORT_JSON_MAX  32768
 
 /* The template value written to report.txt on first run.  The import treats
  * it as "not configured" so the file stays editable on a PC. */

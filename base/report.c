@@ -122,7 +122,7 @@ PfResult pf_report_body(const char *value, const char *meta, const char *log,
 
     pf_str_init(&s, out, cap);
     pf_str_printf(&s, "**Aglantha report: %s**\n\n%s\n\n"
-                      "~~~ log (this run)\n%s\n~~~\n",
+                      "~~~ log\n%s\n~~~\n",
                   id, meta ? meta : "", scrub);
     pf_mem_free(scrub);
     return s.overflow ? PF_E_MEM : PF_OK;

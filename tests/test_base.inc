@@ -242,6 +242,7 @@ static void test_log(void)
     char ring[2048];
     char body[4096];
     size_t len = 0;
+    int i;
     port_fs_remove(path);
     pf_log_init(path, 0);
     pf_logf("disabled line password=not-the-real-password token=abc");
@@ -272,6 +273,48 @@ static void test_log(void)
         CHECK_INT(g.guard, 0x5A);
         CHECK_INT(g.buf[sizeof(g.buf) - 1], 0);
     }
+    /* The report reads the newest lines from the file; Clear logs wipes the
+     * file and the ring. */
+    pf_log_close();
+    port_fs_remove(path);
+    pf_log_init(path, 1);
+    pf_logf("tail-one");
+    pf_logf("tail-two");
+    memset(body, 0, sizeof(body));
+    CHECK(pf_log_tail(body, sizeof(body)) > 0);
+    CHECK(strstr(body, "tail-one") != NULL);
+    CHECK(strstr(body, "tail-two") != NULL);
+    pf_log_clear();
+    CHECK_INT(port_fs_exists(path), 0);
+    CHECK_INT((long long)pf_log_tail(body, sizeof(body)), 0);
+    pf_logf("after-clear");
+    memset(body, 0, sizeof(body));
+    CHECK(pf_log_tail(body, sizeof(body)) > 0);
+    CHECK(strstr(body, "after-clear") != NULL);
+    CHECK(strstr(body, "tail-one") == NULL);
+
+    /* A tail that starts mid-line drops the partial first line. */
+    pf_log_close();
+    port_fs_remove(path);
+    CHECK_INT(port_fs_write_file_atomic(path, "0123456789\nabcdefghij\n"
+                                             "klmnop\n",
+                                        strlen("0123456789\nabcdefghij\n"
+                                               "klmnop\n")), 0);
+    pf_log_tail(body, 12);
+    CHECK_STR(body, "klmnop\n");
+
+    /* The file is capped so logging cannot fill the card over months. */
+    pf_log_close();
+    port_fs_remove(path);
+    pf_log_init(path, 1);
+    for (i = 0; i < 200; i++) pf_logf("%0400d", i);
+    pf_log_close();
+    {
+        uint32_t size = 0;
+        CHECK_INT(port_fs_stat(path, &size, NULL), PF_OK);
+        CHECK(size <= 72 * 1024);
+    }
+    port_fs_remove(path);
     pf_log_set_enabled(0);
 }
 
