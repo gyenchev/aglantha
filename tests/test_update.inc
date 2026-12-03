@@ -38,12 +38,12 @@ static const char *const UPDATE_JSON =
 
 static void test_update_versions(void)
 {
-    CHECK_INT(pf_version_compare("1.4.0", "1.4.0"), 0);
-    CHECK_INT(pf_version_compare("1.5.0", "1.4.9"), 1);
-    CHECK_INT(pf_version_compare("1.10.0", "1.9.9"), 1);
-    CHECK_INT(pf_version_compare("v1.4", "1.4.0"), 0);
-    CHECK_INT(pf_version_compare("1.4.0-beta2", "1.4.0"), 0);
-    CHECK_INT(pf_version_compare("1.4.0.1", "1.4.0"), 1);
+    CHECK_INT(pf_version_compare("9.9.9", "9.9.9"), 0);
+    CHECK_INT(pf_version_compare("9.10.0", "9.9.12"), 1);
+    CHECK_INT(pf_version_compare("9.100.0", "9.99.9"), 1);
+    CHECK_INT(pf_version_compare("v9.9", "9.9.0"), 0);
+    CHECK_INT(pf_version_compare("9.9.9-beta2", "9.9.9"), 0);
+    CHECK_INT(pf_version_compare("9.9.9.1", "9.9.9"), 1);
     CHECK_INT(pf_version_compare(NULL, "0.0"), 0);
 }
 

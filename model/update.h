@@ -59,9 +59,9 @@ enum {
     PF_UPDATE_COMMITTED = 1
 };
 
-/* Compares dotted numeric versions ("1.4.0", "v1.10.2", "1.4.0-beta").
+/* Compares dotted numeric versions ("1.2.3", "v1.10.2", "1.2.3-beta").
  * Returns <0 when a < b, 0 when equal and >0 when a > b.  Missing parts are
- * zero, so "1.4" equals "1.4.0".  Non-numeric tails are ignored. */
+ * zero, so "1.2" equals "1.2.0".  Non-numeric tails are ignored. */
 int pf_version_compare(const char *a, const char *b);
 
 /* Resolves the API URL: the environment override on the host build, the
