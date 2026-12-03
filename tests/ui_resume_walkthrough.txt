@@ -1,0 +1,51 @@
+# Detail page resume walkthrough for the host simulator.
+# Run against tests/fake_jellyfin.py; see tools/capture_resume_shots.sh.
+# The first section proves the single Play/Resume button and its popup on a
+# movie with a saved position, then a movie without one.  The second half
+# shows the same states on a show's season page.
+wait 220
+# Home -> Continue watching -> The Quiet Harbour.
+tap down
+wait 10
+tap cross
+wait 160
+shot build/shots/01-movie-resume.ppm
+tap cross
+wait 20
+shot build/shots/02-movie-resume-popup.ppm
+# Back to Home; the resume popup is dismissed by the same Circle that pops the
+# detail page, so go up to the Libraries row and open Movies again.
+tap circle
+wait 20
+tap up
+wait 10
+tap cross
+wait 160
+# The first library item is Paper Moons, which has no saved position.
+tap right
+wait 10
+tap cross
+wait 160
+shot build/shots/03-movie-play.ppm
+# Back to Home, then Shows -> Northern Lights.
+tap circle
+wait 10
+tap circle
+wait 20
+tap right
+wait 10
+tap cross
+wait 160
+tap cross
+wait 160
+shot build/shots/04-series-play-next.ppm
+# Down to the season row, open Season 1; its next-up episode is partly watched.
+tap down
+wait 10
+tap cross
+wait 160
+shot build/shots/05-season-resume.ppm
+tap cross
+wait 20
+shot build/shots/06-season-resume-popup.ppm
+quit

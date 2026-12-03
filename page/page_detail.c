@@ -8,7 +8,6 @@
 
 enum {
     DA_PLAY = 0,
-    DA_START,
     DA_AUDIO,
     DA_SUB,
     DA_WATCHED,
@@ -55,9 +54,6 @@ static void action_grid(int act, int *col, int *row)
     switch (act) {
     case DA_PLAY:
         *col = 0; *row = 0;
-        break;
-    case DA_START:
-        *col = 1; *row = 0;
         break;
     case DA_WATCHED:
         *col = 2; *row = 0;
@@ -195,16 +191,6 @@ static void draw_track_menu(App *a, const Theme *t, Page *p)
               t->text_faint);
 }
 
-/* "Start over" is only useful when the item Play/Play Next would open has a
- * saved position.  On a series or season that is the next-up episode, which
- * arrives asynchronously. */
-static int detail_can_start_over(const App *a, const ItemDetail *d)
-{
-    if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON)
-        return a->play_next_ok && a->play_next.position_ticks > 0;
-    return d->item.position_ticks > 0;
-}
-
 /* The position Play would resume from, for any playable item type. */
 static long long detail_play_position(const App *a, const ItemDetail *d)
 {
@@ -222,6 +208,23 @@ static void detail_clock(char *buf, size_t cap, long long ticks)
                  s % 60);
     else
         snprintf(buf, cap, "%02lld:%02lld", (s / 60) % 60, s % 60);
+}
+
+/* The single play button shows where it would resume; the popup still offers
+ * Start over when a saved position exists. */
+static void detail_play_label(const App *a, const ItemDetail *d, char *buf,
+                              size_t cap)
+{
+    long long pos = detail_play_position(a, d);
+    int series = d->item.type == PF_ITEM_SERIES ||
+                 d->item.type == PF_ITEM_SEASON;
+    if (pos > 0) {
+        char clock[32];
+        detail_clock(clock, sizeof(clock), pos);
+        snprintf(buf, cap, series ? "Resume Next %s" : "Resume %s", clock);
+    } else {
+        pf_strlcpy(buf, series ? "Play Next" : "Play", cap);
+    }
 }
 
 static void detail_open_play(App *a, Page *p, int start_over)
@@ -252,9 +255,9 @@ static void draw_resume_popup(App *a, const Theme *t, Page *p)
     port_rect_alpha(0, UI_HEADER_H, PORT_SCREEN_W,
                     PORT_SCREEN_H - UI_HEADER_H, 0x0000, 140);
     ui_panel(t, x, y, w, h, t->panel, t->accent);
-    text_draw(x + 12, y + 8, "Continue playback", 1, t->accent);
+    text_draw(x + 12, y + 8, "Resume playback", 1, t->accent);
     detail_clock(when, sizeof(when), p->resume_ticks);
-    snprintf(line, sizeof(line), "Continue from %s", when);
+    snprintf(line, sizeof(line), "Resume from %s", when);
     for (i = 0; i < 2; i++) {
         int ry = y + 34 + i * 24;
         const char *label = i == 0 ? line : "Start over";
@@ -276,7 +279,7 @@ static void draw_resume_popup(App *a, const Theme *t, Page *p)
               " Cancel", 1, t->text_faint);
 }
 
-static int detail_actions(const App *a, const Page *p, const ItemDetail *d, int *acts)
+static int detail_actions(const Page *p, const ItemDetail *d, int *acts)
 {
     int n = 0;
     int audio = track_count_of(d->tracks, d->track_count, 0);
@@ -300,7 +303,6 @@ static int detail_actions(const App *a, const Page *p, const ItemDetail *d, int 
         (void)p;
         return n;
     }
-    if (detail_can_start_over(a, d)) acts[n++] = DA_START;
     if (has_audio) acts[n++] = DA_AUDIO;
     if (has_sub) acts[n++] = DA_SUB;
     acts[n++] = DA_WATCHED;
@@ -393,15 +395,15 @@ static void draw_desc_popup(App *a, const Theme *t, Page *p)
     text_draw(x + 10, y + h - lh - 4, hint, 1, t->text_faint);
 }
 
-/* Series header: compact poster and text, Play Next plus Watched/Favourite, and
- * the season posters underneath.  Down moves from the buttons to the row. */
+/* Series header: compact poster and text, Play/Resume plus Watched/Favourite,
+ * and the season posters underneath.  Down moves from the buttons to the row. */
 static void detail_draw_series(App *a, const Theme *t, Page *p, ItemDetail *d)
 {
     int acts[DA_MAX];
     int nacts, i, focus = p->detail_focus;
     int zone = p->detail_zone;
-    int can_start = detail_can_start_over(a, d);
     char buf[256];
+    char play_label[48];
 
     ui_poster(t, app_poster_slot(a, &d->item, (int)a->frame_no), 14, 42, 72, 108,
               d->item.name, 0, d->item.played, d->item.favorite, 0);
@@ -421,27 +423,25 @@ static void detail_draw_series(App *a, const Theme *t, Page *p, ItemDetail *d)
         text_draw_wrapped(96, 96, 372, 1, t->text, d->item.overview, 1);
     }
 
-    nacts = detail_actions(a, p, d, acts);
+    nacts = detail_actions(p, d, acts);
     if (focus >= nacts) focus = nacts - 1;
     if (focus < 0) focus = 0;
     p->detail_focus = focus;
+    detail_play_label(a, d, play_label, sizeof(play_label));
     for (i = 0; i < nacts; i++) {
         int act = acts[i];
         int f = zone == 0 && i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            ui_action(t, 96, 118, can_start ? 78 : 150, 26, "Play Next", f,
-                      1, 0, a->play_next_ok ? t->accent : t->panel_hi);
-        } else if (act == DA_START) {
-            ui_action(t, 180, 118, 84, 26, "Start over", f, 1, 0, t->accent);
+            ui_action(t, 96, 118, 170, 26, play_label, f, 1, 0,
+                      a->play_next_ok ? t->accent : t->panel_hi);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched",
                      d->item.played ? "\xE2\x9C\x93" : "");
-            ui_action(t, can_start ? 270 : 254, 118, can_start ? 92 : 100, 26,
-                      label, f, 1, d->item.played, t->good);
+            ui_action(t, 274, 118, 90, 26, label, f, 1, d->item.played, t->good);
         } else if (act == DA_FAV) {
-            ui_action(t, can_start ? 368 : 362, 118, can_start ? 100 : 106, 26,
-                      "\xE2\x98\x85 Favourite", f, 1, d->item.favorite, t->warn);
+            ui_action(t, 372, 118, 100, 26, "\xE2\x98\x85 Favourite", f, 1,
+                      d->item.favorite, t->warn);
         }
     }
 
@@ -535,8 +535,8 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
     int acts[DA_MAX];
     int nacts, i, focus = p->detail_focus;
     int zone = p->detail_zone;
-    int can_start = detail_can_start_over(a, d);
     char buf[256];
+    char play_label[48];
 
     ui_poster(t, app_poster_slot(a, &d->item, (int)a->frame_no), 14, 34, 56, 84,
               d->item.name, 0, d->item.played, d->item.favorite, 0);
@@ -556,27 +556,25 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
         text_draw_wrapped(80, 84, 388, 1, t->text, d->item.overview, 1);
     }
 
-    nacts = detail_actions(a, p, d, acts);
+    nacts = detail_actions(p, d, acts);
     if (focus >= nacts) focus = nacts - 1;
     if (focus < 0) focus = 0;
     p->detail_focus = focus;
+    detail_play_label(a, d, play_label, sizeof(play_label));
     for (i = 0; i < nacts; i++) {
         int act = acts[i];
         int f = zone == 0 && i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            ui_action(t, 80, 98, can_start ? 84 : 150, 22, "Play Next", f, 1,
-                      0, a->play_next_ok ? t->accent : t->panel_hi);
-        } else if (act == DA_START) {
-            ui_action(t, 170, 98, 88, 22, "Start over", f, 1, 0, t->accent);
+            ui_action(t, 80, 98, 170, 22, play_label, f, 1, 0,
+                      a->play_next_ok ? t->accent : t->panel_hi);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched",
                      d->item.played ? "\xE2\x9C\x93" : "");
-            ui_action(t, can_start ? 264 : 238, 98, can_start ? 96 : 100, 22,
-                      label, f, 1, d->item.played, t->good);
+            ui_action(t, 258, 98, 100, 22, label, f, 1, d->item.played, t->good);
         } else if (act == DA_FAV) {
-            ui_action(t, can_start ? 366 : 346, 98, can_start ? 102 : 106, 22,
-                      "\xE2\x98\x85 Favourite", f, 1, d->item.favorite, t->warn);
+            ui_action(t, 366, 98, 102, 22, "\xE2\x98\x85 Favourite", f, 1,
+                      d->item.favorite, t->warn);
         }
     }
 
@@ -650,7 +648,7 @@ static void draw_music_track_row(App *a, const Theme *t, Page *p, int idx,
 static void draw_music_actions(App *a, const Theme *t, Page *p)
 {
     int acts[DA_MAX];
-    int nacts = detail_actions(a, p, &a->detail, acts);
+    int nacts = detail_actions(p, &a->detail, acts);
     int i, focus = p->detail_focus, can_start = 0;
     if (focus >= nacts) focus = nacts - 1;
     if (focus < 0) focus = 0;
@@ -884,7 +882,7 @@ void page_detail_draw(App *a)
         text_draw_wrapped(116, oy, 350, 1, t->text, d->item.overview, lines);
     }
 
-    nacts = detail_actions(a, p, d, acts);
+    nacts = detail_actions(p, d, acts);
     if (p->detail_focus >= nacts) p->detail_focus = nacts - 1;
     if (p->detail_focus < 0) p->detail_focus = 0;
     focus = p->detail_focus;
@@ -893,20 +891,18 @@ void page_detail_draw(App *a)
     int row1_h = a->cfg.ui_size >= 2 ? 20 : (a->cfg.ui_size == 1 ? 23 : 26);
     int row2_h = a->cfg.ui_size >= 2 ? 18 : (a->cfg.ui_size == 1 ? 20 : 22);
     int row2_y = 176 + row1_h + 4;
-    int can_start = detail_can_start_over(a, d);
+    char play_label[48];
+    detail_play_label(a, d, play_label, sizeof(play_label));
     for (i = 0; i < nacts; i++) {
         int act = acts[i];
         int f = i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            ui_action(t, 116, 176, can_start ? 72 : 150, row1_h,
-                      d->item.position_ticks > 0 ? "Resume" : "Play", f, 1, 0,
+            ui_action(t, 116, 176, 150, row1_h, play_label, f, 1, 0,
                       t->accent);
-        } else if (act == DA_START) {
-            ui_action(t, 192, 176, 80, row1_h, "Start over", f, 1, 0, t->accent);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched", d->item.played ? "\xE2\x9C\x93" : "");
-            ui_action(t, can_start ? 276 : 274, 176, 92, row1_h, label, f, 1,
+            ui_action(t, 274, 176, 92, row1_h, label, f, 1,
                       d->item.played, t->good);
         } else if (act == DA_FAV) {
             char label[40];
@@ -1012,7 +1008,7 @@ static void artist_input(App *a, Page *p, PfKey key)
 {
     ItemDetail *d = &a->detail;
     int acts[DA_MAX];
-    int nacts = detail_actions(a, p, d, acts);
+    int nacts = detail_actions(p, d, acts);
     if (p->detail_zone == 0) {
         if (key == PFK_DOWN) {
             p->detail_zone = 1;
@@ -1080,7 +1076,7 @@ static void album_input(App *a, Page *p, PfKey key)
 {
     ItemDetail *d = &a->detail;
     int acts[DA_MAX];
-    int nacts = detail_actions(a, p, d, acts);
+    int nacts = detail_actions(p, d, acts);
     if (p->detail_zone == 0) {
         if (key == PFK_DOWN) {
             p->detail_zone = 1;
@@ -1254,7 +1250,7 @@ void page_detail_input(App *a, PfKey key)
             if (key != PFK_SQUARE && key != PFK_TRIANGLE) return;
         }
     }
-    nacts = detail_actions(a, p, d, acts);
+    nacts = detail_actions(p, d, acts);
     if (p->detail_focus >= nacts) p->detail_focus = nacts - 1;
     if (p->detail_focus < 0) p->detail_focus = 0;
 
@@ -1308,12 +1304,6 @@ void page_detail_input(App *a, PfKey key)
         }
         break;
     }
-    case DA_START:
-        if (d->item.type == PF_ITEM_SERIES || d->item.type == PF_ITEM_SEASON)
-            app_open_player_from_start(a, &a->play_next);
-        else
-            app_open_player_from_start(a, &d->item);
-        break;
     case DA_AUDIO:
         p->menu = 1;
         p->menu_at = port_now_ms();

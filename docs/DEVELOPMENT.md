@@ -81,6 +81,14 @@ the progress and ready states, and ends on the manual fallback (the host has no
 CFW loader). `tools/capture_update_shots.sh` starts the fake server with the
 release fixtures and refreshes `docs/screenshots/self-update`.
 
+### Detail resume walkthrough
+
+`tests/ui_resume_walkthrough.txt` opens a partly watched movie, shows the single
+Resume button and its Resume/Start over popup, then repeats for a movie with no
+saved position and for a season whose next-up episode is partly watched.
+`tools/capture_resume_shots.sh` starts the fake server and refreshes
+`docs/screenshots/detail-resume`.
+
 ## Fake Jellyfin server
 
 ```sh

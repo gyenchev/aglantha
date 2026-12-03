@@ -127,7 +127,7 @@ typedef struct Page {
     int  desc_open;       /* full-description popup */
     int  desc_scroll;
     uint32_t desc_at;
-    int  resume_prompt;   /* Continue / Start over popup */
+    int  resume_prompt;   /* Resume / Start over popup */
     int  resume_focus;
     long long resume_ticks;
     int  audio_index;

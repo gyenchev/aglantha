@@ -119,7 +119,7 @@ video playback inside PPSSPP.
   - [ ] Upload a local subtitle file (from Memory Stick)
 - [X] **PLY-11 Per-track subtitle settings** — Remember delay/size per language or track. `S`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [X] **PLY-12 Richer ASS styling** — Read more than colours from the SRT/ASS conversion. `M`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
-- [X] **PLY-13 Resume prompt** — "Continue from MM:SS / Start over" for every item type. `S`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
+- [X] **PLY-13 Resume prompt** — "Resume from MM:SS / Start over" for every item type. `S`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [X] **PLY-14 Better error recovery** — Auto-retry a failed segment/request before showing an error. `S`, Med — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
 - [ ] **PLY-15 Sleep timer** — Stop playback after a chosen time. `S`, Low
 - [X] **PLY-16 Playback info sheet** — Full media source, stream, and transcode details. `S`, Low — ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42))
