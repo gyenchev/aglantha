@@ -100,6 +100,50 @@ static void test_report_import(void)
     memset(&sec, 0, sizeof(sec));
 }
 
+static void test_report_template(void)
+{
+    static App app;
+    char path[200];
+    char base[400];
+    char sealed[420];
+    char text[512];
+    size_t len = 0;
+    PfSecrets sec;
+
+    memset(&app, 0, sizeof(app));
+    port_fs_mkdir(test_path("report-new"));
+    pf_strlcpy(app.data_dir, test_path("report-new"), sizeof(app.data_dir));
+    snprintf(app.settings_path, sizeof(app.settings_path), "%s/settings.txt",
+             app.data_dir);
+    setenv("AGLANTHA_HW_ID", "unit-console-report", 1);
+    pf_strlcpy(path, test_path("report-new/report.txt"), sizeof(path));
+    snprintf(base, sizeof(base), "%s.report", app.settings_path);
+    pf_secret_path(base, sealed, sizeof(sealed));
+    port_fs_remove(path);
+    port_fs_remove(sealed);
+
+    app_issue_import_token(&app);
+    CHECK(port_fs_exists(path));
+    memset(text, 0, sizeof(text));
+    CHECK_INT(port_fs_read_file(path, text, sizeof(text) - 1, &len), PF_OK);
+    CHECK(strstr(text, "token=" PF_REPORT_TOKEN_PLACEHOLDER) != NULL);
+
+    /* The placeholder is not sealed, so the file stays editable. */
+    app_issue_import_token(&app);
+    CHECK(port_fs_exists(path));
+    CHECK(!port_fs_exists(sealed));
+
+    /* A real token imports and removes the plain file. */
+    CHECK_INT(port_fs_write_file_atomic(path, "token=ghp_real\n",
+                                        strlen("token=ghp_real\n")), 0);
+    app_issue_import_token(&app);
+    CHECK(!port_fs_exists(path));
+    memset(&sec, 0, sizeof(sec));
+    CHECK_INT(pf_secret_load(sealed, &sec), PF_OK);
+    CHECK_STR(sec.token, "ghp_real");
+    memset(&sec, 0, sizeof(sec));
+}
+
 static int report_wait(NetWorker *w, NwIssueEvent *ev, int timeout_ms)
 {
     int waited = 0;
@@ -165,5 +209,6 @@ static void test_report(void)
 {
     test_report_text();
     test_report_import();
+    test_report_template();
     test_report_worker();
 }

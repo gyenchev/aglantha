@@ -21,6 +21,11 @@ static int issue_secret_path(App *a, char *out, size_t cap)
 
 void app_issue_import_token(App *a)
 {
+    static const char template_text[] =
+        "# Aglantha GitHub issue report.\n"
+        "# Create a fine-grained token with \"Issues: Read and write\" for\n"
+        "# https://github.com/gyenchev/aglantha, paste it below, then restart.\n"
+        "token=" PF_REPORT_TOKEN_PLACEHOLDER "\n";
     char path[400];
     char sealed[340];
     char text[1024];
@@ -29,10 +34,19 @@ void app_issue_import_token(App *a)
     PfSecrets sec;
 
     if (!a || !a->data_dir[0] || !a->settings_path[0]) return;
+    if (!issue_secret_path(a, sealed, sizeof(sealed))) return;
     if (pf_path_join(path, sizeof(path), a->data_dir, "report.txt") >=
         sizeof(path))
         return;
-    if (!port_fs_exists(path)) return;
+    /* First run: leave an editable template.  Do not recreate it once a token
+     * has been sealed, or the file would reappear after every import. */
+    if (!port_fs_exists(path)) {
+        if (!port_fs_exists(sealed) &&
+            port_fs_write_file_atomic(path, template_text,
+                                      sizeof(template_text) - 1) == PF_OK)
+            pf_logf("report: wrote the report.txt template");
+        return;
+    }
     if (port_fs_read_file(path, text, sizeof(text) - 1, &len) != PF_OK) {
         pf_logf("report: could not read report.txt");
         return;
@@ -41,7 +55,11 @@ void app_issue_import_token(App *a)
         pf_logf("report: report.txt has no token= line; left in place");
         return;
     }
-    if (!issue_secret_path(a, sealed, sizeof(sealed))) return;
+    if (strcmp(token, PF_REPORT_TOKEN_PLACEHOLDER) == 0) {
+        memset(token, 0, sizeof(token));
+        pf_logf("report: report.txt still has the placeholder token");
+        return;
+    }
 
     memset(&sec, 0, sizeof(sec));
     pf_strlcpy(sec.token, token, sizeof(sec.token));

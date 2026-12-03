@@ -14,7 +14,8 @@ Everything the app writes lives in `ms0:/PSP/GAME/AGLANTHA/`:
 settings.txt          preferences only (no password or session token)
 settings.txt.secrets  sealed password/token, decryptable only on this PSP
 settings.txt.report.secrets  sealed GitHub report token (optional)
-report.txt            one-shot GitHub token import (see "Sending a report")
+report.txt            GitHub report token: placeholder on first run, deleted
+                      after it is sealed (see "Sending a report")
 jellyfin.txt          optional connection seed (see below)
 wireguard.conf        optional WireGuard config (see WIREGUARD.md)
 aglantha.log            only while logging is enabled in Settings
@@ -156,17 +157,20 @@ cards. The PSP on-screen keyboard has no password masking mode.
 
 Diagnostics can post the last ~4 KB of the current run's log as a new issue on
 the project's GitHub page. It needs a GitHub fine-grained personal access token
-limited to `gyenchev/aglantha` with **Issues: Read and write**. Create the token
-on a PC, put it on the card as `report.txt`:
+limited to `gyenchev/aglantha` with **Issues: Read and write**. On first run
+Aglantha writes `report.txt` on the card with a placeholder:
 
 ```
-token=github_pat_...
+# Aglantha GitHub issue report.
+# ... create the token ...
+token=PASTE_TOKEN_HERE
 ```
 
-Restart Aglantha. The file is imported into `settings.txt.report.secrets` (the
-same sealed container as the Jellyfin credentials) and `report.txt` is deleted.
-Then open **Settings → Diagnostics** and press Cross: type a short title (for
-example `psp-01 vpn drops`) and confirm. The issue is titled
+Edit the file on a PC, replace the placeholder with the token and restart.
+Aglantha imports it into `settings.txt.report.secrets` (the same sealed
+container as the Jellyfin credentials) and deletes `report.txt`. Then open
+**Settings → Diagnostics** and press Cross: type a short title (for example
+`psp-01 vpn drops`) and confirm. The issue is titled
 `Aglantha report: <your title>`.
 
 The issue body carries the app version, platform, CPU, RAM, VPN state, cache
