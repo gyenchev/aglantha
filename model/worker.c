@@ -59,6 +59,12 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
                sizeof(w->api.session.device_id));
     w->buffer_mode = s->video_buffer;
     w->cache_mb = s->video_cache_mb;
+    /* Reserve the SD feeder buffer while the heap is still contiguous.  Doing
+     * this only when a stream starts is too late on the PSP: browsing has
+     * already fragmented the 6 MB heap, so the 1 MB block cannot be found and
+     * playback silently falls back to RAM. */
+    if (w->buffer_mode == PF_BUFFER_SD && w->cache_mb > 0)
+        nw_stream_reserve_feed(w);
     w->api.on_auth = nw_auth_cb;
     w->api.on_auth_ud = w;
     if (!w->api.session.device_id[0])

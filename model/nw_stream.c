@@ -26,6 +26,30 @@ static int stream_paused(NetWorker *w)
     return nw_job_cancelled(w) || pf_atomic_load(&w->cache_seek_req);
 }
 
+/* The SD feeder needs a full segment buffer next to the network scratch one.
+ * Both are 1 MB, and allocating the feeder only when a stream starts can fail
+ * even when plenty of heap is free: browsing has already split the heap into
+ * smaller blocks.  Reserve it as soon as SD buffering is configured, while the
+ * heap is still contiguous, and keep it for the rest of the session. */
+int nw_stream_reserve_feed(NetWorker *w)
+{
+    if (!w) return 0;
+    if (w->fseg) return 1;
+    w->fseg = (uint8_t *)pf_mem_alloc_aligned(NW_SEG_CAP, 64);
+    if (!w->fseg) {
+        uint32_t freemem = 0, maxblock = 0;
+        port_memory_info(&freemem, &maxblock);
+        pf_logf("stream: no memory for the %u KB feed buffer "
+                "(free %u KB, largest %u KB)",
+                (unsigned)(NW_SEG_CAP / 1024u), (unsigned)(freemem / 1024u),
+                (unsigned)(maxblock / 1024u));
+        return 0;
+    }
+    pf_logf("stream: %u KB feed buffer reserved",
+            (unsigned)(NW_SEG_CAP / 1024u));
+    return 1;
+}
+
 void nw_stream_stage(NetWorker *w, int stage, int ms, const char *err)
 {
     nw_lock(w);
@@ -375,10 +399,8 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     pending_req = j->req;
     if (deep) {
         pf_http_set_timeout(2000);
-        if (!w->fseg)
-            w->fseg = (uint8_t *)pf_mem_alloc_aligned(NW_SEG_CAP, 64);
-        if (!w->fseg) {
-            pf_logf("stream: no memory for the feed buffer; using RAM");
+        if (!nw_stream_reserve_feed(w)) {
+            pf_logf("stream: feed buffer unavailable; using RAM");
             pf_cache_close(cache, 1);
             cache = NULL;
             deep = 0;

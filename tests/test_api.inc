@@ -2,6 +2,7 @@
 /* API, HTTP and worker integration tests against the fake Jellyfin server. */
 #include "io/http.h"
 #include "model/worker.h"
+#include "model/nw_internal.h"
 #include "jelly/api.h"
 #include "base/log.h"
 #include "base/json.h"
@@ -654,6 +655,37 @@ static void test_music_api(void)
     fake_stop();
 }
 
+static void test_stream_feed_reservation(void)
+{
+    static Settings s;
+    static uint16_t posters[NW_POSTER_SLOTS * NW_POSTER_W * NW_POSTER_TEX_H];
+    static uint16_t backdrop[NW_BACKDROP_TEX_W * NW_BACKDROP_H];
+    NetWorker *w;
+
+    settings_defaults(&s);
+    s.cache_mb = 4;
+    s.video_buffer = PF_BUFFER_SD;
+    s.video_cache_mb = 128;
+    w = nw_start(&s, posters, backdrop);
+    CHECK(w != NULL);
+    if (w) {
+        /* The feeder buffer must be reserved before browsing can fragment the
+         * heap, not left until the first stream job. */
+        CHECK(w->fseg != NULL);
+        nw_stop(w);
+    }
+
+    settings_defaults(&s);
+    s.cache_mb = 4;
+    s.video_buffer = PF_BUFFER_RAM;
+    w = nw_start(&s, posters, backdrop);
+    CHECK(w != NULL);
+    if (w) {
+        CHECK(w->fseg == NULL);
+        nw_stop(w);
+    }
+}
+
 static void test_worker(void)
 {
     static Settings s;
@@ -725,9 +757,10 @@ static void test_worker(void)
         CHECK_STR(sr.items[0].name, "Night Bus");
     }
 
-    /* Local subtitle fetch: a text track comes back as SRT.  The worker keeps
-     * its 256 KB scratch buffer, so a second fetch (track switch) must work
-     * after the UI released the first event's copy. */
+    /* Local subtitle fetch: a text track comes back as SRT.  A second fetch
+     * (track switch) must work after the UI released the first event's copy,
+     * whether the worker reused the playlist scratch buffer or used a
+     * one-shot buffer. */
     {
         NwSubtitleEvent sube;
         int sub_req;
