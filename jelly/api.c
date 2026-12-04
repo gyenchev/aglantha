@@ -1062,7 +1062,7 @@ static PfResult music_query(ApiCtx *ctx, const char *artist_id, int start,
     if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
     root = api_get_json(ctx, path, 1, err, errcap);
     if (!root) return PF_E_NET;
-    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    jelly_parse_items(root, out->items, PF_LIST_ITEMS, &out->count, &out->total);
     out->start = start;
     out->limit = limit;
     return PF_OK;
@@ -1102,7 +1102,7 @@ PfResult api_instant_mix(ApiCtx *ctx, const char *item_id, int limit,
     if (query_done(&q, err, errcap) != PF_OK) return PF_E_MEM;
     root = api_get_json(ctx, path, 1, err, errcap);
     if (!root) return PF_E_NET;
-    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    jelly_parse_items(root, out->items, PF_LIST_ITEMS, &out->count, &out->total);
     out->limit = limit > 0 ? limit : PF_MUSIC_TRACKS;
     return out->count > 0 ? PF_OK : PF_E_NOTFOUND;
 }
@@ -1192,7 +1192,7 @@ static PfResult playlist_items_from_json(PfJson *root, ListData *out,
         if (err && errcap && !err[0]) snprintf(err, errcap, "Could not read the playlist");
         return PF_E_NET;
     }
-    jelly_parse_items(root, out->items, PF_MUSIC_TRACKS, &out->count, &out->total);
+    jelly_parse_items(root, out->items, PF_LIST_ITEMS, &out->count, &out->total);
     return PF_OK;
 }
 

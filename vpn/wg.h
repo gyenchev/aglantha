@@ -57,7 +57,8 @@ int       wg_poll(WgTunnel *t, uint8_t *ip_out, size_t cap, size_t *ip_len,
                   int timeout_ms);
 void      wg_tick(WgTunnel *t);
 int       wg_send_ip(WgTunnel *t, const void *packet, size_t len);
-/* Reopen the outer UDP socket after a Wi-Fi reconnect. */
+/* Reopen the outer UDP socket after a Wi-Fi reconnect.  The established
+ * keypairs survive; a new handshake is queued for the new path. */
 void      wg_reopen(WgTunnel *t);
 int       wg_is_up(const WgTunnel *t);
 const char *wg_state(const WgTunnel *t);

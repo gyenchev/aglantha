@@ -457,6 +457,9 @@ static int send_initiation(WgTunnel *t, WgPeer *p)
             (unsigned long long)ts_sec);
     if (send_packet(t, p, msg, sizeof(msg)) != PF_OK) {
         p->hs_pending = 0;
+        /* Back off like the other failures; otherwise the tick loop retries
+         * on every pump while the socket is dead. */
+        p->hs_retry_at = now + WG_RETRY_BACKOFF_MS;
         return PF_E_NET;
     }
     return PF_OK;
@@ -925,8 +928,11 @@ void wg_tick(WgTunnel *t)
                     send_initiation(t, p);
                 }
             }
-        } else if (p->hs_want && !p->hs_pending &&
-                   (!p->hs_retry_at || due(now, p->hs_retry_at))) {
+        }
+        /* A reopen or a peer with no usable key wants a fresh handshake even
+         * while the previous keypair is still valid. */
+        if (p->hs_want && !p->hs_pending &&
+            (!p->hs_retry_at || due(now, p->hs_retry_at))) {
             if (p->resolved && elapsed(now, p->resolved_ms, 300000u))
                 p->resolved = 0;
             send_initiation(t, p);
@@ -1034,7 +1040,7 @@ void wg_close(WgTunnel *t)
 
 void wg_reopen(WgTunnel *t)
 {
-    int i;
+    int i, up = 0;
     if (!t) return;
     pf_logf("diag: wg reopen fd=%d peer_count=%d", t->udp_fd,
             t->cfg.peer_count);
@@ -1043,15 +1049,18 @@ void wg_reopen(WgTunnel *t)
         t->udp_fd = -1;
     }
     t->socket_reopens++;
+    /* The socket is replaced, not the session: a link blip or a source-port
+     * rebind must not cost a handshake.  Keypairs stay valid until their own
+     * expiry and a fresh initiation picks up the new path. */
     for (i = 0; i < t->cfg.peer_count; i++) {
-        clear_peer_keys(&t->peers[i]);
         t->peers[i].resolved = 0;
         t->peers[i].hs_pending = 0;
         t->peers[i].hs_attempts = 0;
         t->peers[i].hs_retry_at = 0;
         t->peers[i].hs_want = 1;
+        if (peer_up(&t->peers[i])) up = 1;
     }
-    pf_strlcpy(t->state, "idle", sizeof(t->state));
+    pf_strlcpy(t->state, up ? "up" : "idle", sizeof(t->state));
 }
 
 void wg_cancel(WgTunnel *t)

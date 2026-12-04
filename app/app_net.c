@@ -6,6 +6,10 @@
 
 #define NET_POLL_MS 2000
 #define KEEPALIVE_MS 10000
+/* A single APCTL sample can be a scan or a DHCP blip.  Reconnecting on one
+ * restarts the association, and with it the VPN session, so wait for a real
+ * outage before touching the link. */
+#define NET_LOSS_GRACE_MS 3000
 
 /* The dialog was opened only after dropping the old link, so put the user
  * back on the profile that was active before unless the dialog connected
@@ -49,6 +53,7 @@ void app_suspend_check(App *a)
 void app_net_poll(App *a)
 {
     uint32_t now = port_now_ms();
+    PortNetState ns;
     int was_vpn_up = a->vpn_up;
     if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
     if (a->netconf_save_profile && !a->netconf_active &&
@@ -81,19 +86,27 @@ void app_net_poll(App *a)
             }
         }
     }
-    if (a->had_network && port_net_state() != PORT_NET_CONNECTED) {
-        if (!a->net_down) {
-            a->net_down = 1;
-            pf_logf("net: disconnected");
+    ns = port_net_state();
+    if (ns == PORT_NET_CONNECTED) {
+        a->net_loss_at = 0;
+    } else if (a->had_network) {
+        if (!a->net_loss_at) a->net_loss_at = now ? now : 1;
+        if (a->net_down ||
+            pf_elapsed_ms_at_least(a->net_loss_at, now, NET_LOSS_GRACE_MS)) {
+            if (!a->net_down) {
+                a->net_down = 1;
+                pf_logf("net: disconnected");
+            }
+            /* Sleep and Wi-Fi drops leave APCTL idle; kick the connection
+             * again.  The worker is often the only other thread and cannot
+             * do it while it is serving playback. */
+            if (pf_deadline_reached(a->last_net_retry, now, 2000)) {
+                a->last_net_retry = now;
+                port_net_ensure(0);
+            }
         }
-        /* Sleep and Wi-Fi drops leave APCTL idle; kick the connection again.
-         * The worker is often the only other thread and cannot do it while
-         * it is serving playback. */
-        if (pf_deadline_reached(a->last_net_retry, now, 2000)) {
-            a->last_net_retry = now;
-            port_net_ensure(0);
-        }
-    } else if (a->net_down && port_net_state() == PORT_NET_CONNECTED) {
+    }
+    if (a->net_down && ns == PORT_NET_CONNECTED) {
         a->net_down = 0;
         if (!app_playback_active(a))
             app_toast(a, "Network reconnected", 0);

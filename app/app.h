@@ -363,6 +363,7 @@ typedef struct App {
     uint32_t last_save_ms;
     uint32_t last_net_poll;
     uint32_t last_net_retry;
+    uint32_t net_loss_at;      /* first poll that saw the link down (0 = up) */
     uint32_t last_ping_ms;
     int  net_down;
     int  had_network;
