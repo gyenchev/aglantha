@@ -7,6 +7,7 @@
 void app_suspend_resume(App *a)
 {
     pf_logf("lifecycle: resumed");
+    a->resumed_at = port_now_ms();
     app_toast(a, "Resumed — reconnecting VPN", 0);
     app_report_progress(a);
     /* Sockets and NAT mappings do not survive suspend.  Reset the tunnel and

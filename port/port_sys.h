@@ -33,6 +33,9 @@ const char *port_cache_dir(void);     /* created at boot */
 int      port_wants_quit(void);
 void     port_exit_saved(void);       /* settings are on disk; leave promptly */
 int      port_suspend_resumed(void);  /* consumes the flag */
+/* Battery state for the player deck: fills pct (0..100) and charging (1 on
+ * AC) and returns 1, or returns 0 when the platform has no reading. */
+int      port_battery(int *pct, int *charging);
 /* Launches a staged EBOOT through the CFW loader (absolute path required).
  * Normally does not return; a negative PfResult means the launch failed and
  * the old build is still running.  Host builds report PF_E_UNSUPPORTED. */

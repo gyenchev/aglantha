@@ -330,6 +330,7 @@ typedef struct App {
     int  report_started;
     uint32_t report_seq;
     uint32_t report_at;
+    uint32_t resumed_at;        /* last app_suspend_resume() (0 = never) */
     long long report_position;
     long long report_runtime;
 

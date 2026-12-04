@@ -68,6 +68,9 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 The analog nub works with a dead zone and repeat; the D-pad always works.
 Controller prompts are drawn as baked PSP button images in the footer.
 
+While the player deck is up, its title row shows the console battery percentage
+and a green plug when the console is on AC power.
+
 ## Search
 
 Start opens global search from Home, Library and Detail. The query goes to every
