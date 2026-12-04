@@ -1742,6 +1742,7 @@ int port_osk_poll(char *out, size_t cap)
     status = sceUtilityOskGetStatus();
     switch (status) {
     case PSP_UTILITY_DIALOG_INIT:
+        return 0;
     case PSP_UTILITY_DIALOG_VISIBLE:
         sceUtilityOskUpdate(1);
         return 0;
