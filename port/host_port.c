@@ -1224,6 +1224,18 @@ int port_hw_id(uint8_t *out, size_t cap)
     return (int)n;
 }
 
+int port_battery(int *pct, int *charging)
+{
+    const char *env = getenv("AGLANTHA_BATTERY");
+    int p = env && *env ? atoi(env) : 100;
+    if (!pct || !charging) return 0;
+    if (p < 0) p = 0;
+    if (p > 100) p = 100;
+    *pct = p;
+    *charging = getenv("AGLANTHA_CHARGING") != NULL;
+    return 1;
+}
+
 int port_debug_capture(const char *path)
 {
     return host_gfx_capture_ppm(path);

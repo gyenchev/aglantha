@@ -315,27 +315,91 @@ static void draw_seek_rail(const App *a, const Theme *t, long long pos,
     }
 }
 
+#define BATTERY_TTL_MS    10000
+#define BATTERY_RESUME_MS 3000
+
+/* Battery glyph plus percentage for the deck's title row.  Returns the left
+ * edge it used, or 0 when the console has no reading.
+ * scePowerGetBatteryLifePercent has been reported to crash consoles right after
+ * standby, so a reading lives for ten seconds and is not refreshed for a moment
+ * after a resume. */
+static int draw_battery(const App *a, const Theme *t, int right, int y)
+{
+    static int pct = -1;        /* -1 unread, -2 unavailable, else 0..100 */
+    static int charging;
+    static uint32_t read_at;
+    uint32_t now = port_now_ms();
+    char value[8];
+    uint16_t color;
+    int p, c, x, tx, icon_y, fw, bx, by;
+    const int inner = 14;
+
+    if ((pct == -1 || (int32_t)(now - read_at) >= BATTERY_TTL_MS) &&
+        !(a->resumed_at &&
+          (int32_t)(now - a->resumed_at) < BATTERY_RESUME_MS)) {
+        read_at = now;
+        if (port_battery(&p, &c)) {
+            pct = p;
+            charging = c;
+        } else {
+            pct = -2;
+        }
+    }
+    if (pct < 0) return 0;
+
+    snprintf(value, sizeof(value), "%d%%", pct);
+    color = pct <= 20 ? t->warn : t->text_dim;
+    x = right - 18 - 4 - text_width(value, 1) - (charging ? 10 : 0);
+    icon_y = y + (text_line_height(1) - 9) / 2;
+
+    port_rect(x, icon_y, 18, 1, color);
+    port_rect(x, icon_y + 8, 18, 1, color);
+    port_rect(x, icon_y, 1, 9, color);
+    port_rect(x + 17, icon_y, 1, 9, color);
+    port_rect(x + 18, icon_y + 3, 2, 3, color);
+    fw = inner * pct / 100;
+    if (pct > 0 && fw < 1) fw = 1;
+    if (fw > 0) port_rect(x + 2, icon_y + 2, fw, 5, color);
+
+    tx = x + 18 + 4;
+    text_draw(tx, y, value, 1, color);
+    if (charging) {
+        /* A plug after the percentage reads better than a bolt squeezed in
+         * next to the battery nub at this size. */
+        bx = tx + text_width(value, 1) + 4;
+        by = icon_y;
+        port_rect(bx + 1, by, 1, 2, t->good);
+        port_rect(bx + 4, by, 1, 2, t->good);
+        port_rect(bx, by + 2, 6, 4, t->good);
+        port_rect(bx + 2, by + 6, 2, 2, t->good);
+    }
+    return x;
+}
+
 static void draw_deck(App *a, const Theme *t)
 {
     long long pos = app_video_position_ticks(a);
     long long total = a->player_item.runtime_ticks;
-    char title[220], cur[24], tot[24], label[96], hints[96];
-    int i;
+    char title[220], clock[48], cur[24], tot[24], label[96], hints[96];
+    int i, time_x, title_max, battery_x;
 
     port_rect_alpha(0, OSD_Y, PORT_SCREEN_W, OSD_H, t->bg, 222);
     port_rect(0, OSD_Y, PORT_SCREEN_W, 1,
               ui_mix(t->accent_dim, t->bg, 1, 3));
 
     player_title(a, title, sizeof(title));
-    text_draw_max(12, OSD_Y + 4, title, 1, t->text, 300);
     clock_text(cur, sizeof(cur), pos);
     clock_text(tot, sizeof(tot), total);
     if (total > 0)
-        snprintf(title, sizeof(title), "%s / %s", cur, tot);
+        snprintf(clock, sizeof(clock), "%s / %s", cur, tot);
     else
-        snprintf(title, sizeof(title), "%s", cur);
-    text_draw(PORT_SCREEN_W - 12 - text_width(title, 1), OSD_Y + 4, title, 1,
-              t->text_dim);
+        snprintf(clock, sizeof(clock), "%s", cur);
+    time_x = PORT_SCREEN_W - 12 - text_width(clock, 1);
+    battery_x = draw_battery(a, t, time_x - 10, OSD_Y + 4);
+    if (!battery_x) battery_x = time_x;
+    title_max = battery_x - 12 - 8;
+    text_draw_max(12, OSD_Y + 4, title, 1, t->text, title_max);
+    text_draw(time_x, OSD_Y + 4, clock, 1, t->text_dim);
 
     draw_seek_rail(a, t, pos, total);
 

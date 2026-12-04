@@ -581,6 +581,19 @@ int port_suspend_resumed(void)
     g_resumed = 0;
     return v;
 }
+
+int port_battery(int *pct, int *charging)
+{
+    int p, ac;
+    if (!pct || !charging) return 0;
+    p = scePowerGetBatteryLifePercent();
+    if (p < 0) return 0;
+    if (p > 100) p = 100;
+    ac = scePowerIsPowerOnline();
+    *pct = p;
+    *charging = ac == 1;
+    return 1;
+}
 int port_on_psp(void) { return 1; }
 
 /* The running EBOOT cannot replace itself, so the new build is launched from
