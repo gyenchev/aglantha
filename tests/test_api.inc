@@ -347,6 +347,10 @@ static void test_api(void)
     CHECK_INT(detail.track_count, 4);
     CHECK_STR(detail.container, "mkv");
     CHECK_INT(detail.width, 1920);
+    CHECK_INT(detail.default_audio_index, 2);
+    /* With no client language preference the detail page shows the track the
+     * server will start, not the first stream in the file. */
+    CHECK_INT(detail_audio_index(&detail, ""), 1);
     CHECK_INT(detail_audio_index(&detail, "jpn") >= 0, 1);
     CHECK_INT(detail_sub_index(&detail, "eng") >= 0, 1);
     CHECK_INT(detail.chapter_count, 5);
