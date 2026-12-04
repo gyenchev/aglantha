@@ -3,6 +3,7 @@
  * frame loop as the PSP: navigation, auth, images, marks, restart, offline and
  * the playback stub. */
 #include "app/app.h"
+#include "app/app_internal.h"
 #include "page/page.h"
 #include "port/host_api.h"
 
