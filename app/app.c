@@ -374,7 +374,13 @@ void app_frame(App *a, const PortInput *in)
         port_gfx_present();
         port_sleep_ms(16);
     } else if (a->osk_active) {
+        /* The OSK draws through GU like the Wi-Fi dialog: clear the back
+         * buffer, finish the list, let the utility draw, then swap. */
+        port_gfx_begin();
+        port_clear(t->bg);
+        port_gfx_finish();
         app_poll_osk(a);
+        port_gfx_present();
         port_sleep_ms(16);
     } else {
         if (!a->startup_wifi_pending && !a->startup_wifi_waiting) {
