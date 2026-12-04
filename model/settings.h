@@ -85,7 +85,7 @@ typedef struct SettingsLangs {
 extern const SettingsOptions settings_bitrates;
 extern const SettingsOptions settings_poster_caches;
 extern const SettingsOptions settings_video_caches;
-extern const SettingsOptions settings_seek_repeats;
+extern const SettingsOptions settings_button_repeats;
 extern const SettingsOptions settings_sub_delays;
 extern const SettingsOptions settings_cpu_speeds;
 extern const SettingsOptions settings_ui_sizes;
@@ -134,7 +134,7 @@ typedef struct Settings {
     int  bitrate_kbps;
     int  video_buffer;       /* PF_BUFFER_RAM / PF_BUFFER_SD */
     int  video_cache_mb;     /* SD playback cache limit */
-    int  seek_repeat_ms;     /* held-seek repeat interval, 0 = off */
+    int  button_repeat_ms;   /* held navigation repeat interval, 0 = off */
     int  sub_render;         /* PF_SUB_RENDER_SERVER / LOCAL */
     int  sub_size;           /* PF_SUB_SIZE_* */
     int  sub_position;       /* PF_SUB_POS_* */

@@ -300,7 +300,7 @@ void app_seek_playback(App *a, long long ticks)
     a->video_seek_pending = 1;
     a->video_seek_at = port_now_ms() + 600;
     a->seek_repeat_step = ticks - before;
-    a->seek_repeat_at = port_now_ms() + (uint32_t)a->cfg.seek_repeat_ms;
+    a->seek_repeat_at = port_now_ms() + (uint32_t)a->cfg.button_repeat_ms;
     app_request_preview(a, ticks);
     pf_logf("playback: seek queued to %lld ticks", ticks);
 }
@@ -315,7 +315,7 @@ void app_start_pending_seek(App *a)
     if (a->seek_held) {
         /* Holding a seek button keeps adding steps to the pending target,
          * but the stream only repositions after release. */
-        if (a->cfg.seek_repeat_ms > 0 && a->seek_repeat_step != 0 &&
+        if (a->cfg.button_repeat_ms > 0 && a->seek_repeat_step != 0 &&
             (int32_t)(now - a->seek_repeat_at) >= 0) {
             app_seek_playback(a, app_video_position_ticks(a) +
                                  a->seek_repeat_step);

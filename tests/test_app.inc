@@ -587,6 +587,68 @@ static void test_network_toast(void)
     CHECK_STR(a.toast, "Network reconnected");
 }
 
+static void test_input_repeat(void)
+{
+    static App a;
+    Page *p;
+    PortInput in;
+
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.cfg.button_repeat_ms = 150;
+    a.held_dir = -1;
+    a.held_aux = -1;
+    a.depth = 1;
+    p = &a.pages[0];
+    p->id = PAGE_SETTINGS;
+    p->load = LOADED;
+
+    /* Shoulder tabs: the first press acts once, then the held key repeats. */
+    memset(&in, 0, sizeof(in));
+    in.pressed = PFK_BIT(PFK_R);
+    in.held = PFK_BIT(PFK_R);
+    app_input(&a, &in);
+    CHECK_INT(a.settings_tab, 1);
+    a.aux_repeat_at = port_now_ms() - 1;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_R);
+    app_input(&a, &in);
+    CHECK_INT(a.settings_tab, 2);
+
+    /* D-pad rows use the same setting. */
+    p->detail_focus = 0;
+    memset(&in, 0, sizeof(in));
+    in.pressed = PFK_BIT(PFK_DOWN);
+    in.held = PFK_BIT(PFK_DOWN);
+    app_input(&a, &in);
+    CHECK_INT(p->detail_focus, 1);
+    a.repeat_at = port_now_ms() - 1;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_DOWN);
+    app_input(&a, &in);
+    CHECK_INT(p->detail_focus, 2);
+
+    /* Off stops both repeats; a fresh press still acts. */
+    a.cfg.button_repeat_ms = 0;
+    a.aux_repeat_at = port_now_ms() - 1;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_R);
+    app_input(&a, &in);
+    CHECK_INT(a.settings_tab, 2);
+    p->detail_focus = 1;
+    a.held_dir = PFK_DOWN;
+    a.repeat_at = port_now_ms() - 1;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_DOWN);
+    app_input(&a, &in);
+    CHECK_INT(p->detail_focus, 1);
+    memset(&in, 0, sizeof(in));
+    in.pressed = PFK_BIT(PFK_R);
+    in.held = PFK_BIT(PFK_R);
+    app_input(&a, &in);
+    CHECK_INT(a.settings_tab, 3);
+}
+
 static void test_app(void)
 {
     static App app;

@@ -156,9 +156,10 @@ still refreshes the playlist as before.
 
 ## Playback buffer
 
-Settings → Playback exposes **Seek repeat** (Off, 100–500 ms), controlling how
-quickly a held seek button adds another 10/30 s step. The stream still waits for
-release plus a short delay before repositioning.
+Settings → System exposes **Button press repeat** (Off, 100–500 ms), the
+interval at which a held navigation button repeats: the D-pad, L/R, and a held
+seek button adding another 10/30 s step. The stream still waits for release
+plus a short delay before repositioning.
 
 Settings → Playback exposes a **Playback buffer** choice:
 

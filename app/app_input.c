@@ -4,9 +4,26 @@
 #include "port/port.h"
 
 #define REPEAT_DELAY_MS 380
-#define REPEAT_RATE_MS 110
 #define ANALOG_DELAY_MS 350
 #define ANALOG_RATE_MS 150
+
+static void dispatch_key(App *a, Page *p, PfKey key)
+{
+    switch (p->id) {
+    case PAGE_HOME: page_home_input(a, key); break;
+    case PAGE_LIBRARY: page_library_input(a, key); break;
+    case PAGE_DETAIL: page_detail_input(a, key); break;
+    case PAGE_PLAYER: page_player_input(a, key); break;
+    case PAGE_SETTINGS: page_settings_input(a, key); break;
+    case PAGE_DIAGNOSTICS: page_diag_input(a, key); break;
+    case PAGE_VPN: page_vpn_input(a, key); break;
+    case PAGE_NOW_PLAYING: page_now_playing_input(a, key); break;
+    case PAGE_CONNECT: page_connect_input(a, key); break;
+    case PAGE_SEARCH: page_search_input(a, key); break;
+    case PAGE_UPDATE: page_update_input(a, key); break;
+    default: break;
+    }
+}
 
 void app_input(App *a, const PortInput *in)
 {
@@ -23,6 +40,8 @@ void app_input(App *a, const PortInput *in)
             a->confirm_active = 0;
             a->confirm_action = APP_CONFIRM_NONE;
         }
+        a->held_dir = -1;
+        a->held_aux = -1;
         return;
     }
 
@@ -45,54 +64,17 @@ void app_input(App *a, const PortInput *in)
             a->held_dir = (int)dir;
             a->repeat_at = now + REPEAT_DELAY_MS;
             a->analog_at = now + ANALOG_DELAY_MS;
-            switch (p->id) {
-            case PAGE_HOME: page_home_input(a, dir); break;
-            case PAGE_LIBRARY: page_library_input(a, dir); break;
-            case PAGE_DETAIL: page_detail_input(a, dir); break;
-            case PAGE_PLAYER: page_player_input(a, dir); break;
-            case PAGE_SETTINGS: page_settings_input(a, dir); break;
-            case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
-            case PAGE_VPN: page_vpn_input(a, dir); break;
-            case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
-            case PAGE_CONNECT: page_connect_input(a, dir); break;
-            case PAGE_SEARCH: page_search_input(a, dir); break;
-            case PAGE_UPDATE: page_update_input(a, dir); break;
-            default: break;
-            }
+            dispatch_key(a, p, dir);
         } else if ((in->analog_x || in->analog_y) && p->id != PAGE_PLAYER) {
             if ((int32_t)(now - a->analog_at) >= 0) {
                 a->analog_at = now + ANALOG_RATE_MS;
-                switch (p->id) {
-                case PAGE_HOME: page_home_input(a, dir); break;
-                case PAGE_LIBRARY: page_library_input(a, dir); break;
-                case PAGE_DETAIL: page_detail_input(a, dir); break;
-                case PAGE_PLAYER: page_player_input(a, dir); break;
-                case PAGE_SETTINGS: page_settings_input(a, dir); break;
-                case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
-                case PAGE_VPN: page_vpn_input(a, dir); break;
-                case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
-                case PAGE_CONNECT: page_connect_input(a, dir); break;
-                case PAGE_SEARCH: page_search_input(a, dir); break;
-                case PAGE_UPDATE: page_update_input(a, dir); break;
-                default: break;
-                }
+                dispatch_key(a, p, dir);
             }
-        } else if (p->id != PAGE_PLAYER && (int32_t)(now - a->repeat_at) >= 0) {
-            a->repeat_at = now + REPEAT_RATE_MS;
-            switch (p->id) {
-            case PAGE_HOME: page_home_input(a, dir); break;
-            case PAGE_LIBRARY: page_library_input(a, dir); break;
-            case PAGE_DETAIL: page_detail_input(a, dir); break;
-            case PAGE_PLAYER: page_player_input(a, dir); break;
-            case PAGE_SETTINGS: page_settings_input(a, dir); break;
-            case PAGE_DIAGNOSTICS: page_diag_input(a, dir); break;
-            case PAGE_VPN: page_vpn_input(a, dir); break;
-            case PAGE_NOW_PLAYING: page_now_playing_input(a, dir); break;
-            case PAGE_CONNECT: page_connect_input(a, dir); break;
-            case PAGE_SEARCH: page_search_input(a, dir); break;
-            case PAGE_UPDATE: page_update_input(a, dir); break;
-            default: break;
-            }
+        } else if ((p->id != PAGE_PLAYER || a->video_osd) &&
+                   a->cfg.button_repeat_ms > 0 &&
+                   (int32_t)(now - a->repeat_at) >= 0) {
+            a->repeat_at = now + a->cfg.button_repeat_ms;
+            dispatch_key(a, p, dir);
         }
     } else {
         a->held_dir = -1;
@@ -146,19 +128,29 @@ void app_input(App *a, const PortInput *in)
             }
             continue;
         }
-        switch (p->id) {
-        case PAGE_HOME: page_home_input(a, k); break;
-        case PAGE_LIBRARY: page_library_input(a, k); break;
-        case PAGE_DETAIL: page_detail_input(a, k); break;
-        case PAGE_PLAYER: page_player_input(a, k); break;
-        case PAGE_SETTINGS: page_settings_input(a, k); break;
-        case PAGE_DIAGNOSTICS: page_diag_input(a, k); break;
-        case PAGE_VPN: page_vpn_input(a, k); break;
-        case PAGE_NOW_PLAYING: page_now_playing_input(a, k); break;
-        case PAGE_CONNECT: page_connect_input(a, k); break;
-        case PAGE_SEARCH: page_search_input(a, k); break;
-        case PAGE_UPDATE: page_update_input(a, k); break;
-        default: break;
+        dispatch_key(a, p, k);
+    }
+
+    /* The shoulders are navigation keys too.  The loop above handles their
+     * first press; repeat them while held outside the player, where a held
+     * seek has its own repeat. */
+    {
+        PfKey key = PFK_COUNT;
+        if (p->id != PAGE_PLAYER) {
+            if (in->held & PFK_BIT(PFK_L)) key = PFK_L;
+            else if (in->held & PFK_BIT(PFK_R)) key = PFK_R;
+        }
+        if (key != PFK_COUNT) {
+            if ((int)key != a->held_aux) {
+                a->held_aux = (int)key;
+                a->aux_repeat_at = now + REPEAT_DELAY_MS;
+            } else if (a->cfg.button_repeat_ms > 0 &&
+                       (int32_t)(now - a->aux_repeat_at) >= 0) {
+                a->aux_repeat_at = now + a->cfg.button_repeat_ms;
+                dispatch_key(a, p, key);
+            }
+        } else {
+            a->held_aux = -1;
         }
     }
 }

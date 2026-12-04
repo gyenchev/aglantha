@@ -71,6 +71,7 @@ PfResult app_init(App *a, const char *data_dir)
     int report_logs = 0;
     memset(a, 0, sizeof(*a));
     a->held_dir = -1;
+    a->held_aux = -1;
     pf_strlcpy(a->data_dir, data_dir && data_dir[0] ? data_dir : port_data_dir(),
                sizeof(a->data_dir));
     port_fs_mkdir(a->data_dir);
