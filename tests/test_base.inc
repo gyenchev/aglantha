@@ -2211,17 +2211,37 @@ static void test_avclock(void)
     CHECK_INT(pf_avclock_master_ms(&c, 1, 1200), 100);   /* pause: no drift */
     CHECK_INT(pf_avclock_master_ms(&c, 0, 1300), 200);
 
-    /* Audio frames advance the heard clock by whole output buffers, centred
-     * on the buffer so the error is at most half a frame. */
-    pf_avclock_audio_frame(&c);
-    CHECK_INT(pf_avclock_position_ms(&c), 500);
-    CHECK_INT(pf_avclock_master_ms(&c, 0, 9000), 500);
-    pf_avclock_audio_frame(&c);
+    /* Audio frames anchor the heard position; between them the clock is
+     * interpolated with wall time and clamped to the audio still queued. */
+    pf_avclock_audio_frame(&c, 1000, 1024);
+    CHECK_INT(pf_avclock_position_ms(&c), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1000), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1500), 500);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 9000), 1000);  /* queued block only */
+    pf_avclock_audio_frame(&c, 2000, 1024);
+    CHECK_INT(pf_avclock_position_ms(&c), 1000);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 2500), 1500);
+    pf_avclock_audio_end(&c, 2500);
     CHECK_INT(pf_avclock_position_ms(&c), 1500);
-    pf_avclock_audio_end(&c, 2000);
-    CHECK_INT(pf_avclock_position_ms(&c), 1500);
-    CHECK_INT(pf_avclock_master_ms(&c, 0, 2000), 1500);
-    CHECK_INT(pf_avclock_master_ms(&c, 0, 2500), 2000);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 2500), 1500);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 3000), 2000);
+
+    /* A queued tail moves the heard anchor back instead of running it
+     * forwards past the block. */
+    pf_avclock_init(&c, 1024, 1024);
+    pf_avclock_audio_frame(&c, 1000, 1024);
+    pf_avclock_audio_frame(&c, 2000, 2048);
+    CHECK_INT(pf_avclock_position_ms(&c), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 3000), 1000);
+
+    /* A failed rest-length query assumes the block just started; a skipped or
+     * undecodable frame reports the end of the block. */
+    pf_avclock_init(&c, 1000, 1000);
+    pf_avclock_audio_frame(&c, 500, -1);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 500), 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1500), 1000);
+    pf_avclock_audio_frame(&c, 1500, 0);
+    CHECK_INT(pf_avclock_master_ms(&c, 0, 1500), 2000);
 
     /* Seek target comparisons are signed, as the old inline checks were. */
     CHECK_INT(pf_avclock_seek_pending(0, 0), 0);

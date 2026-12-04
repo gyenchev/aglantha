@@ -323,7 +323,7 @@ static void audio_thread(void *arg)
         PfAudioStreamSample s;
         int16_t *pcm;
         uint32_t in_size;
-        int taken, rc;
+        int taken, rc, remaining;
 
         if (v->stop) break;
         while (v->paused && !v->stop) port_sleep_ms(20);
@@ -335,7 +335,7 @@ static void audio_thread(void *arg)
             if (taken < 0) break;
             /* A skipped frame still advances media time, so the picture
              * catches the same position when the fast-forward ends. */
-            pf_avclock_audio_frame(&v->clock);
+            pf_avclock_audio_frame(&v->clock, port_now_ms(), 0);
             if (pf_avclock_seek_reached((uint32_t)v->audio_seek_ms,
                                          v->astream->read_ms)) {
                 v->audio_seek_ms = 0;
@@ -384,7 +384,7 @@ static void audio_thread(void *arg)
                         (unsigned)g_aac_ctx[ACTX_ERR]);
                 pf_log_flush();
             }
-            pf_avclock_audio_frame(&v->clock);
+            pf_avclock_audio_frame(&v->clock, port_now_ms(), 0);
             continue;
         }
         sceKernelDcacheInvalidateRange(pcm, AUD_PCM_BYTES);
@@ -397,8 +397,16 @@ static void audio_thread(void *arg)
             sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, pcm);
         else
             sceAudioOutputBlocking(v->audio_ch, PSP_AUDIO_VOLUME_MAX, pcm);
+        /* OutputBlocking only queues the block; the unplayed sample count is
+         * what has actually reached the speaker. */
+        remaining = v->audio_ch >= 0 ? sceAudioGetChannelRestLength(v->audio_ch)
+                                     : -1;
+        if (remaining < 0 && v->audio_frames == 0) {
+            pf_logf("audio: rest length unavailable; clock uses the block duration");
+            pf_log_flush();
+        }
         v->audio_frames++;
-        pf_avclock_audio_frame(&v->clock);
+        pf_avclock_audio_frame(&v->clock, port_now_ms(), remaining);
     }
     /* The audio is done; let the picture tail continue from the last heard
      * position against wall time. */
