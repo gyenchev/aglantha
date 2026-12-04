@@ -24,9 +24,9 @@ before modifying files.
   stale mention is left behind.
 - The latest release is the highest `v*` semver tag. If no tag exists, start
   from `v0.1.0`.
-- The release workflow bumps the version; daily runs use a minor bump, and a
-  manual dispatch defaults to minor but can select patch. Do not bump it by
-  hand.
+- The release workflow bumps the version: every merge to `main` is a patch
+  bump, the daily run is a minor bump, and a manual dispatch defaults to patch
+  but can select minor. Do not bump it by hand.
 
 ## PR and patch release workflow
 
@@ -82,18 +82,20 @@ otherwise.
 ## Publishing a release
 
 Releases go through the single GitHub Actions workflow
-`.github/workflows/release.yml`. It runs daily at 04:00 UTC for a minor bump
-and can be started on demand:
+`.github/workflows/release.yml`. It publishes a patch release for every merge
+to `main`, and a minor release once a day at 04:00 UTC when `main` has new
+commits since the previous minor. It can also be started on demand:
 
 ```sh
-gh workflow run release.yml                    # minor, the default
-gh workflow run release.yml -f bump=patch      # patch
-gh workflow run release.yml -f dry_run=true    # build/test only
+gh workflow run release.yml                       # patch, the default
+gh workflow run release.yml -f bump=minor         # force a minor bump
+gh workflow run release.yml -f dry_run=true       # build/test only
 ```
 
-If there are no commits since the latest release, the workflow exits without
-doing anything. It reads the current version from `base/base.h`, uses the
-latest `v*` release tag to select the commit range, and uses
+A patch run exits when `main`'s tip already carries the latest release tag. A
+minor run exits when no non-release commits landed since the previous minor
+tag. It reads the current version from `base/base.h`, uses the previous tag
+(or the previous minor tag for a minor) as the changelog start, and uses
 `tools/set_version.sh` so every tracked version mention is updated.
 
 The workflow needs `contents: write` and `pull-requests: write` through the
@@ -106,7 +108,9 @@ create and approve pull requests* must stay enabled. It:
 - builds `EBOOT.PBP` and `aglantha-psp.zip`;
 - publishes the GitHub Release with the standard description structure:
   commit list since the previous tag, first-install steps, in-app updater and
-  manual update steps, and the custom-firmware note.
+  manual update steps, and the custom-firmware note;
+- after a minor release, deletes every patch release and its tag so only the
+  minor releases remain.
 
 Do not push version-bump commits or release tags by hand. A manual dispatch with
 `dry_run=true` builds and tests the artifacts without bumping, merging, or
