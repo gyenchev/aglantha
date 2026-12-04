@@ -106,6 +106,7 @@ typedef struct ItemDetail {
     char container[24];
     int  bitrate;
     int  width, height;
+    int  default_audio_index;
     int  track_count;
     Track tracks[PF_TRACK_MAX];
     int  chapter_count;

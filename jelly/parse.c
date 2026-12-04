@@ -227,6 +227,10 @@ int jelly_parse_detail(const PfJson *root, ItemDetail *out)
     pf_strlcpy(out->container, pf_json_str(pf_json_get(source, "Container"), ""),
                sizeof(out->container));
     out->bitrate = (int)pf_json_int(pf_json_get(source, "Bitrate"), 0);
+    /* Jellyfin resolves this from the user's audio language preference; the
+     * detail page uses it to show the track playback will start. */
+    out->default_audio_index =
+        (int)pf_json_int(pf_json_get(source, "DefaultAudioStreamIndex"), -1);
     streams = pf_json_get(source, "MediaStreams");
     for (i = 0; i < pf_json_count(streams); i++) {
         const PfJson *st = pf_json_at(streams, i);

@@ -11,10 +11,13 @@
 /* The detail page's track menu indexes its own track table; Jellyfin wants
  * the MediaStream Index.  Off means -1, which is also what stops the server
  * from burning its default subtitle track into the picture; -2 asks the
- * server to apply the user's own preference. */
+ * server to apply the user's own preference.  For audio with no language
+ * match, the server's DefaultAudioStreamIndex is the track it would pick, so
+ * sending it keeps the detail page, the player deck and playback in sync. */
 static int app_track_stream(const ItemDetail *d, int type, const char *lang)
 {
     int index = item_track_media_index(d, type, lang);
+    if (index < 0 && type == 0) index = d->default_audio_index;
     return index >= 0 ? index : -2;
 }
 

@@ -782,16 +782,15 @@ static void test_app(void)
     app_tap(&app, PFK_DOWN);
     CHECK_INT(app_page(&app)->detail_focus, 1);   /* Audio */
 
-    /* Audio button opens a track popup; choose the second track. */
+    /* Audio button opens a track popup with the server-selected track in
+     * focus; confirming it keeps that track. */
     app_tap(&app, PFK_CROSS);
     CHECK_INT(app_page(&app)->menu, 1);
-    CHECK_INT(app_page(&app)->menu_focus, 0);
-    app_tap(&app, PFK_DOWN);
     CHECK_INT(app_page(&app)->menu_focus, 1);
     app_tap(&app, PFK_CROSS);
     CHECK_INT(app_page(&app)->menu, 0);
     CHECK(app.detail.track_count >= 2);
-    CHECK(strcmp(app.cfg.audio_lang, "eng") != 0);
+    CHECK_STR(app.cfg.audio_lang, "jpn");
 
     /* Subtitles button opens its own popup including an Off entry. */
     app_tap(&app, PFK_RIGHT);

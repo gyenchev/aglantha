@@ -304,9 +304,17 @@ int item_track_media_index(const ItemDetail *d, int type, const char *lang)
 
 int detail_audio_index(const ItemDetail *d, const char *lang)
 {
-    int pos;
+    int pos, i;
     if (!d) return -1;
     pos = item_track_by_language(d, 0, lang);
+    if (pos < 0 && d->default_audio_index >= 0) {
+        for (i = 0; i < d->track_count; i++)
+            if (d->tracks[i].type == 0 &&
+                d->tracks[i].index == d->default_audio_index) {
+                pos = i;
+                break;
+            }
+    }
     return pos >= 0 ? pos : item_track_first(d, 0);
 }
 

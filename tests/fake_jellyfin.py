@@ -344,6 +344,7 @@ def item_json(item_id, detail=False):
         ]
         base["MediaSources"] = [{
             "Id": item_id, "Container": "mkv", "Bitrate": 8120000,
+            "DefaultAudioStreamIndex": 2,
             "MediaStreams": streams,
         }]
         base["Container"] = "mkv"
