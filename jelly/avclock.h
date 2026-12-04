@@ -15,7 +15,9 @@
 
 typedef struct PfAvClock {
     volatile int      audio_clock;   /* audio is the reference right now */
-    volatile uint32_t audio_ms;      /* media time of the heard audio ring */
+    volatile uint32_t audio_ms;      /* heard media time when audio_wall_ms was read */
+    volatile uint32_t audio_wall_ms; /* wall time audio_ms belongs to */
+    volatile uint32_t audio_remaining_ms; /* audio still unplayed after audio_ms */
     uint64_t          audio_played;  /* PCM samples submitted to the mixer */
     uint32_t          wall_ms;       /* fallback media time */
     uint32_t          wall_last;     /* last wall-clock reading (0 = unset) */
@@ -37,8 +39,13 @@ void pf_avclock_init(PfAvClock *c, int rate, int frame_samples);
 /* Marks "now" as the wall-clock baseline without changing media time. */
 void pf_avclock_anchor(PfAvClock *c, uint32_t now_ms);
 
-/* Advances media time by one decoded/failed AAC frame. */
-void pf_avclock_audio_frame(PfAvClock *c);
+/* Advances media time by one audio frame and anchors the heard position.
+ * `now_ms` is the wall clock and `remaining_samples` the unplayed output still
+ * on the channel (sceAudioGetChannelRestLength).  Pass 0 when the frame was
+ * skipped or could not be decoded; a negative value means the query failed and
+ * the whole block is assumed unplayed. */
+void pf_avclock_audio_frame(PfAvClock *c, uint32_t now_ms,
+                            int remaining_samples);
 /* The audio thread finished: continue the tail on wall time from the last
  * heard position. */
 void pf_avclock_audio_end(PfAvClock *c, uint32_t now_ms);
