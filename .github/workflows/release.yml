@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
@@ -11,7 +13,7 @@ on:
         options:
           - minor
           - patch
-        default: minor
+        default: patch
       dry_run:
         description: Build only, do not bump the version or publish
         type: boolean
@@ -48,20 +50,65 @@ jobs:
 
       - name: Look for changes
         id: check
+        env:
+          BUMP: ${{ inputs.bump }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -eu
-          api="https://api.github.com/repos/$REPO"
-          tag=""
-          if last=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$api/releases/latest"); then
-            tag=$(printf '%s' "$last" | jq -r '.tag_name // empty')
+          # A queued run must release whatever main is now, not its event commit.
+          git fetch origin main
+          git reset --hard origin/main
+          sha=$(git rev-parse HEAD)
+
+          old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
+          major=${old%%.*}
+          rest=${old#*.}
+          minor=${rest%%.*}
+          patch=${rest#*.}
+          patch=${patch%%.*}
+
+          if [ "$EVENT" = schedule ]; then
+            mode=minor
+          else
+            mode=${BUMP:-patch}
           fi
-          if [ -n "$tag" ] && [ "$(git rev-list -n1 "$tag")" = "$(git rev-parse HEAD)" ]; then
-            echo "nothing new since $tag"
+
+          latest=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          if [ "$mode" = minor ]; then
+            # Previous minor release: the newest vX.Y.0 tag.
+            since=$(git tag --list 'v*' --sort=-v:refname |
+              grep -E '^v[0-9]+\.[0-9]+\.0$' | head -n 1 || true)
+            new="$major.$((minor + 1)).0"
+            if [ -n "$since" ]; then
+              count=$(git log --pretty='%s' "$since..$sha" |
+                grep -vc '^release: v' || true)
+            else
+              count=$(git log --pretty='%s' "$sha" |
+                grep -vc '^release: v' || true)
+            fi
+          else
+            since=$latest
+            new="$major.$minor.$((patch + 1))"
+            if [ -n "$latest" ] &&
+               [ "$(git rev-list -n 1 "$latest")" = "$sha" ]; then
+              count=0
+            else
+              count=1
+            fi
+          fi
+
+          if [ "$count" -eq 0 ]; then
+            echo "nothing to release"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          echo "releasing $old -> $new ($mode)"
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "last=$tag" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "since=$since" >> "$GITHUB_OUTPUT"
 
       - name: Run the host tests
         if: steps.check.outputs.changed == 'true'
@@ -69,24 +116,10 @@ jobs:
 
       - name: Bump the version
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
-        id: version
-        env:
-          BUMP: ${{ inputs.bump }}
         run: |
           set -eu
-          old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
-          major=${old%%.*}
-          rest=${old#*.}
-          minor=${rest%%.*}
-          patch=${rest#*.}
-          patch=${patch%%.*}
-          case "${BUMP:-minor}" in
-            patch) new="$major.$minor.$((patch + 1))" ;;
-            *) new="$major.$((minor + 1)).0" ;;
-          esac
-          tools/set_version.sh "$old" "$new"
-          echo "old=$old" >> "$GITHUB_OUTPUT"
-          echo "new=$new" >> "$GITHUB_OUTPUT"
+          tools/set_version.sh "${{ steps.check.outputs.old }}" \
+            "${{ steps.check.outputs.new }}"
 
       - name: Build the EBOOT and font zip
         run: |
@@ -101,7 +134,7 @@ jobs:
         id: pr
         run: |
           set -eu
-          new="${{ steps.version.outputs.new }}"
+          new="${{ steps.check.outputs.new }}"
           branch="release/v$new"
           git checkout -b "$branch"
           git add -A
@@ -115,9 +148,13 @@ jobs:
           num=$(printf '%s' "$pr" | jq -r '.number')
           echo "opened PR #$num"
           i=0
-          until curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "$api/pulls/$num/merge" -d '{"merge_method":"squash"}' >/dev/null 2>&1; do
+          merge=""
+          while :; do
+            if merge=$(curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$api/pulls/$num/merge" -d '{"merge_method":"squash"}'); then
+              break
+            fi
             i=$((i + 1))
             if [ "$i" -ge 20 ]; then
               echo "could not merge PR #$num" >&2
@@ -125,30 +162,40 @@ jobs:
             fi
             sleep 6
           done
-          echo "merged PR #$num"
+          sha=$(printf '%s' "$merge" | jq -r '.sha // empty')
+          [ -n "$sha" ] || { echo "merge returned no commit" >&2; exit 1; }
+          echo "merged PR #$num as $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "$api/git/refs/heads/$branch" >/dev/null 2>&1 || true
 
       - name: Tag and publish
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
+        env:
+          NEW: ${{ steps.check.outputs.new }}
+          SINCE: ${{ steps.check.outputs.since }}
+          SHA: ${{ steps.pr.outputs.sha }}
         run: |
           set -eu
-          new="${{ steps.version.outputs.new }}"
           api="https://api.github.com/repos/$REPO"
+          # Tag the squash commit we just merged, even if main moved on since.
           git fetch origin main
-          sha=$(git rev-parse origin/main)
-          git tag "v$new" "$sha"
-          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "refs/tags/v$new"
+          git cat-file -e "$SHA^{commit}"
+          git tag "v$NEW" "$SHA"
+          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" \
+            "refs/tags/v$NEW"
 
-          last="${{ steps.check.outputs.last }}"
-          if [ -n "$last" ]; then
-            changes=$(git log --pretty='- %h %s' "$last..$sha")
+          # The release-commit filter keeps the patch releases out of the notes.
+          if [ -n "$SINCE" ]; then
+            changes=$(git log --pretty='- %h %s' "$SINCE..$SHA")
           else
-            changes=$(git log --pretty='- %h %s' "$sha")
+            changes=$(git log --pretty='- %h %s' "$SHA")
           fi
+          changes=$(printf '%s\n' "$changes" |
+            grep -Ev '^- [0-9a-f]+ release: v' || true)
           {
-            echo "Automated release of \`main\` at \`$(printf '%s' "$sha" | cut -c1-12)\`."
+            echo "Automated release of \`main\` at \`$(printf '%s' "$SHA" | cut -c1-12)\`."
             echo
             echo "## Changes"
             echo
@@ -176,7 +223,7 @@ jobs:
             echo "Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). Unofficial homebrew, not affiliated with Jellyfin or Sony."
           } > release.md
 
-          payload=$(jq -n --arg tag "v$new" --arg name "Aglantha $new" \
+          payload=$(jq -n --arg tag "v$NEW" --arg name "Aglantha $NEW" \
             --rawfile body release.md \
             '{tag_name:$tag,name:$name,body:$body,draft:false,prerelease:false}')
           rel=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
@@ -190,4 +237,35 @@ jobs:
             -H "Content-Type: application/zip" \
             --data-binary @build/aglantha-psp.zip \
             "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=aglantha-psp.zip" >/dev/null
-          echo "published v$new"
+          echo "published v$NEW"
+
+      - name: Remove the patch releases
+        if: >-
+          steps.check.outputs.changed == 'true' &&
+          steps.check.outputs.mode == 'minor' &&
+          inputs.dry_run != true
+        run: |
+          set -eu
+          api="https://api.github.com/repos/$REPO"
+          # shortcut: one page is enough because patch releases are removed daily.
+          releases=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+            "$api/releases?per_page=100")
+          printf '%s' "$releases" |
+            jq -r '.[]
+              | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+              | select((.tag_name | split(".")[2] | tonumber) > 0)
+              | "\(.id) \(.tag_name)"' |
+            while read -r id tag; do
+              [ -n "$id" ] || continue
+              if curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
+                  -H "Accept: application/vnd.github+json" \
+                  "$api/releases/$id" >/dev/null; then
+                echo "removed release $tag"
+              else
+                echo "warning: could not remove release $tag" >&2
+              fi
+              curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$api/git/refs/tags/$tag" >/dev/null 2>&1 ||
+                echo "warning: could not remove tag $tag" >&2
+            done

@@ -317,16 +317,23 @@ revoke or delete the device in Jellyfin's dashboard when done.
 
 ## Releases (GitHub Actions)
 
-`.github/workflows/release.yml` runs once a day at 06:00 EET (04:00 UTC; GitHub
-cron has no DST, so it lands at 07:00 EEST in summer) for a **minor** bump
-(`X.Y.Z` -> `X.(Y+1).0`). It can also be started on demand with
-`gh workflow run release.yml`; the manual `bump` input defaults to minor and can
-be set to `patch` for a patch release (`X.Y.Z` -> `X.Y.(Z+1)`). A manual dispatch
+`.github/workflows/release.yml` releases on two triggers:
+
+- **every merge to `main`** publishes a patch release (`X.Y.Z` -> `X.Y.(Z+1)`);
+- **once a day at 06:00 EET** (04:00 UTC; GitHub cron has no DST, so it lands at
+  07:00 EEST in summer) it publishes a minor release (`X.Y.Z` -> `X.(Y+1).0`)
+  when `main` gained non-release commits since the previous minor tag.
+
+It can also be started on demand with `gh workflow run release.yml`; the manual
+`bump` input defaults to `patch` and can be set to `minor`. A manual dispatch
 with `dry_run=true` builds and tests without bumping, merging, or publishing.
 
 - checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
-  runner,
-- skips when the newest release already points at `main`'s commit,
+  runner, then resets to the current `origin/main` so a queued run bumps from
+  the latest state,
+- skips when there is nothing to release: a patch run whose `main` tip already
+  carries the latest tag, or a minor run without commits since the previous
+  minor tag,
 - runs `make test`, bumps the version with `tools/set_version.sh`, which updates
   every tracked place the version appears (`base/base.h`, `docs/API.md`) and
   fails if a new one shows up,
@@ -334,10 +341,12 @@ with `dry_run=true` builds and tests without bumping, merging, or publishing.
   `$PSPDEV/bin` on `PATH` and the `zip` package),
 - opens a release PR, merges it (branch protection requires a PR, not a direct
   push), tags the merge commit `v<version>` and publishes a release whose notes
-  follow the standard structure: the commit list since the previous tag,
-  first-install steps, the in-app updater and manual update steps, and the
-  custom-firmware note,
-- attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`.
+  follow the standard structure: the commit list since the previous tag (for a
+  minor, every commit since the previous minor tag), first-install steps, the
+  in-app updater and manual update steps, and the custom-firmware note,
+- attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`,
+- after a minor release, deletes all patch releases and their tags, keeping the
+  release list to one entry per minor version.
 
 The job runs with the repository's `GITHUB_TOKEN`; the repository setting
 *Allow GitHub Actions to create and approve pull requests* is enabled for it.

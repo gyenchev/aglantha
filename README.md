@@ -89,9 +89,17 @@ when `AGLANTHA_RUN_INTEGRATION=1` is set.
 ## Releases
 
 [Releases](https://github.com/gyenchev/aglantha/releases) are produced by the
-daily GitHub Actions workflow: when `main` has new commits it bumps the minor
-version, builds `aglantha-psp.zip` (EBOOT plus `fonts/`) and `EBOOT.PBP`, tags
-the commit and publishes the release with both attached.
+GitHub Actions workflow:
+
+- every merge to `main` publishes a **patch** release (`X.Y.Z` -> `X.Y.(Z+1)`);
+- once a day at 04:00 UTC, if `main` gained commits since the previous minor, a
+  **minor** release (`X.Y.Z` -> `X.(Y+1).0`) is published whose changelog lists
+  every commit since that previous minor (the merge-to-patch commits are
+  filtered out), and the patch releases are deleted so the release list keeps
+  one entry per minor version.
+
+Each release builds `aglantha-psp.zip` (EBOOT plus `fonts/`) and `EBOOT.PBP`,
+tags the commit and attaches both.
 
 ## Documentation
 
