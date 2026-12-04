@@ -8,7 +8,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define PF_VERSION      "1.5.12"
+#define PF_VERSION      "1.5.13"
 #define PF_CLIENT_NAME  "Aglantha"
 
 typedef enum {
