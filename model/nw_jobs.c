@@ -56,7 +56,9 @@ void nw_job_home(NetWorker *w, NetJob *j)
 
 void nw_job_list(NetWorker *w, NetJob *j)
 {
-    ListData tmp;
+    /* 124 KB does not fit the worker stack next to the HTTP/VPN frames.
+     * Only this thread runs jobs, so one static scratch copy is safe. */
+    static ListData tmp;
     char err[API_ERR_MAX] = "";
     PfResult r = api_list(&w->api, j->parent, j->recursive, j->include,
                           j->search, j->start, j->limit, j->sort, j->filter,
@@ -447,7 +449,7 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
 
 void nw_job_music(NetWorker *w, NetJob *j)
 {
-    ListData tmp;
+    static ListData tmp;   /* worker-thread only; see nw_job_list() */
     char err[API_ERR_MAX] = "";
     PfResult r;
     if (j->op == 1)
@@ -569,7 +571,7 @@ void nw_job_theme(NetWorker *w, NetJob *j)
 
 void nw_job_playlist(NetWorker *w, NetJob *j)
 {
-    ListData list;
+    static ListData list;   /* worker-thread only; see nw_job_list() */
     char err[API_ERR_MAX] = "";
     char new_id[PF_ID_MAX] = "";
     PfResult r = PF_OK;

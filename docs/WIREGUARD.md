@@ -42,7 +42,10 @@ when the config sets one (otherwise an ephemeral port) and is kept until the
 Wi-Fi link changes or a hard UDP error occurs, like the official clients.
 Retries reuse the same socket and source port. A link transition is detected
 with an APCTL generation counter, so a short drop between two pump calls is
-not missed.
+not missed. Reopening the socket replaces the path, not the session: the live
+keypair keeps carrying traffic until the new handshake completes, so a
+momentary blip does not reset the status to handshaking or drop the UI back to
+a loading state.
 
 ## Handshake timestamps
 

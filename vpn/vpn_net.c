@@ -182,9 +182,9 @@ static void vpn_inject(const uint8_t *packet, size_t len)
 }
 
 /* wg_reopen() closes the UDP socket, forgets the resolved endpoint and queues
- * a fresh handshake.  That is what the Retry button and an app restart do, so
- * using it here lets a tunnel recover from a stale socket instead of retrying
- * on it forever. */
+ * a fresh handshake, while the established session keeps running until the new
+ * one is ready.  That lets a tunnel recover from a stale socket or a link blip
+ * without dropping the picture and the status back to "handshaking". */
 static void vpn_reopen(void)
 {
     if (!g_wg) return;
