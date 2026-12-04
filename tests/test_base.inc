@@ -2412,7 +2412,7 @@ static void test_uimetrics(void)
     CHECK_INT(m->body_y, 26);
     CHECK_INT(m->body_h, 220);
     CHECK_INT(m->row_h, 24);
-    CHECK_INT(m->tab_h, 20);
+    CHECK_INT(m->tab_h, 24);
     CHECK_INT(m->toggle_h, 16);
     CHECK_INT(m->list_row_h, 24);
     CHECK_INT(m->card_w, 76);
@@ -2426,7 +2426,7 @@ static void test_uimetrics(void)
     CHECK_INT(ui_metrics_index(), 1);
     m = ui_metrics();
     CHECK_INT(m->row_h, 19);
-    CHECK_INT(m->tab_h, 17);
+    CHECK_INT(m->tab_h, 20);
     CHECK_INT(m->list_row_h, 20);
     CHECK_INT(m->card_w, 64);
     CHECK_INT(m->card_h, 96);
@@ -2438,7 +2438,7 @@ static void test_uimetrics(void)
     CHECK_INT(ui_metrics_index(), 2);
     m = ui_metrics();
     CHECK_INT(m->row_h, 17);
-    CHECK_INT(m->tab_h, 15);
+    CHECK_INT(m->tab_h, 18);
     CHECK_INT(m->list_row_h, 18);
     CHECK_INT(m->card_w, 52);
     CHECK_INT(m->card_h, 78);

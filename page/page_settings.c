@@ -917,6 +917,12 @@ static void settings_draw_tabs(App *a, int tab)
     int xs[TAB_COUNT], ws[TAB_COUNT];
     int i, x = UI_MARGIN;
     int tab_h = ui_metrics()->tab_h;
+    /* The pill has to fit the scaled line box, not a fixed inset: at the
+     * small scales tab_h - 4 is shorter than the text and the label hangs
+     * out of the bottom. */
+    int by = UI_HEADER_H + 1;
+    int bh = tab_h - 2;
+    int ty;
     int from = a->settings_tab_from;
     int pct = ui_ease(ui_anim_pct(a->settings_tab_at, 140));
     int px, pw;
@@ -929,14 +935,15 @@ static void settings_draw_tabs(App *a, int tab)
     }
     px = xs[from] + (xs[tab] - xs[from]) * pct / 100;
     pw = ws[from] + (ws[tab] - ws[from]) * pct / 100;
+    ty = by + (bh - text_line_height(1)) / 2;
     ui_gradient_v(0, UI_HEADER_H, PORT_SCREEN_W, tab_h, t->bg_alt,
                   ui_mix(t->bg_alt, t->bg, 1, 2));
-    ui_round_rect(px, UI_HEADER_H + 2, pw, tab_h - 4, 3, t->accent_dim);
-    ui_gradient_round(px + 1, UI_HEADER_H + 3, pw - 2, tab_h - 6, 2,
+    ui_round_rect(px, by, pw, bh, 3, t->accent_dim);
+    ui_gradient_round(px + 1, by + 1, pw - 2, bh - 2, 2,
                       ui_mix(t->panel_hi, 0xFFFF, 1, 8), t->panel);
-    port_rect(px + 5, UI_HEADER_H + tab_h - 3, pw - 10, 2, t->accent);
+    port_rect(px + 5, by + bh - 3, pw - 10, 2, t->accent);
     for (i = 0; i < TAB_COUNT; i++) {
-        text_draw(xs[i] + 11, UI_HEADER_H + 3, settings_tabs[i].name, 1,
+        text_draw(xs[i] + 11, ty, settings_tabs[i].name, 1,
                   i == tab ? t->text : t->text_dim);
     }
     port_rect(0, UI_HEADER_H + tab_h - 1, PORT_SCREEN_W, 1, t->panel);
