@@ -8,7 +8,11 @@
 #include <string.h>
 #include <stdio.h>
 
+/* The build overrides PF_VERSION with the newest v* tag (or the release
+ * version the workflow passes); this is the fallback without git. */
+#ifndef PF_VERSION
 #define PF_VERSION      "1.6.3"
+#endif
 #define PF_CLIENT_NAME  "Aglantha"
 
 typedef enum {
