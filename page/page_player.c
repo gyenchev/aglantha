@@ -1277,7 +1277,7 @@ static void draw_subtitles(App *a, const Theme *t)
 
     if (!a->subtitle_loaded || !a->sub_local_active)
         return;
-    if (a->video_seeking) return;
+    if (a->video_seek_pending || a->video_seeking) return;
     pos_ms = app_video_position_ticks(a) / 10000;
     text = pf_subtitle_active(&a->subtitle, pos_ms, a->cfg.sub_delay_ms);
     if (!text || !text[0]) return;
