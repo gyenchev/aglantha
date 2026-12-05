@@ -46,6 +46,9 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     out->pending = w->job_count;
     out->bw_running = w->bw_running;
     out->bw_progress = w->bw_progress;
+    out->preload_active = w->preload_active;
+    out->preload_done = w->preload_done;
+    out->preload_total = w->preload_total;
     out->cache_entries = 0;
     out->cache_hits = out->cache_misses = 0;
     out->cache_bytes = out->cache_max = 0;

@@ -21,7 +21,7 @@ wireguard.conf        optional WireGuard config (see WIREGUARD.md)
 aglantha.log            run history: kept while logging is enabled in
                         Settings or a report token is configured (64 KB cap)
 capture.flag          development aid: dump capture.ppm after ~900 frames
-cache/posters.pak     poster cache (one file, 4–128 MB, 2048 entries)
+cache/posters.pak     poster cache (one file, 4–512 MB)
 cache/playback.pak    SD read-ahead buffer and seek cache for the current film
 ```
 

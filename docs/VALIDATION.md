@@ -68,7 +68,8 @@ Marks are exercised against the fake server.
   UI, real artwork and Cyrillic text
 - memory at boot: free 11,707 KB, largest block 11,659 KB, heap 719 KB; after
   browsing: free 10,967 KB; after a film: 8,359–8,407 KB free, heap peak 5.5 MB
-- poster cache: one `cache/posters.pak`, index flushed after each put
+- poster cache: one `cache/posters.pak`, one file, 4–512 MB; index flushed
+  after each put, in batches during a poster preload
 - playback: H.264 picture and AAC audio together, seek, pause, resume position,
   subtitles on the server and local paths
 - WireGuard to the real server: handshake, lwIP TCP, Jellyfin HTTP, home rails;

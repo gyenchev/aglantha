@@ -727,7 +727,9 @@ class Handler(BaseHTTPRequestHandler):
                 # /Users/{userId}/Items endpoint does.
                 ids = list(ITEMS.keys())
             else:
-                ids = []
+                # No ParentId: every item, filtered by IncludeItemTypes.  The
+                # poster preload pages through this view.
+                ids = list(ITEMS.keys())
             if types:
                 allowed = set(t.strip() for t in types.split(",") if t.strip())
                 ids = [i for i in ids if ITEMS[i]["Type"] in allowed]

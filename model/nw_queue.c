@@ -17,9 +17,11 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
 {
     /* Progress reports are not urgent; start/stop reports and navigation
      * must not wait behind a screenful of poster downloads. */
-    int priority = job->kind != NJ_IMAGE && job->kind != NJ_PING;
+    int priority = job->kind != NJ_IMAGE && job->kind != NJ_PING &&
+                   job->kind != NJ_PRELOAD;
     nw_lock(w);
     if (w->job_count >= NW_JOB_MAX) {
+        if (job->kind == NJ_PRELOAD) w->preload_active = 0;
         nw_unlock(w);
         if (job->kind == NJ_IMAGE) {
             pf_logf("worker: queue full, failing image request %d", job->req);
@@ -28,6 +30,8 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
             /* Keepalives are disposable. */
         } else if (job->kind == NJ_BROWSE) {
             /* Memory-mode toggles are best effort; the next one retries. */
+        } else if (job->kind == NJ_PRELOAD) {
+            pf_logf("worker: queue full, poster preload stopped");
         } else {
             pf_logf("worker: queue full, dropping job %d", job->kind);
             nw_post_error(w, job->req, job->kind, "Network queue full");
@@ -473,6 +477,35 @@ void nw_request_clear_cache(NetWorker *w)
     if (!w) return;
     fill_base_job(&j, NJ_CLEAR_CACHE, 0);
     nw_enqueue(w, &j);
+}
+
+void nw_requeue_preload(NetWorker *w)
+{
+    NetJob j;
+    if (!w) return;
+    fill_base_job(&j, NJ_PRELOAD, 0);
+    nw_enqueue(w, &j);
+}
+
+void nw_preload_toggle(NetWorker *w)
+{
+    if (!w) return;
+    nw_lock(w);
+    if (w->preload_active) {
+        pf_atomic_store(&w->preload_abort, 1);
+        nw_unlock(w);
+        return;
+    }
+    w->preload_active = 1;
+    w->preload_done = 0;
+    w->preload_total = 0;
+    w->preload_start = 0;
+    w->preload_index = 0;
+    w->preload_page_valid = 0;
+    pf_atomic_store(&w->preload_abort, 0);
+    nw_unlock(w);
+    pf_logf("preload: requested");
+    nw_requeue_preload(w);
 }
 
 void nw_request_vpn(NetWorker *w)

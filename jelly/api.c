@@ -498,7 +498,7 @@ PfResult api_list(ApiCtx *ctx, const char *parent_id, int recursive,
     snprintf(api_path, sizeof(api_path), "/Users/%s/Items", ctx->session.user_id);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
     query_begin(&q, path, sizeof(path));
-    query_add(&q, "ParentId", parent_id ? parent_id : "");
+    if (parent_id && parent_id[0]) query_add(&q, "ParentId", parent_id);
     query_add(&q, "Recursive", recursive ? "true" : "false");
     if (include_types && *include_types)
         query_add(&q, "IncludeItemTypes", include_types);

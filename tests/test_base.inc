@@ -761,6 +761,7 @@ static void test_settings(void)
     s.logging = 1;
     s.home_nextup = 0;
     s.bitrate_kbps = 1500;
+    s.cache_mb = 512;
     s.video_buffer = PF_BUFFER_SD;
     s.video_cache_mb = 1024;
     s.button_repeat_ms = 150;
@@ -787,6 +788,8 @@ static void test_settings(void)
     CHECK_INT(t.logging, 1);
     CHECK_INT(t.home_nextup, 0);
     CHECK_INT(t.bitrate_kbps, 1500);
+    CHECK_INT(t.cache_mb, 512);
+    CHECK(settings_find_index(&settings_poster_caches, 512) >= 0);
     CHECK_INT(t.video_buffer, PF_BUFFER_SD);
     CHECK_INT(t.video_cache_mb, 1024);
     CHECK_INT(t.button_repeat_ms, 150);
@@ -1451,7 +1454,7 @@ static void test_cache(void)
         port_fs_remove(path);
         c = poster_cache_open(path, 2 * 1024 * 1024);
         CHECK(c != NULL);
-        for (n = 0; n < 37; n++) {
+        for (n = 0; n < 34; n++) {
             int x;
             for (x = 0; x < 128 * 192; x++) pix[x] = (uint16_t)(x + n * 13);
             poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
@@ -1466,7 +1469,7 @@ static void test_cache(void)
         pf_strlcpy(k + strlen(k), "last", sizeof(k) - strlen(k));
         CHECK_INT(poster_cache_put(c, k, pix, 128, 192), 1);
         poster_cache_stats(c, &entries, NULL, NULL, NULL, NULL);
-        CHECK_INT(entries, 38);
+        CHECK_INT(entries, 35);
         poster_cache_key(k, sizeof(k), "cmp", NULL, 0);
         snprintf(k + strlen(k), sizeof(k) - strlen(k), "10");
         CHECK_INT(poster_cache_get(c, k, out, 128, 192), 1);
@@ -1491,7 +1494,7 @@ static void test_cache(void)
         port_fs_remove(backup);
         fc = poster_cache_open(fail_path, 2 * 1024 * 1024);
         CHECK(fc != NULL);
-        for (n = 0; n < 37; n++) {
+        for (n = 0; n < 34; n++) {
             int x;
             for (x = 0; x < 128 * 192; x++) pix[x] = (uint16_t)(x + n * 13);
             poster_cache_key(k, sizeof(k), "fail", NULL, 0);

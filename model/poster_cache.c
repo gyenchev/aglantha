@@ -3,36 +3,46 @@
 #include "base/mem.h"
 #include "port/port.h"
 
-static const char CACHE_MAGIC[8] = { 'P', 'F', 'P', 'A', 'K', '2', 0, 0 };
+static const char CACHE_MAGIC[8] = { 'P', 'F', 'P', 'A', 'K', '3', 0, 0 };
+static const char CACHE_MAGIC_OLD[8] = { 'P', 'F', 'P', 'A', 'K', '2', 0, 0 };
 
 void poster_cache_key(char *buf, size_t cap, const char *id, const char *tag, int kind)
 {
     snprintf(buf, cap, "%s:%s:%c", id ? id : "", tag ? tag : "", kind ? 'b' : 'p');
 }
 
+static uint64_t key_hash(const char *key)
+{
+    uint64_t h = 1469598103934665603ULL;
+    while (key && *key) {
+        h ^= (unsigned char)*key++;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 static void entry_pack(uint8_t *p, const PfCacheEntry *e)
 {
     memset(p, 0, PF_CACHE_RECORD_SIZE);
-    memcpy(p, e->key, PF_CACHE_KEY_MAX);
-    pf_put_le16(p + PF_CACHE_KEY_MAX, e->w);
-    pf_put_le16(p + PF_CACHE_KEY_MAX + 2, e->h);
-    pf_put_le32(p + PF_CACHE_KEY_MAX + 4, e->off);
-    pf_put_le32(p + PF_CACHE_KEY_MAX + 8, e->size);
-    pf_put_le32(p + PF_CACHE_KEY_MAX + 12, e->crc);
-    pf_put_le32(p + PF_CACHE_KEY_MAX + 16, e->used);
+    pf_wr_le64(p, e->hash);
+    pf_wr_le32(p + 8, e->off);
+    pf_wr_le32(p + 12, e->size);
+    pf_wr_le32(p + 16, e->crc);
+    pf_wr_le32(p + 20, e->used);
+    pf_wr_le16(p + 24, e->w);
+    pf_wr_le16(p + 26, e->h);
 }
 
 static void entry_unpack(PfCacheEntry *e, const uint8_t *p)
 {
     memset(e, 0, sizeof(*e));
-    memcpy(e->key, p, PF_CACHE_KEY_MAX);
-    e->key[PF_CACHE_KEY_MAX - 1] = 0;
-    e->w = pf_get_le16(p + PF_CACHE_KEY_MAX);
-    e->h = pf_get_le16(p + PF_CACHE_KEY_MAX + 2);
-    e->off = pf_get_le32(p + PF_CACHE_KEY_MAX + 4);
-    e->size = pf_get_le32(p + PF_CACHE_KEY_MAX + 8);
-    e->crc = pf_get_le32(p + PF_CACHE_KEY_MAX + 12);
-    e->used = pf_get_le32(p + PF_CACHE_KEY_MAX + 16);
+    e->hash = pf_rd_le64(p);
+    e->off = pf_rd_le32(p + 8);
+    e->size = pf_rd_le32(p + 12);
+    e->crc = pf_rd_le32(p + 16);
+    e->used = pf_rd_le32(p + 20);
+    e->w = pf_rd_le16(p + 24);
+    e->h = pf_rd_le16(p + 26);
 }
 
 static void write_header(PosterCache *c)
@@ -40,7 +50,7 @@ static void write_header(PosterCache *c)
     uint8_t *p = c->ibuf;
     memset(p, 0, PF_CACHE_HEADER_SIZE);
     memcpy(p, CACHE_MAGIC, 8);
-    pf_put_le32(p + 8, 2);
+    pf_put_le32(p + 8, 3);
     pf_put_le32(p + 12, (uint32_t)c->count);
     pf_put_le32(p + 16, PF_CACHE_DATA_START);
     pf_put_le32(p + 20, c->write_pos);
@@ -153,12 +163,21 @@ PosterCache *poster_cache_open(const char *path, uint32_t max_bytes)
     if (stat_result != PF_OK || is_dir) return disable_cache(c);
     c->fd = port_fs_open(path, PORT_OPEN_READ | PORT_OPEN_WRITE, 0644);
     if (c->fd < 0) return disable_cache(c);
-    if (port_fs_read(c->fd, hdr, sizeof(hdr)) != (int)sizeof(hdr) ||
-        memcmp(hdr, CACHE_MAGIC, 8) != 0 || pf_get_le32(hdr + 8) != 2 ||
-        pf_get_le32(hdr + 16) != PF_CACHE_DATA_START ||
-        size < PF_CACHE_DATA_START) {
+    if (port_fs_read(c->fd, hdr, sizeof(hdr)) != (int)sizeof(hdr))
+        return disable_cache(c);
+    if (memcmp(hdr, CACHE_MAGIC, 8) != 0 || pf_get_le32(hdr + 8) != 3 ||
+        pf_get_le32(hdr + 16) != PF_CACHE_DATA_START) {
+        /* The index layout changed in v3.  An older pack is rebuilt; anything
+         * else is preserved for diagnosis until the user clears it. */
+        if (memcmp(hdr, CACHE_MAGIC_OLD, 8) == 0 && pf_get_le32(hdr + 8) == 2) {
+            port_fs_close(c->fd);
+            c->fd = -1;
+            if (!create_empty(c)) return disable_cache(c);
+            return c;
+        }
         return disable_cache(c);
     }
+    if (size < PF_CACHE_DATA_START) return disable_cache(c);
     c->count = (int)pf_get_le32(hdr + 12);
     c->write_pos = pf_get_le32(hdr + 20);
     if (c->count < 0 || c->count > PF_CACHE_INDEX_MAX ||
@@ -166,14 +185,20 @@ PosterCache *poster_cache_open(const char *path, uint32_t max_bytes)
         return disable_cache(c);
     }
     if (c->write_pos > c->max_bytes) c->max_bytes = c->write_pos;
-    {
+    if (c->count > 0) {
+        uint32_t n = (uint32_t)c->count * PF_CACHE_RECORD_SIZE;
+        uint32_t done = 0;
         int i;
-        uint8_t rec[PF_CACHE_RECORD_SIZE];
-        for (i = 0; i < c->count; i++) {
-            if (port_fs_read(c->fd, rec, sizeof(rec)) != (int)sizeof(rec)) {
+        while (done < n) {
+            uint32_t left = n - done;
+            int chunk = (int)(left > 256u * 1024u ? 256u * 1024u : left);
+            if (port_fs_read(c->fd, c->ibuf + done, chunk) != chunk)
                 return disable_cache(c);
-            }
-            entry_unpack(&c->entries[i], rec);
+            done += (uint32_t)chunk;
+        }
+        for (i = 0; i < c->count; i++) {
+            entry_unpack(&c->entries[i],
+                         c->ibuf + (uint32_t)i * PF_CACHE_RECORD_SIZE);
             if (c->entries[i].off < PF_CACHE_DATA_START ||
                 c->entries[i].off > c->write_pos ||
                 c->entries[i].size > c->write_pos - c->entries[i].off) {
@@ -201,11 +226,11 @@ void poster_cache_close(PosterCache *c)
     pf_mem_free(c);
 }
 
-static int find_entry(PosterCache *c, const char *key)
+static int find_entry(PosterCache *c, uint64_t hash)
 {
     int i;
     for (i = 0; i < c->count; i++)
-        if (!strcmp(c->entries[i].key, key)) return i;
+        if (c->entries[i].hash == hash) return i;
     return -1;
 }
 
@@ -214,7 +239,7 @@ int poster_cache_get(PosterCache *c, const char *key, void *pixels, int w, int h
     int idx;
     PfCacheEntry *e;
     if (!c || c->fd < 0 || !key || !pixels) return 0;
-    idx = find_entry(c, key);
+    idx = find_entry(c, key_hash(key));
     if (idx < 0) { c->misses++; return 0; }
     e = &c->entries[idx];
     if (e->w != w || e->h != h || e->size != (uint32_t)(w * h * 2)) {
@@ -295,7 +320,7 @@ static int compact(PosterCache *c)
     /* Build a candidate index without changing the live cache. */
     memset(c->ibuf, 0, PF_CACHE_DATA_START);
     memcpy(c->ibuf, CACHE_MAGIC, 8);
-    pf_put_le32(c->ibuf + 8, 2);
+    pf_put_le32(c->ibuf + 8, 3);
     pf_put_le32(c->ibuf + 12, count);
     pf_put_le32(c->ibuf + 16, PF_CACHE_DATA_START);
     pf_put_le32(c->ibuf + 20, new_write);
@@ -361,13 +386,15 @@ static int compact(PosterCache *c)
 int poster_cache_put(PosterCache *c, const char *key, const void *pixels, int w, int h)
 {
     uint32_t size = (uint32_t)(w * h * 2);
+    uint64_t hash;
     uint32_t crc;
     int idx;
     PfCacheEntry e;
     if (!c || c->fd < 0 || !key || !pixels || w <= 0 || h <= 0) return 0;
     if (size > 1024u * 1024u) return 0;
+    hash = key_hash(key);
     crc = pf_crc32(0, pixels, size);
-    idx = find_entry(c, key);
+    idx = find_entry(c, hash);
     if (idx >= 0 && c->entries[idx].crc == crc && c->entries[idx].size == size) {
         /* Same bytes: refresh the in-memory LRU stamp without a rewrite. */
         c->entries[idx].used = port_now_ms();
@@ -380,7 +407,7 @@ int poster_cache_put(PosterCache *c, const char *key, const void *pixels, int w,
                         c->write_pos + size <= c->max_bytes &&
                         c->count < PF_CACHE_INDEX_MAX;
         if (!have_room) return 0;
-        idx = find_entry(c, key);
+        idx = find_entry(c, hash);
     }
     if (port_fs_seek(c->fd, c->write_pos, 0) != (int64_t)c->write_pos ||
         port_fs_write(c->fd, pixels, (int)size) != (int)size) {
@@ -388,7 +415,7 @@ int poster_cache_put(PosterCache *c, const char *key, const void *pixels, int w,
         return 0;
     }
     memset(&e, 0, sizeof(e));
-    pf_strlcpy(e.key, key, sizeof(e.key));
+    e.hash = hash;
     e.w = (uint16_t)w;
     e.h = (uint16_t)h;
     e.off = c->write_pos;

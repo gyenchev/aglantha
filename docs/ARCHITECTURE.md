@@ -292,10 +292,13 @@ They are decoded, scaled to exactly that size and stored as 16-bit RGB565
 On the PSP, GU_PSM_5650 stores BGR565, handled by `port_image_rgb565`.
 
 Decoded thumbnails and backdrops live in `cache/posters.pak`, a single
-append-only file keyed by id + tag + kind with CRC checking and LRU compaction.
-The index holds up to 2048 entries and the cache setting selects 4–128 MB
-(default 32 MB), so browsing a large library does not re-download unchanged
-artwork. The texture slots are only the display window into that store.
+append-only file keyed by a 64-bit hash of id + tag + kind with CRC checking
+and compaction. The index holds up to 11264 entries (a 512 MB pack of posters)
+and the cache setting selects 4–512 MB (default 32 MB), so browsing a large
+library does not re-download unchanged artwork. **Settings → System → Preload
+posters** pages through every library and fills the pack in small batches, so
+browsing stays responsive while it runs. The texture slots are only the display
+window into that store.
 
 ## Memory
 

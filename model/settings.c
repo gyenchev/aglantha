@@ -21,7 +21,7 @@ const SettingsOptions settings_bitrates = {
 static const SettingsOption poster_cache_items[] = {
     { 4, "4 MB" },     { 8, "8 MB" },     { 16, "16 MB" },
     { 24, "24 MB" },   { 32, "32 MB" },   { 64, "64 MB" },
-    { 128, "128 MB" }
+    { 128, "128 MB" }, { 256, "256 MB" }, { 512, "512 MB" }
 };
 const SettingsOptions settings_poster_caches = {
     poster_cache_items, (int)PF_ARRAY_LEN(poster_cache_items)

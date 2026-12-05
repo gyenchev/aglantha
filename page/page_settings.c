@@ -48,6 +48,7 @@ enum {
     SR_CPU,
     SR_LOGGING,
     SR_CACHE,
+    SR_PRELOAD,
     SR_CLEAR_CACHE,
     SR_UPDATE,
     SR_DIAG,
@@ -81,7 +82,7 @@ static const int tab_playback_rows[] = {
 };
 static const int tab_system_rows[] = {
     SR_THEME, SR_UI_SIZE, SR_BUTTON_REPEAT, SR_FONT, SR_CPU, SR_LOGGING,
-    SR_CACHE, SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
+    SR_CACHE, SR_PRELOAD, SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
 };
 
 typedef struct SettingsTab {
@@ -563,6 +564,22 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         snprintf(value, vcap, "%s (restart)",
                  option_label(&settings_poster_caches, a->cfg.cache_mb));
         break;
+    case SR_PRELOAD:
+        pf_strlcpy(label, "Preload posters", lcap);
+        if (st.preload_active) {
+            if (st.preload_total > 0)
+                snprintf(value, vcap, "%d / %d", st.preload_done,
+                         st.preload_total);
+            else pf_strlcpy(value, "Starting...", vcap);
+        } else if (st.preload_total > 0 && st.preload_done >= st.preload_total) {
+            snprintf(value, vcap, "Done · %d", st.preload_done);
+        } else if (st.preload_total > 0) {
+            snprintf(value, vcap, "Stopped · %d / %d", st.preload_done,
+                     st.preload_total);
+        } else {
+            pf_strlcpy(value, UI_BTN_CROSS, vcap);
+        }
+        break;
     case SR_CLEAR_CACHE:
         pf_strlcpy(label, "Clear poster cache", lcap);
         pf_strlcpy(value, UI_BTN_CROSS, vcap);
@@ -769,6 +786,17 @@ static void settings_activate(App *a, int row)
             app_start_bandwidth(a);
         }
         break;
+    case SR_PRELOAD: {
+        NwStats st;
+        if (!a->worker) break;
+        memset(&st, 0, sizeof(st));
+        nw_get_stats(a->worker, &st);
+        nw_preload_toggle(a->worker);
+        app_toast(a, st.preload_active
+                        ? "Poster preload stopped"
+                        : "Preloading posters; press Cross again to stop", 0);
+        break;
+    }
     case SR_CLEAR_CACHE:
         if (a->worker) nw_request_clear_cache(a->worker);
         app_toast(a, "Clearing poster cache", 0);

@@ -6,14 +6,16 @@
 
 #include "base/base.h"
 
-#define PF_CACHE_INDEX_MAX 2048
+#define PF_CACHE_INDEX_MAX 11264   /* a 512 MB pack of 128x192 posters */
 #define PF_CACHE_KEY_MAX 72
-#define PF_CACHE_RECORD_SIZE 96
+#define PF_CACHE_RECORD_SIZE 32
 #define PF_CACHE_HEADER_SIZE 32
 #define PF_CACHE_DATA_START (PF_CACHE_HEADER_SIZE + PF_CACHE_INDEX_MAX * PF_CACHE_RECORD_SIZE)
 
+/* The index stores a hash, not the text key: 11k full keys would not fit the
+ * 6 MB heap.  64-bit FNV over "id:tag:kind" makes a collision negligible. */
 typedef struct PfCacheEntry {
-    char     key[PF_CACHE_KEY_MAX];
+    uint64_t hash;
     uint32_t off;
     uint32_t size;
     uint32_t crc;
