@@ -413,7 +413,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         return PF_E_MEM;
     }
 
-    fd = pf_net_connect(conn->host, conn->port, (int)connect_ms, err, errcap);
+    fd = pf_net_connect(conn->host, conn->port, (int)connect_ms,
+                        !conn->no_vpn && pf_net_is_vpn(), err, errcap);
     if (fd < 0) return (PfResult)fd;
 
     hio.fd = fd;

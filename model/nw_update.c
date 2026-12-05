@@ -33,6 +33,9 @@ PfResult nw_resolve_url(const char *url, char *path, size_t pathcap,
     }
     pf_strlcpy(path, conn->base_path[0] ? conn->base_path : "/", pathcap);
     conn->base_path[0] = 0;
+    /* GitHub is public; keep update checks, downloads and reports off the
+     * tunnel so they work while the VPN is down or still connecting. */
+    conn->no_vpn = 1;
     return PF_OK;
 }
 

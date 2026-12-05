@@ -15,6 +15,7 @@ typedef struct PfConnConfig {
     char password[160];
     char server_name[96];
     char device_name[64];
+    int  no_vpn;             /* public internet host; never use the tunnel */
 } PfConnConfig;
 
 void     pf_conn_defaults(PfConnConfig *c);

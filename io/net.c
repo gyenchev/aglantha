@@ -47,10 +47,10 @@ int pf_net_is_vpn(void)
     return g_vpn;
 }
 
-int pf_net_connect(const char *host, int port, int timeout_ms,
+int pf_net_connect(const char *host, int port, int timeout_ms, int vpn,
                    char *err, size_t errcap)
 {
-    if (g_vpn) {
+    if (vpn) {
         int fd;
         pf_net_vpn_lock();
         fd = vpn_tcp_connect(host, port, timeout_ms, err, errcap);
