@@ -130,9 +130,18 @@ void nw_cache_stats(NetWorker *w, int *entries, uint32_t *bytes,
     port_mutex_unlock(w->cache_lock);
 }
 
+/* GitHub is public internet: these jobs must run with the VPN down instead of
+ * failing closed behind nw_vpn_sync(). */
+static int job_is_public_internet(int kind)
+{
+    return kind == NJ_UPDATE_LIST || kind == NJ_UPDATE_DOWNLOAD ||
+           kind == NJ_ISSUE;
+}
+
 static void process(NetWorker *w, NetJob *j, int lane)
 {
-    if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE) {
+    if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE &&
+        !job_is_public_internet(j->kind)) {
         char verr[160] = "";
         if (nw_vpn_sync(w, verr, sizeof(verr)) != 0) {
             nw_post_error(w, j->req, j->kind, verr);

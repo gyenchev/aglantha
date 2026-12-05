@@ -4,6 +4,7 @@
 #include "model/update.h"
 #include "model/worker.h"
 #include "io/http.h"
+#include "io/net.h"
 #include "port/port.h"
 
 static const char *const UPDATE_JSON =
@@ -448,6 +449,19 @@ static void test_update_worker(void)
             CHECK_INT((long long)pending.size, (long long)staged_size);
         }
     }
+
+    /* GitHub is public: an enabled VPN must not block or tunnel the check. */
+    s.vpn_enabled = 1;
+    pf_strlcpy(s.vpn_config_path, "/nonexistent/wg-test.conf",
+               sizeof(s.vpn_config_path));
+    nw_set_config(w, &s, 0);
+    port_sleep_ms(50);
+    pf_net_use_vpn(1);  /* as if another lane had already opened the tunnel */
+    nw_request_update_list(w, ++req);
+    memset(&le, 0, sizeof(le));
+    CHECK(update_wait_list(w, &le, 10000));
+    CHECK_INT(le.ok, 1);
+    pf_net_use_vpn(0);
 
     nw_stop(w);
     fake_stop();

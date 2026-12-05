@@ -27,7 +27,9 @@ Accept: application/vnd.github+json
 ```
 
 The request goes through the TLS transport (ACC-1) and the client's usual
-`User-Agent: aglantha/<version>`. Drafts and prereleases are skipped, as are
+`User-Agent: aglantha/<version>`. It uses the normal Wi-Fi route, never the
+WireGuard tunnel, so a release check works while the VPN is down or connecting.
+Drafts and prereleases are skipped, as are
 releases without an update asset. Up to eight stable releases are kept.
 Notes keep explicit line breaks and one blank line between paragraphs;
 whitespace is collapsed and the result is truncated to the UI's notes limit.

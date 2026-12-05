@@ -14,7 +14,7 @@ void pf_net_lock_shutdown(void);
 void pf_net_vpn_lock(void);
 void pf_net_vpn_unlock(void);
 
-int  pf_net_connect(const char *host, int port, int timeout_ms,
+int  pf_net_connect(const char *host, int port, int timeout_ms, int vpn,
                     char *err, size_t errcap);
 int  pf_net_send(int fd, const void *buf, size_t len, int timeout_ms);
 int  pf_net_recv(int fd, void *buf, size_t len, int timeout_ms);
