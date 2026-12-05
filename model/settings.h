@@ -117,6 +117,7 @@ typedef struct Settings {
 
     int  theme;
     int  logging;
+    int  debug_overlay;
     int  cpu_mhz;
     int  boost_mhz;
     int  remember_password;

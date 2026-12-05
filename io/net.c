@@ -5,6 +5,13 @@
 
 #define VPN_FD_MARK 0x40000000
 static int g_vpn;
+static uint32_t g_rx_bytes, g_tx_bytes;
+
+void pf_net_traffic(uint32_t *rx_bytes, uint32_t *tx_bytes)
+{
+    if (rx_bytes) *rx_bytes = g_rx_bytes;
+    if (tx_bytes) *tx_bytes = g_tx_bytes;
+}
 
 void pf_net_use_vpn(int on)
 {
@@ -28,14 +35,20 @@ int pf_net_connect(const char *host, int port, int timeout_ms,
 
 int pf_net_send(int fd, const void *buf, size_t len, int timeout_ms)
 {
-    if (fd & VPN_FD_MARK) return vpn_tcp_send(fd & ~VPN_FD_MARK, buf, len, timeout_ms);
-    return port_tcp_send(fd, buf, len, timeout_ms);
+    int n = (fd & VPN_FD_MARK)
+                ? vpn_tcp_send(fd & ~VPN_FD_MARK, buf, len, timeout_ms)
+                : port_tcp_send(fd, buf, len, timeout_ms);
+    if (n > 0) g_tx_bytes += (uint32_t)n;
+    return n;
 }
 
 int pf_net_recv(int fd, void *buf, size_t len, int timeout_ms)
 {
-    if (fd & VPN_FD_MARK) return vpn_tcp_recv(fd & ~VPN_FD_MARK, buf, len, timeout_ms);
-    return port_tcp_recv(fd, buf, len, timeout_ms);
+    int n = (fd & VPN_FD_MARK)
+                ? vpn_tcp_recv(fd & ~VPN_FD_MARK, buf, len, timeout_ms)
+                : port_tcp_recv(fd, buf, len, timeout_ms);
+    if (n > 0) g_rx_bytes += (uint32_t)n;
+    return n;
 }
 
 void pf_net_close(int fd)

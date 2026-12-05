@@ -47,6 +47,7 @@ enum {
     SR_AUTOPLAY,
     SR_CPU,
     SR_LOGGING,
+    SR_DEBUG,
     SR_CACHE,
     SR_PRELOAD,
     SR_CLEAR_CACHE,
@@ -82,7 +83,7 @@ static const int tab_playback_rows[] = {
 };
 static const int tab_system_rows[] = {
     SR_THEME, SR_UI_SIZE, SR_BUTTON_REPEAT, SR_FONT, SR_CPU, SR_LOGGING,
-    SR_CACHE, SR_PRELOAD, SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
+    SR_DEBUG, SR_CACHE, SR_PRELOAD, SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
 };
 
 typedef struct SettingsTab {
@@ -351,6 +352,8 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         return 1;
     case SR_LOGGING:
         *steps = 2; *index = a->cfg.logging ? 1 : 0; return 1;
+    case SR_DEBUG:
+        *steps = 2; *index = a->cfg.debug_overlay ? 1 : 0; return 1;
     case SR_CACHE:
         *steps = settings_option_count(&settings_poster_caches);
         *index = settings_find_index(&settings_poster_caches, a->cfg.cache_mb);
@@ -559,6 +562,10 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         pf_strlcpy(label, "Logging", lcap);
         pf_strlcpy(value, a->cfg.logging ? "On" : "Off", vcap);
         break;
+    case SR_DEBUG:
+        pf_strlcpy(label, "Debug overlay", lcap);
+        pf_strlcpy(value, a->cfg.debug_overlay ? "On" : "Off", vcap);
+        break;
     case SR_CACHE:
         pf_strlcpy(label, "Poster cache", lcap);
         snprintf(value, vcap, "%s (restart)",
@@ -608,7 +615,7 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
 
 static int settings_is_cycle(int row)
 {
-    return (row >= SR_THEME && row <= SR_LOGGING) || row == SR_CACHE ||
+    return (row >= SR_THEME && row <= SR_DEBUG) || row == SR_CACHE ||
            row == SR_VPN;
 }
 
@@ -734,6 +741,10 @@ static void settings_cycle(App *a, int row, int dir)
     case SR_LOGGING:
         a->cfg.logging = !a->cfg.logging;
         pf_log_set_enabled(a->cfg.logging);
+        break;
+    case SR_DEBUG:
+        a->cfg.debug_overlay = !a->cfg.debug_overlay;
+        a->debug_rate_at = 0;
         break;
     case SR_CACHE:
         a->cfg.cache_mb = settings_option_cycle(&settings_poster_caches,

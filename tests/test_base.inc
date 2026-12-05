@@ -759,6 +759,7 @@ static void test_settings(void)
     s.library_titles = 0;
     s.library_view = 1;
     s.logging = 1;
+    s.debug_overlay = 1;
     s.home_nextup = 0;
     s.bitrate_kbps = 1500;
     s.cache_mb = 512;
@@ -786,6 +787,7 @@ static void test_settings(void)
     CHECK_INT(t.library_titles, 0);
     CHECK_INT(t.library_view, 1);
     CHECK_INT(t.logging, 1);
+    CHECK_INT(t.debug_overlay, 1);
     CHECK_INT(t.home_nextup, 0);
     CHECK_INT(t.bitrate_kbps, 1500);
     CHECK_INT(t.cache_mb, 512);

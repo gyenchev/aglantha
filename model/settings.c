@@ -209,6 +209,7 @@ static const SettingsField settings_fields[] = {
     SETTINGS_TEXT("device_id",       device_id,        ""),
     SETTINGS_INT("theme",            theme,             PF_THEME_NIGHT),
     SETTINGS_INT("logging",          logging,           0),
+    SETTINGS_INT("debug_overlay",    debug_overlay,     0),
     SETTINGS_INT("cpu_mhz",          cpu_mhz,           222),
     SETTINGS_INT("boost_mhz",        boost_mhz,         333),
     SETTINGS_INT("remember_password", remember_password, 1),
@@ -491,6 +492,7 @@ void settings_sanitize(Settings *s)
 
     s->theme         = PF_CLAMP(s->theme, 0, PF_THEME_COUNT - 1);
     s->logging       = s->logging ? 1 : 0;
+    s->debug_overlay = s->debug_overlay ? 1 : 0;
     s->cpu_mhz       = sanitize_option(&settings_cpu_speeds, s->cpu_mhz);
     s->remember_password = s->remember_password ? 1 : 0;
     s->home_libraries = s->home_libraries ? 1 : 0;
