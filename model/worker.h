@@ -56,7 +56,8 @@ enum {
     NW_JOB_TRICKPLAY,
     NW_JOB_UPDATE_LIST,
     NW_JOB_UPDATE_DOWNLOAD,
-    NW_JOB_ISSUE
+    NW_JOB_ISSUE,
+    NW_JOB_PRELOAD
 };
 
 /* Playlist worker operations (NetJob.op). */
@@ -266,6 +267,10 @@ typedef struct NwStats {
     int  bw_running;
     int  bw_progress;       /* 0..99 while the worker samples the link */
 
+    int  preload_active;
+    int  preload_done;
+    int  preload_total;
+
     int  vpn_enabled;
     char vpn_state[24];
     char vpn_error[160];
@@ -376,6 +381,8 @@ int  nw_ram_buffer_ms(NetWorker *w);
 int  nw_cache_usage(NetWorker *w, uint32_t *used, uint32_t *cap);
 void nw_request_cache_seek(NetWorker *w, int req, long long ticks);
 void nw_request_clear_cache(NetWorker *w);
+/* Starts filling the poster cache, or stops a run that is in progress. */
+void nw_preload_toggle(NetWorker *w);
 void nw_request_vpn(NetWorker *w);
 void nw_request_vpn_retry(NetWorker *w);
 void nw_request_vpn_test(NetWorker *w, int req);

@@ -70,6 +70,7 @@
 #define NJ_UPDATE_LIST NW_JOB_UPDATE_LIST
 #define NJ_UPDATE_DOWNLOAD NW_JOB_UPDATE_DOWNLOAD
 #define NJ_ISSUE NW_JOB_ISSUE
+#define NJ_PRELOAD NW_JOB_PRELOAD
 
 typedef struct NetJob {
     int  kind;
@@ -123,6 +124,11 @@ struct NetWorker {
     long long cache_start_ticks;
     long long cache_end_ticks;
     uint32_t cache_used_bytes;
+    /* Poster preload: one paged run, processed in small batches. */
+    int preload_active;
+    volatile int preload_abort;     /* pf_atomic_*: set by the settings row */
+    int preload_done, preload_total;
+    int preload_start, preload_index, preload_page_valid;
     /* pf_atomic_*: release-stored after cache_seek_req_id/ticks are published,
      * acquire-loaded by the worker, which then reads the id/ticks under lock. */
     volatile int cache_seek_req;
@@ -298,7 +304,10 @@ void nw_format_http_error(char *err, size_t cap, const char *body, size_t len,
 
 /* nw_image.c */
 void nw_job_image(NetWorker *w, NetJob *j);
+void nw_job_preload(NetWorker *w, NetJob *j);
 void nw_job_browse(NetWorker *w);
+/* nw_queue.c */
+void nw_requeue_preload(NetWorker *w);
 
 /* nw_results.c */
 void nw_post_error(NetWorker *w, int req, int kind, const char *msg);

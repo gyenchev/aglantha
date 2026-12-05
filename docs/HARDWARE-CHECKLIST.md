@@ -115,8 +115,10 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [x] Home poster titles wrap to two lines, then clip cleanly
 - [x] Rail labels sit close to their cards and are separated from the row above
 - [ ] Detail buttons and track popups stay aligned at every UI size
-- [ ] Cache size can be set to 32/64/128 MB and survives restart
+- [ ] Cache size can be set to 64/128/256/512 MB and survives restart
 - [ ] Restart reuses cached posters (no re-download for unchanged tags)
+- [ ] Preload posters fills the pack for the whole library and can be stopped
+- [ ] Browsing stays responsive and image jobs still run during a preload
 - [ ] Forced exit still leaves a valid index (flushed per put)
 - [ ] Cache size setting respected after restart; Clear cache empties the pack
 - [ ] Full cache keeps existing posters and leaves new misses uncached

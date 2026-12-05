@@ -127,6 +127,7 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_UPDATE_DOWNLOAD: nw_job_update_download(w, j); break;
     case NJ_ISSUE: nw_job_issue(w, j); break;
     case NJ_IMAGE: nw_job_image(w, j); break;
+    case NJ_PRELOAD: nw_job_preload(w, j); break;
     case NJ_MARK_PLAYED:
     case NJ_MARK_FAV: nw_job_mark(w, j); break;
     case NJ_CLEAR_CACHE:
@@ -246,7 +247,7 @@ NetWorker *nw_start(const Settings *settings,
         w->cache_path[0] = 0;
         pf_logf("cache: cache path is too long; running without a poster cache");
     } else {
-        uint32_t max_bytes = (uint32_t)PF_CLAMP(settings->cache_mb, 2, 128) * 1024u * 1024u;
+        uint32_t max_bytes = (uint32_t)PF_CLAMP(settings->cache_mb, 2, 512) * 1024u * 1024u;
         w->cache = poster_cache_open(w->cache_path, max_bytes);
         if (!w->cache) pf_logf("cache: could not open %s (continuing without)", w->cache_path);
     }

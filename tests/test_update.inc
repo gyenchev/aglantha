@@ -494,9 +494,9 @@ static void test_update_ui(void)
     CHECK_INT(app.settings_tab, 4);
     {
         int i;
-        for (i = 0; i < 8; i++) app_tap(&app, PFK_DOWN);
+        for (i = 0; i < 9; i++) app_tap(&app, PFK_DOWN);
     }
-    CHECK_INT(app_page(&app)->detail_focus, 8);
+    CHECK_INT(app_page(&app)->detail_focus, 9);
     app_tap(&app, PFK_CROSS);
     CHECK_INT(app_page(&app)->id, PAGE_UPDATE);
     CHECK(app_wait(&app, pred_update_loaded, 12000));

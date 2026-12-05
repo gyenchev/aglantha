@@ -691,6 +691,28 @@ static void test_app(void)
     CHECK_INT(app.home.latest_count, 4);
     CHECK(strlen(app.cfg.token) > 0);
 
+    /* Poster preload pages through the server's items and fills the pack.
+     * It runs in batches behind browsing work, so pump the frame loop while
+     * waiting for it to finish. */
+    {
+        NwStats before, st;
+        int waited = 0;
+        memset(&st, 0, sizeof(st));
+        nw_get_stats(app.worker, &before);
+        nw_preload_toggle(app.worker);
+        for (;;) {
+            app_pump(&app, 1);
+            nw_get_stats(app.worker, &st);
+            if (!st.preload_active || waited >= 20000) break;
+            port_sleep_ms(5);
+            waited += 5;
+        }
+        CHECK_INT(st.preload_active, 0);
+        CHECK(st.preload_total > 0);
+        CHECK_INT(st.preload_done, st.preload_total);
+        CHECK(st.cache_entries > before.cache_entries);
+    }
+
     marks0 = fake_stat("marks", 0);
     resume0 = fake_resume("m1");
     CHECK(resume0 > 0);
