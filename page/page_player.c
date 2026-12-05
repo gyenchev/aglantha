@@ -183,7 +183,6 @@ static int sub_choices(const App *a, int *out, int cap)
     int n = 0, count = 0, i;
     tracks = app_player_tracks(a, &count);
     if (n < cap) out[n++] = -1;
-    if (n < cap) out[n++] = -2;
     for (i = 0; i < count && n < cap; i++)
         if (tracks[i].type == 1) out[n++] = tracks[i].index;
     return n;
@@ -1056,7 +1055,7 @@ static void panel_change(App *a, int row, int dir)
     if (a->video_osd_panel == PF_OSD_PANEL_SUBS) {
         switch (row) {
         case SROW_TRACK: {
-            int choices[2 + PF_TRACK_MAX];
+            int choices[1 + PF_TRACK_MAX];
             int n = sub_choices(a, choices, (int)PF_ARRAY_LEN(choices));
             int cur = a->video_pending_sub_set
                     ? a->video_pending_sub : app_player_active_sub(a);
@@ -1278,7 +1277,7 @@ static void draw_subtitles(App *a, const Theme *t)
 
     if (!a->subtitle_loaded || !a->sub_local_active)
         return;
-    if (a->video_seeking) return;
+    if (a->video_seek_pending || a->video_seeking) return;
     pos_ms = app_video_position_ticks(a) / 10000;
     text = pf_subtitle_active(&a->subtitle, pos_ms, a->cfg.sub_delay_ms);
     if (!text || !text[0]) return;

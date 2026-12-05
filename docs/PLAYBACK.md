@@ -76,11 +76,12 @@ title, current/total time, the seek rail with the buffered range, −30/−10/pl
 film plays; pausing, seeking or an open panel keeps it visible. Left/Right seek
 10 s when the deck is down and move focus when it is up; L/R always seek 30 s.
 
-**Subtitles** lists Off, Auto (server) and every subtitle track in the active
-media source. A text track is fetched as cues and switched live; Off and another
-text track do not restart the stream. **Render**, size, position, outline,
-background and delay apply live, except switching between local render and
-server burn-in, which restarts. The player delay row uses 100 ms steps instead
+**Subtitles** lists Off and every subtitle track in the active media source.
+Track changes stay staged while the panel is open; closing it fetches and
+switches a text track live, while Off and another text track do not restart
+the stream. **Render**, size, position, outline, background and delay apply
+live, except switching between local render and server burn-in, which
+restarts. The player delay row uses 100 ms steps instead
 of the Settings page's 500 ms steps. Square toggles text subtitles directly.
 
 **Video & audio** stages stream quality (the transcode bitrate), audio track,

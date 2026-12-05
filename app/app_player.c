@@ -211,41 +211,15 @@ int app_player_fetch_sub(App *a, int index)
 /* 0 = applied live, 1 = staged for restart when the settings panel closes. */
 int app_player_pick_sub(App *a, int index)
 {
-    const Track *t;
-    int active, text, stream_local;
     if (!a) return 0;
-    active = app_player_active_sub(a);
-    t = app_player_track(a, 1, index);
-    text = index >= 0 && t && track_is_text_subtitle(t);
-    /* The running stream has no burned-in subtitles, so text tracks can be
-     * added, swapped and removed without restarting it. */
-    stream_local = a->server_sub_stream == -1 &&
-                   a->video_start_sub_render == PF_SUB_RENDER_LOCAL;
     if (index >= 0) a->video_last_sub = index;
-    if (index == active && a->cfg.sub_render == a->video_start_sub_render) {
+    if (index == app_player_active_sub(a) &&
+        a->cfg.sub_render == a->video_start_sub_render) {
         a->video_pending_sub_set = 0;
         return 0;
     }
-    if (a->video_state == 2 && stream_local &&
-        a->cfg.sub_render == PF_SUB_RENDER_LOCAL &&
-        a->cfg.sub_render == a->video_start_sub_render &&
-        (index == -1 || text)) {
-        app_player_note_sub(a, index);
-        if (index == -1) {
-            a->play_sub_stream = -1;
-            a->server_sub_stream = -1;
-            a->sub_local_active = 0;
-            a->playback.sub_stream = -1;
-        } else {
-            a->play_sub_stream = index;
-            a->server_sub_stream = -1;
-            a->sub_local_active = 1;
-            a->playback.sub_stream = index;
-            app_player_fetch_sub(a, index);
-        }
-        a->video_pending_sub_set = 0;
-        return 0;
-    }
+    /* Stage every track change: cycling the panel must not fetch cues until
+     * the user closes it. */
     a->video_pending_sub = index;
     a->video_pending_sub_set = 1;
     app_player_prune_pending(a);
@@ -301,9 +275,9 @@ int app_player_apply_pending(App *a, int reopen_osd)
 {
     const Track *t;
     long long pos;
-    int audio, sub, local = 0;
+    int audio, sub, local = 0, restart;
 
-    if (!a || !a->worker || a->video_state != 2) return 0;
+    if (!a || a->video_state != 2) return 0;
     app_player_prune_pending(a);
     if (!app_player_pending(a)) return 0;
 
@@ -315,6 +289,30 @@ int app_player_apply_pending(App *a, int reopen_osd)
     if (a->cfg.sub_render == PF_SUB_RENDER_LOCAL && sub >= 0 && t &&
         track_is_text_subtitle(t))
         local = 1;
+    restart = a->video_pending_audio_set ||
+              a->cfg.bitrate_kbps != a->video_start_bitrate ||
+              a->cfg.video_buffer != a->video_start_buffer ||
+              a->cfg.video_cache_mb != a->video_start_cache ||
+              a->cfg.sub_render != a->video_start_sub_render;
+
+    /* A text track can be added, swapped or cleared on the running stream
+     * when it has no burned-in subtitles.  The fetch happens here, after the
+     * panel closed, not while the user is cycling the track list. */
+    if (!restart && a->server_sub_stream == -1 &&
+        a->cfg.sub_render == PF_SUB_RENDER_LOCAL &&
+        a->cfg.sub_render == a->video_start_sub_render &&
+        (sub == -1 || local)) {
+        app_player_note_sub(a, sub);
+        a->play_sub_stream = sub;
+        a->server_sub_stream = -1;
+        a->sub_local_active = sub >= 0;
+        a->playback.sub_stream = sub;
+        a->video_pending_sub_set = 0;
+        if (sub >= 0) app_player_fetch_sub(a, sub);
+        return 0;
+    }
+
+    if (!a->worker) return 0;
 
     app_player_note_audio(a, audio);
     app_player_note_sub(a, sub);
