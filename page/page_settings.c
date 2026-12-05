@@ -43,7 +43,7 @@ enum {
     SR_BITRATE,
     SR_VIDEO_BUFFER,
     SR_VIDEO_CACHE,
-    SR_SEEK_REPEAT,
+    SR_BUTTON_REPEAT,
     SR_AUTOPLAY,
     SR_CPU,
     SR_LOGGING,
@@ -75,13 +75,13 @@ static const int tab_library_rows[] = {
     SR_SORT, SR_FILTER, SR_LIB_TITLES, SR_LIB_VIEW
 };
 static const int tab_playback_rows[] = {
-    SR_BITRATE, SR_VIDEO_BUFFER, SR_VIDEO_CACHE, SR_SEEK_REPEAT, SR_AUTOPLAY,
+    SR_BITRATE, SR_VIDEO_BUFFER, SR_VIDEO_CACHE, SR_AUTOPLAY,
     SR_AUDIO, SR_BOOST, SR_SUBS, SR_SUB_RENDER, SR_SUB_SIZE, SR_SUB_POS,
     SR_SUB_OUTLINE, SR_SUB_BG, SR_SUB_DELAY
 };
 static const int tab_system_rows[] = {
-    SR_THEME, SR_UI_SIZE, SR_FONT, SR_CPU, SR_LOGGING, SR_CACHE,
-    SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
+    SR_THEME, SR_UI_SIZE, SR_BUTTON_REPEAT, SR_FONT, SR_CPU, SR_LOGGING,
+    SR_CACHE, SR_CLEAR_CACHE, SR_UPDATE, SR_DIAG, SR_QUIT
 };
 
 typedef struct SettingsTab {
@@ -337,10 +337,10 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         *index = settings_find_index(&settings_video_caches,
                                      a->cfg.video_cache_mb);
         return 1;
-    case SR_SEEK_REPEAT:
-        *steps = settings_option_count(&settings_seek_repeats);
-        *index = settings_find_index(&settings_seek_repeats,
-                                     a->cfg.seek_repeat_ms);
+    case SR_BUTTON_REPEAT:
+        *steps = settings_option_count(&settings_button_repeats);
+        *index = settings_find_index(&settings_button_repeats,
+                                     a->cfg.button_repeat_ms);
         return 1;
     case SR_AUTOPLAY:
         *steps = 2; *index = a->cfg.autoplay_next ? 1 : 0; return 1;
@@ -541,10 +541,10 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         snprintf(value, vcap, "%s (SD)",
                  option_label(&settings_video_caches, a->cfg.video_cache_mb));
         break;
-    case SR_SEEK_REPEAT:
-        pf_strlcpy(label, "Seek repeat", lcap);
-        pf_strlcpy(value, option_label(&settings_seek_repeats,
-                                       a->cfg.seek_repeat_ms), vcap);
+    case SR_BUTTON_REPEAT:
+        pf_strlcpy(label, "Button press repeat", lcap);
+        pf_strlcpy(value, option_label(&settings_button_repeats,
+                                       a->cfg.button_repeat_ms), vcap);
         break;
     case SR_AUTOPLAY:
         pf_strlcpy(label, "Autoplay next episode", lcap);
@@ -701,10 +701,10 @@ static void settings_cycle(App *a, int row, int dir)
                                                       a->cfg.video_cache_mb,
                                                       dir);
         break;
-    case SR_SEEK_REPEAT:
-        a->cfg.seek_repeat_ms = settings_option_cycle(&settings_seek_repeats,
-                                                      a->cfg.seek_repeat_ms,
-                                                      dir);
+    case SR_BUTTON_REPEAT:
+        a->cfg.button_repeat_ms =
+            settings_option_cycle(&settings_button_repeats,
+                                  a->cfg.button_repeat_ms, dir);
         break;
     case SR_AUTOPLAY:
         a->cfg.autoplay_next = !a->cfg.autoplay_next;

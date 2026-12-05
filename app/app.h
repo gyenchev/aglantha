@@ -442,7 +442,9 @@ typedef struct App {
     int  mark_req;
 
     int  held_dir;
+    int  held_aux;              /* held shoulder key (PFK_L/PFK_R) */
     uint32_t repeat_at;
+    uint32_t aux_repeat_at;
     uint32_t analog_at;
 } App;
 

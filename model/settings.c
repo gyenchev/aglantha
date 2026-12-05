@@ -35,12 +35,12 @@ const SettingsOptions settings_video_caches = {
     video_cache_items, (int)PF_ARRAY_LEN(video_cache_items)
 };
 
-static const SettingsOption seek_repeat_items[] = {
+static const SettingsOption button_repeat_items[] = {
     { 0, "Off" },    { 100, "100 ms" }, { 150, "150 ms" },
     { 200, "200 ms" }, { 300, "300 ms" }, { 500, "500 ms" }
 };
-const SettingsOptions settings_seek_repeats = {
-    seek_repeat_items, (int)PF_ARRAY_LEN(seek_repeat_items)
+const SettingsOptions settings_button_repeats = {
+    button_repeat_items, (int)PF_ARRAY_LEN(button_repeat_items)
 };
 
 /* The player has always stored the delay in 100 ms steps from -2000 to 2000;
@@ -224,7 +224,8 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("bitrate_kbps",     bitrate_kbps,      2800),
     SETTINGS_INT("video_buffer",     video_buffer,      PF_BUFFER_RAM),
     SETTINGS_INT("video_cache_mb",   video_cache_mb,    512),
-    SETTINGS_INT("seek_repeat_ms",   seek_repeat_ms,    200),
+    /* The stored key predates the rename to a global held-button setting. */
+    SETTINGS_INT("seek_repeat_ms",   button_repeat_ms,  200),
     SETTINGS_INT("sub_render",       sub_render,        PF_SUB_RENDER_SERVER),
     SETTINGS_INT("sub_size",         sub_size,          PF_SUB_SIZE_MEDIUM),
     SETTINGS_INT("sub_position",     sub_position,      PF_SUB_POS_BOTTOM),
@@ -505,8 +506,8 @@ void settings_sanitize(Settings *s)
     s->video_buffer  = PF_CLAMP(s->video_buffer, 0, PF_BUFFER_COUNT - 1);
     s->video_cache_mb = sanitize_option(&settings_video_caches,
                                         s->video_cache_mb);
-    s->seek_repeat_ms = sanitize_option(&settings_seek_repeats,
-                                        s->seek_repeat_ms);
+    s->button_repeat_ms = sanitize_option(&settings_button_repeats,
+                                          s->button_repeat_ms);
     s->sub_render    = PF_CLAMP(s->sub_render, 0, PF_SUB_RENDER_COUNT - 1);
     s->sub_size      = PF_CLAMP(s->sub_size, 0, PF_SUB_SIZE_COUNT - 1);
     s->sub_position  = PF_CLAMP(s->sub_position, 0, PF_SUB_POS_COUNT - 1);

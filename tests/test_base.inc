@@ -742,7 +742,7 @@ static void test_settings(void)
     s.bitrate_kbps = 1500;
     s.video_buffer = PF_BUFFER_SD;
     s.video_cache_mb = 1024;
-    s.seek_repeat_ms = 150;
+    s.button_repeat_ms = 150;
     s.sub_render = PF_SUB_RENDER_LOCAL;
     s.sub_size = PF_SUB_SIZE_HUGE;
     s.sub_position = PF_SUB_POS_TOP;
@@ -768,7 +768,7 @@ static void test_settings(void)
     CHECK_INT(t.bitrate_kbps, 1500);
     CHECK_INT(t.video_buffer, PF_BUFFER_SD);
     CHECK_INT(t.video_cache_mb, 1024);
-    CHECK_INT(t.seek_repeat_ms, 150);
+    CHECK_INT(t.button_repeat_ms, 150);
     CHECK_INT(t.sub_render, PF_SUB_RENDER_LOCAL);
     CHECK_INT(t.sub_size, PF_SUB_SIZE_HUGE);
     CHECK_INT(t.sub_position, PF_SUB_POS_TOP);

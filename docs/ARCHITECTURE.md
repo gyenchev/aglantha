@@ -185,12 +185,12 @@ Video & audio stages stream quality (the transcode bitrate), audio track,
 RAM/SD buffering and cache size. Pending changes are applied when the panel is
 closed, or immediately from the **Apply & restart** row; Square discards them.
 The restart stores the displayed position and pause state, asks PlaybackInfo
-again and resumes at the same point. Seek repeat and **Volume boost** (digital
-gain on the decoded PCM, Off..+18 dB) apply live; Up/Down change the boost by
-3 dB while playing and the deck shows the level. Playback info shows stream
-mode, resolution, bitrate, buffer-ahead, audio and subtitle mode, FPS/frame
-count and Wi-Fi/VPN state. Square toggles text subtitles directly; when the
-active track is server burn-in it performs the restart instead.
+again and resumes at the same point. Button press repeat and **Volume boost**
+(digital gain on the decoded PCM, Off..+18 dB) apply live; Up/Down change the
+boost by 3 dB while playing and the deck shows the level. Playback info shows
+stream mode, resolution, bitrate, buffer-ahead, audio and subtitle mode,
+FPS/frame count and Wi-Fi/VPN state. Square toggles text subtitles directly;
+when the active track is server burn-in it performs the restart instead.
 
 Seasons and episodes are fetched as child lists with
 `SortBy=ParentIndexNumber,IndexNumber` (`API_SORT_INDEX`) so they keep Jellyfin's

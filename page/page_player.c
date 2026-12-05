@@ -41,7 +41,6 @@ enum {
     VROW_BOOST,
     VROW_BUFFER,
     VROW_CACHE,
-    VROW_SEEK,
     VROW_INFO,
     VROW_COUNT
 };
@@ -684,11 +683,6 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
                                        a->cfg.video_cache_mb), vcap);
         *pending = a->cfg.video_cache_mb != a->video_start_cache;
         break;
-    case VROW_SEEK:
-        pf_strlcpy(label, "Seek repeat", lcap);
-        pf_strlcpy(value, option_label(&settings_seek_repeats,
-                                       a->cfg.seek_repeat_ms), vcap);
-        break;
     case VROW_INFO:
         pf_strlcpy(label, "Playback info", lcap);
         value[0] = 0;
@@ -1153,11 +1147,7 @@ static void panel_change(App *a, int row, int dir)
                                                       dir);
         a->cfg.dirty = 1;
         break;
-    case VROW_SEEK:
-        a->cfg.seek_repeat_ms = settings_option_cycle(&settings_seek_repeats,
-                                                      a->cfg.seek_repeat_ms,
-                                                      dir);
-        a->cfg.dirty = 1;
+    case VROW_INFO:
         break;
     default:
         break;

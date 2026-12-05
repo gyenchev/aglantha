@@ -60,12 +60,14 @@ Host builds also accept `JELLYFIN_HOST`, `JELLYFIN_PORT`, `JELLYFIN_USER`,
 | Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter menu, including **Search this library**. Start: search every library. L/R: jump a screen |
 | Search | Type with Start/Cross. D-pad: results or recent searches. Cross: open a hit or recent query. Square: edit the query (or clear history on the recent list). Triangle: switch between all libraries and the library the screen was opened from. L/R: previous/next result page. Circle: back |
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Both act on the focused episode/season, while the Watched button marks the whole show/season. Start: search |
-| Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, chapter list, volume boost, buffer/cache, seek repeat and playback info. Square: skip the intro/credits while the chip is shown, otherwise subtitles on/off. Circle: close the panel, then the deck, then leave the player |
+| Player | Triangle/Start/Select: show the deck. Cross: pause/play. Up/Down: volume boost. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Subtitles: track, render mode, size, position, outline, background and delay. Video: stream quality, audio track, chapter list, volume boost, buffer/cache and playback info. Square: skip the intro/credits while the chip is shown, otherwise subtitles on/off. Circle: close the panel, then the deck, then leave the player |
 | Chapters | From Video -> Chapters: Up/Down pick a chapter or Previous/Next, Cross jumps, Left/Right step one chapter |
 | Settings | Up/down: row. Left/right: change a slider or cycle a value. L/R: switch Account/Network/Library/Playback/System. Cross: advance/open (on Bandwidth test: run, then apply the suggestion). Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
-The analog nub works with a dead zone and repeat; the D-pad always works.
+The analog nub works with a dead zone and repeat. The D-pad and L/R repeat
+while held; **Settings → System → Button press repeat** sets that interval, and
+the same interval controls held seeking in the player.
 Controller prompts are drawn as baked PSP button images in the footer.
 
 While the player deck is up, its title row shows the console battery percentage

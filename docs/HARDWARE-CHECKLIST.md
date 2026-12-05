@@ -181,7 +181,8 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] A feature-length title streams past 40 minutes (playlist is not capped)
 - [ ] Resume position is reported back to Jellyfin after stopping
 - [ ] Playback survives a sleep/resume cycle
-- [ ] Settings → Playback → Seek repeat changes the held-button seek rate
+- [ ] Settings → System → Button press repeat changes the held-button rate
+      for menus and seeking
 - [ ] Settings → Playback → Playback buffer = RAM uses the server seek path
 - [ ] Playback buffer = SD caches segments and a short rewind stays local
 - [ ] SD buffer grows past 30 s while the film plays (fill rate vs. network)
