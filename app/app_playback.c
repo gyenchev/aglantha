@@ -521,7 +521,11 @@ void app_take_video(App *a)
                 a->video_state = 2;
                 a->video_frames = 0;
                 if (!was_seeking) a->video_paused = 0;
-                a->video_seeking = 0;
+                /* A seeked stream opens at the start of its playlist window
+                 * and the decoder skips to the target.  Stay in the seek
+                 * state until the first paced picture, so the OSD, reports
+                 * and subtitles use the target instead of the window start. */
+                if (!was_seeking) a->video_seeking = 0;
                 if (!was_seeking) a->video_osd = 0;
                 a->video_pos_ms = (int)(ve.start_ticks / 10000) +
                                   port_video_position_ms();
@@ -587,6 +591,10 @@ void app_take_video(App *a)
     }
     if (a->video_state == 2) {
         a->video_frames = port_video_frames();
+        /* The decoder counts only paced pictures, so this is the target frame
+         * after a seek: the jump from the window start is over. */
+        if (a->video_seeking && a->video_frames > 0)
+            a->video_seeking = 0;
         if (!a->video_seeking)
             a->video_pos_ms = (int)(a->playback.start_ticks / 10000) +
                               port_video_position_ms();
@@ -598,6 +606,7 @@ void app_take_video(App *a)
                        sizeof(a->video_err));
         } else if (port_video_finished()) {
             a->video_state = 3;
+            a->video_seeking = 0;
             app_report_stop(a, 0);
             app_autoplay_begin(a);
             pf_logf("video: finished after %d frames", a->video_frames);
