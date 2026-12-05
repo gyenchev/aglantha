@@ -268,7 +268,6 @@ fail:
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);
-    pf_mem_free(w->subtext);
     pf_mem_free(w->trick_px);
     pf_mem_free(w->trick_buf);
     pf_mem_free(w->plist);
@@ -310,7 +309,6 @@ void nw_stop(NetWorker *w)
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
     pf_mem_free(w->text);
-    pf_mem_free(w->subtext);
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);
     pf_mem_free(w->seg);

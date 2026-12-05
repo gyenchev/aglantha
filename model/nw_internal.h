@@ -152,8 +152,6 @@ struct NetWorker {
     NwPlaybackEvent playback;
     int subtitle_ready;
     NwSubtitleEvent subtitle;
-    char *subtext;
-    size_t subtext_cap;
     int video_ready;
     NwVideoEvent video;
     uint8_t *psmf;
