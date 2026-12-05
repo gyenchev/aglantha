@@ -44,6 +44,7 @@ AGLANTHA_UPDATE_API="http://127.0.0.1:$PORT/api/github/releases" \
 shot() { sips -s format png "$SHOTS/$1.ppm" --out "$OUT/$1.png" >/dev/null; }
 shot update-settings
 shot update-latest
+shot update-notes-full
 shot update-list
 shot update-confirm
 shot update-progress

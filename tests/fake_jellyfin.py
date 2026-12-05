@@ -407,8 +407,10 @@ def github_releases(port):
                 "Release candidate that must not appear.",
                 prerelease=True),
         release("v99.0.0", "Aglantha 99.0.0", "2026-01-02",
-                "Fixed subtitle centring and poster-cache compaction.\n\n"
-                "Adds the in-app software update."),
+                "Fixed subtitle centring and poster-cache compaction.\n"
+                "Poster preload is now bounded by the selected cache size.\n\n"
+                "Adds the in-app software update with staged EBOOT install.\n\n"
+                "Network lanes keep browsing and playback independent."),
         release("v1.4.1", "Aglantha 1.4.1", "2025-12-20",
                 "Small playback and network fixes."),
         release("v1.4.0", "Aglantha 1.4.0", "2025-12-10",

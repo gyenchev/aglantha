@@ -28,6 +28,10 @@ int  text_draw_wrapped(int x, int y, int w, int scale, uint16_t color,
 /* Same, but skips first_line wrapped lines (for scrolling a long text). */
 int  text_draw_wrapped_from(int x, int y, int w, int scale, uint16_t color,
                             const char *s, int first_line, int max_lines);
+/* Release notes keep explicit blank lines between paragraphs. */
+int  text_draw_wrapped_notes_from(int x, int y, int w, int scale,
+                                  uint16_t color, const char *s,
+                                  int first_line, int max_lines);
 /* Wrapped text with every line centred inside [x, x+w]. */
 int  text_draw_wrapped_center(int x, int y, int w, int scale, uint16_t color,
                               const char *s, int max_lines);
@@ -53,6 +57,7 @@ int  text_draw_wrapped_outline_styled(int x, int y, int max_w, int scale,
 void text_prewarm(const char *s);
 /* Number of wrapped lines the text needs at that width. */
 int  text_wrap_count(int w, int scale, const char *s);
+int  text_wrap_count_notes(int w, int scale, const char *s);
 void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale);
 void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,
                       uint16_t shadow);

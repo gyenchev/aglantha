@@ -19,7 +19,7 @@
 #define PF_UPDATE_VERSION_MAX 32
 #define PF_UPDATE_NAME_MAX 64
 #define PF_UPDATE_DATE_MAX 20
-#define PF_UPDATE_NOTES_MAX 400
+#define PF_UPDATE_NOTES_MAX 4096
 #define PF_UPDATE_URL_MAX 300
 #define PF_UPDATE_PATH_MAX 320
 #define PF_UPDATE_PENDING_MAX 1024
@@ -30,7 +30,7 @@ typedef struct PfUpdateRelease {
     char          version[PF_UPDATE_VERSION_MAX]; /* tag without a leading v */
     char          name[PF_UPDATE_NAME_MAX];
     char          date[PF_UPDATE_DATE_MAX];     /* YYYY-MM-DD of published_at */
-    char          notes[PF_UPDATE_NOTES_MAX];   /* body, newlines flattened */
+    char          notes[PF_UPDATE_NOTES_MAX];   /* body, paragraphs kept */
     char          url[PF_UPDATE_URL_MAX];       /* browser_download_url */
     unsigned long size;                         /* asset size in bytes */
     int           package;                      /* 1 = aglantha-psp.zip, 0 = bare EBOOT */
@@ -70,7 +70,8 @@ const char *pf_update_api_url(void);
 
 /* Parses a GitHub /releases array.  Drafts, prereleases and releases without
  * an EBOOT.PBP asset are skipped.  API order is preserved, so the first entry
- * is the latest stable release.  Notes are flattened and truncated. */
+ * is the latest stable release.  Notes keep single newlines and one blank line
+ * between paragraphs, collapsed whitespace and are truncated. */
 PfResult pf_update_parse_releases(const char *json, size_t len,
                                   PfUpdateList *out);
 

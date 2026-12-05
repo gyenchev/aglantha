@@ -25,18 +25,45 @@ void page_update_enter(App *a)
     if (p) {
         p->focus = 0;
         p->scroll = 0;
+        p->notes_key = 0;
+        p->desc_scroll = 0;
     }
     app_update_check(a);
 }
 
-static const PfUpdateRelease *update_selected(App *a)
+static const PfUpdateRelease *update_release_at(App *a, int index)
 {
-    int i = 0;
+    int i = index;
     if (a->update_list.count <= 0) return NULL;
-    if (app_page(a)) i = app_page(a)->focus;
     if (i < 0) i = 0;
     if (i >= a->update_list.count) i = a->update_list.count - 1;
     return &a->update_list.releases[i];
+}
+
+static const PfUpdateRelease *update_selected(App *a)
+{
+    Page *p = app_page(a);
+    return update_release_at(a, p ? p->focus : 0);
+}
+
+/* Fullscreen notes keep the selected release index in the new page. */
+static const PfUpdateRelease *update_notes_release(App *a)
+{
+    Page *p = app_page(a);
+    return update_release_at(a, p ? p->detail_focus : 0);
+}
+
+static void open_notes(App *a, Page *from)
+{
+    Page *p;
+    if (!a || !from || a->update_state != LOADED ||
+        a->update_list.count <= 0)
+        return;
+    p = app_push(a, PAGE_UPDATE_NOTES, "Release notes");
+    if (!p || p == from) return;
+    p->detail_focus = from->focus;
+    p->desc_scroll = 0;
+    app_enter_page(a, p);
 }
 
 static void draw_details(App *a, const Theme *t, int x, int y, int w, int h,
@@ -44,7 +71,7 @@ static void draw_details(App *a, const Theme *t, int x, int y, int w, int h,
 {
     const PfUpdateRelease *rel = update_selected(a);
     char line[220], size[32];
-    int notes_y, visible, max_scroll;
+    int notes_y, visible, max_scroll, notes_lh;
 
     ui_panel(t, x, y, w, h, t->panel, t->accent_dim);
     if (!rel) {
@@ -83,24 +110,23 @@ static void draw_details(App *a, const Theme *t, int x, int y, int w, int h,
 
     notes_y = y + 5 + lh * 4 + 2;
     port_rect(x + 8, notes_y - 3, w - 16, 1, t->panel_hi);
-    visible = (y + h - notes_y - 2) / lh;
+    notes_lh = text_wrap_line_height(1);
+    visible = (y + h - notes_y - 2) / notes_lh;
     if (visible < 1) visible = 1;
-    max_scroll = text_wrap_count(w - 16, 1, rel->notes) - visible;
+    max_scroll = text_wrap_count_notes(w - 16, 1, rel->notes) - visible;
     if (max_scroll < 0) max_scroll = 0;
     if (app_page(a) && app_page(a)->desc_scroll > max_scroll)
         app_page(a)->desc_scroll = max_scroll;
     if (app_page(a) && app_page(a)->desc_scroll < 0)
         app_page(a)->desc_scroll = 0;
     if (rel->notes[0])
-        text_draw_wrapped_from(x + 8, notes_y, w - 16, 1, t->text, rel->notes,
-                               app_page(a) ? app_page(a)->desc_scroll : 0,
-                               visible);
+        text_draw_wrapped_notes_from(x + 8, notes_y, w - 16, 1, t->text,
+                                     rel->notes,
+                                     app_page(a) ? app_page(a)->desc_scroll : 0,
+                                     visible);
     else
         text_draw_max(x + 8, notes_y, "No release notes supplied.", 1,
                       t->text_faint, w - 16);
-    if (max_scroll > 0)
-        text_draw(x + w - 60, y + 5, UI_BTN_UP UI_BTN_DOWN " Notes", 1,
-                  t->text_faint);
 }
 
 static int update_row_h(void)
@@ -227,6 +253,87 @@ static void draw_download(App *a, const Theme *t, int lh)
     }
 }
 
+void page_update_notes_enter(App *a)
+{
+    Page *p = app_page(a);
+    if (p) p->desc_scroll = 0;
+}
+
+void page_update_notes_draw(App *a)
+{
+    const Theme *t = app_theme(a);
+    Page *p = app_page(a);
+    const PfUpdateRelease *rel = update_notes_release(a);
+    char line[180], size[32];
+    int lh = text_line_height(1);
+    int wrap_lh = text_wrap_line_height(1);
+    int top = ui_metrics()->body_y + 2;
+    int bottom = PORT_SCREEN_H - ui_metrics()->footer_h - 2;
+    int x = UI_MARGIN, y = top;
+    int w = PORT_SCREEN_W - UI_MARGIN * 2;
+    int h = bottom - top;
+    int pad = 10;
+    int text_x = x + pad, text_y;
+    int text_w = w - pad * 2;
+    int visible, total, max_scroll;
+
+    ui_header(t, "Release notes", rel ? rel->tag : "");
+    ui_panel(t, x, y, w, h, t->panel, t->accent_dim);
+    if (!rel) {
+        text_draw(x + pad, y + 8, "No stable release selected", 1,
+                  t->text_dim);
+        ui_footer2(t, "", UI_BTN_CIRCLE " Back");
+        return;
+    }
+    pf_format_size(size, sizeof(size), rel->size);
+    snprintf(line, sizeof(line), "%s  %s", rel->tag, rel->name);
+    text_draw_max(text_x, y + 7, line, 1, t->accent, text_w);
+    if (rel->date[0])
+        snprintf(line, sizeof(line), "%s  %s", rel->date, size);
+    else
+        pf_strlcpy(line, size, sizeof(line));
+    text_draw_max(text_x, y + 7 + lh, line, 1, t->text_dim, text_w);
+
+    text_y = y + 7 + lh * 2 + 5;
+    port_rect(text_x, text_y - 3, text_w, 1, t->panel_hi);
+    visible = (y + h - text_y - 8) / wrap_lh;
+    if (visible < 1) visible = 1;
+    total = text_wrap_count_notes(text_w, 1, rel->notes);
+    max_scroll = total - visible;
+    if (max_scroll < 0) max_scroll = 0;
+    if (p) {
+        if (p->desc_scroll > max_scroll) p->desc_scroll = max_scroll;
+        if (p->desc_scroll < 0) p->desc_scroll = 0;
+    }
+    if (rel->notes[0])
+        text_draw_wrapped_notes_from(text_x, text_y, text_w, 1, t->text,
+                                     rel->notes, p ? p->desc_scroll : 0,
+                                     visible);
+    else
+        text_draw_max(text_x, text_y, "No release notes supplied.", 1,
+                      t->text_faint, text_w);
+    if (max_scroll > 0)
+        ui_scrollbar(t, x + w - 5, text_y, visible * wrap_lh,
+                     p ? p->desc_scroll : 0, total, visible);
+    ui_footer2(t, UI_BTN_UP UI_BTN_DOWN " Scroll", UI_BTN_CIRCLE " Back");
+}
+
+void page_update_notes_input(App *a, PfKey key)
+{
+    Page *p = app_page(a);
+    if (!p) return;
+    if (key == PFK_UP) {
+        p->desc_scroll--;
+    } else if (key == PFK_DOWN) {
+        p->desc_scroll++;
+    } else if (key == PFK_LEFT) {
+        p->desc_scroll -= 5;
+    } else if (key == PFK_RIGHT) {
+        p->desc_scroll += 5;
+    }
+    if (p->desc_scroll < 0) p->desc_scroll = 0;
+}
+
 void page_update_draw(App *a)
 {
     const Theme *t = app_theme(a);
@@ -252,7 +359,7 @@ void page_update_draw(App *a)
 
     if (a->update_state == LOADED && a->update_list.count > 0)
         ui_footer2(t, UI_BTN_CROSS " Install  " UI_BTN_SQUARE " Check again",
-                   UI_BTN_CIRCLE " Back");
+                   UI_BTN_L UI_BTN_R " Notes  " UI_BTN_CIRCLE " Back");
     else
         ui_footer2(t, UI_BTN_SQUARE " Check again", UI_BTN_CIRCLE " Back");
 }
@@ -266,6 +373,19 @@ void page_update_input(App *a, PfKey key)
         if (key == PFK_CIRCLE) app_pop(a);
         return;
     }
+    if (key == PFK_L || key == PFK_R) {
+        uint32_t now = port_now_ms();
+        if (p->notes_key && p->notes_key != (int)key &&
+            (uint32_t)(now - p->notes_at) < 500u) {
+            p->notes_key = 0;
+            open_notes(a, p);
+        } else {
+            p->notes_key = (int)key;
+            p->notes_at = now;
+        }
+        return;
+    }
+    p->notes_key = 0;
     if (key == PFK_UP) {
         if (p->focus > 0) p->focus--;
     } else if (key == PFK_DOWN) {
