@@ -15,13 +15,12 @@ on:
           - patch
         default: patch
       dry_run:
-        description: Build only, do not bump the version or publish
+        description: Build only, do not tag or publish
         type: boolean
         default: false
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: release
@@ -60,7 +59,14 @@ jobs:
           git reset --hard origin/main
           sha=$(git rev-parse HEAD)
 
-          old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
+          # The version comes from the tags, not from a file in main: nothing is
+          # committed for a release.  Falls back to the checked-in default
+          # before the first tag.
+          latest=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          old=${latest#v}
+          if [ -z "$old" ]; then
+            old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
+          fi
           major=${old%%.*}
           rest=${old#*.}
           minor=${rest%%.*}
@@ -73,7 +79,6 @@ jobs:
             mode=${BUMP:-patch}
           fi
 
-          latest=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           if [ "$mode" = minor ]; then
             # Previous minor release: the newest vX.Y.0 tag.
             since=$(git tag --list 'v*' --sort=-v:refname |
@@ -97,6 +102,11 @@ jobs:
             fi
           fi
 
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "since=$since" >> "$GITHUB_OUTPUT"
+
           if [ "$count" -eq 0 ]; then
             echo "nothing to release"
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -105,23 +115,14 @@ jobs:
 
           echo "releasing $old -> $new ($mode)"
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "old=$old" >> "$GITHUB_OUTPUT"
-          echo "new=$new" >> "$GITHUB_OUTPUT"
-          echo "since=$since" >> "$GITHUB_OUTPUT"
 
       - name: Run the host tests
         if: steps.check.outputs.changed == 'true'
         run: make test
 
-      - name: Bump the version
-        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
-        run: |
-          set -eu
-          tools/set_version.sh "${{ steps.check.outputs.old }}" \
-            "${{ steps.check.outputs.new }}"
-
       - name: Build the EBOOT and font zip
+        env:
+          VERSION: ${{ steps.check.outputs.new || steps.check.outputs.old }}
         run: |
           set -eu
           export PATH="/usr/local/pspdev/bin:$PATH"
@@ -129,59 +130,16 @@ jobs:
           test -s psp/EBOOT.PBP
           test -s build/aglantha-psp.zip
 
-      - name: Open and merge the release PR
-        if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
-        id: pr
-        run: |
-          set -eu
-          new="${{ steps.check.outputs.new }}"
-          branch="release/v$new"
-          git checkout -b "$branch"
-          git add -A
-          git commit -m "release: v$new"
-          git push "https://x-access-token:$TOKEN@github.com/$REPO.git" "$branch"
-          api="https://api.github.com/repos/$REPO"
-          payload=$(jq -n --arg t "Release v$new" --arg h "$branch" \
-            '{title:$t,head:$h,base:"main",body:"Automated version bump and release."}')
-          pr=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" "$api/pulls" -d "$payload")
-          num=$(printf '%s' "$pr" | jq -r '.number')
-          echo "opened PR #$num"
-          i=0
-          merge=""
-          while :; do
-            if merge=$(curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
-                -H "Accept: application/vnd.github+json" \
-                "$api/pulls/$num/merge" -d '{"merge_method":"squash"}'); then
-              break
-            fi
-            i=$((i + 1))
-            if [ "$i" -ge 20 ]; then
-              echo "could not merge PR #$num" >&2
-              exit 1
-            fi
-            sleep 6
-          done
-          sha=$(printf '%s' "$merge" | jq -r '.sha // empty')
-          [ -n "$sha" ] || { echo "merge returned no commit" >&2; exit 1; }
-          echo "merged PR #$num as $sha"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$api/git/refs/heads/$branch" >/dev/null 2>&1 || true
-
       - name: Tag and publish
         if: steps.check.outputs.changed == 'true' && inputs.dry_run != true
         env:
           NEW: ${{ steps.check.outputs.new }}
           SINCE: ${{ steps.check.outputs.since }}
-          SHA: ${{ steps.pr.outputs.sha }}
         run: |
           set -eu
           api="https://api.github.com/repos/$REPO"
-          # Tag the squash commit we just merged, even if main moved on since.
-          git fetch origin main
-          git cat-file -e "$SHA^{commit}"
+          # Tag the commit this run built and tested; main is not modified.
+          SHA=$(git rev-parse HEAD)
           git tag "v$NEW" "$SHA"
           git push "https://x-access-token:$TOKEN@github.com/$REPO.git" \
             "refs/tags/v$NEW"

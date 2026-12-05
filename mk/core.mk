@@ -4,6 +4,13 @@
 # Paths are relative to the repository root.  The PSP Makefile prefixes them
 # with ../ when compiling.
 
+# Releases are tagged, not committed: the release workflow passes VERSION, and
+# a dev build reports the newest tag instead of a stale checked-in number.
+VERSION ?= $(shell git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//')
+ifneq ($(VERSION),)
+CFLAGS += -DPF_VERSION=\"$(VERSION)\"
+endif
+
 # Portable first-party code used by both the host and the PSP.
 PORTABLE_SRC := \
 	base/util.c base/mem.c base/arena.c base/json.c base/log.c base/prefs.c \

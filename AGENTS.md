@@ -19,14 +19,15 @@ before modifying files.
 
 ## Versioning
 
-- The version is stored in `base/base.h` (`PF_VERSION`) and `docs/API.md`.
-- Change it only with `tools/set_version.sh <old> <new>`; the script fails if a
-  stale mention is left behind.
+- The version is not committed: the build sets `PF_VERSION` from the newest
+  `v*` tag (`mk/core.mk`), and the release workflow passes the next version
+  with `VERSION=<x.y.z>`. `base/base.h` only holds the fallback for builds
+  without git.
 - The latest release is the highest `v*` semver tag. If no tag exists, start
   from `v0.1.0`.
-- The release workflow bumps the version: every merge to `main` is a patch
+- The release workflow picks the next version: every merge to `main` is a patch
   bump, the daily run is a minor bump, and a manual dispatch defaults to patch
-  but can select minor. Do not bump it by hand.
+  but can select minor. Do not bump or tag by hand.
 
 ## PR and patch release workflow
 
@@ -94,17 +95,13 @@ gh workflow run release.yml -f dry_run=true       # build/test only
 
 A patch run exits when `main`'s tip already carries the latest release tag. A
 minor run exits when no non-release commits landed since the previous minor
-tag. It reads the current version from `base/base.h`, uses the previous tag
-(or the previous minor tag for a minor) as the changelog start, and uses
-`tools/set_version.sh` so every tracked version mention is updated.
+tag. It reads the current version from the previous tag and passes the next one
+to `make psp` as `VERSION`, so the built binary reports it. No release commit is
+made: the tag points at the `main` commit that was built and tested.
 
-The workflow needs `contents: write` and `pull-requests: write` through the
-repository `GITHUB_TOKEN`; the repository setting *Allow GitHub Actions to
-create and approve pull requests* must stay enabled. It:
+The workflow needs `contents: write` through the repository `GITHUB_TOKEN`. It:
 
-- opens and merges a `release/vX.Y.Z` PR (main requires a PR, not a direct
-  push);
-- tags `vX.Y.Z` on the merged main commit;
+- tags `vX.Y.Z` on the `main` commit it checked out, built and tested;
 - builds `EBOOT.PBP` and `aglantha-psp.zip`;
 - publishes the GitHub Release with the standard description structure:
   commit list since the previous tag, first-install steps, in-app updater and
@@ -112,9 +109,8 @@ create and approve pull requests* must stay enabled. It:
 - after a minor release, deletes every patch release and its tag so only the
   minor releases remain.
 
-Do not push version-bump commits or release tags by hand. A manual dispatch with
-`dry_run=true` builds and tests the artifacts without bumping, merging, or
-publishing.
+Do not push release tags by hand. A manual dispatch with `dry_run=true` builds
+and tests the artifacts without tagging or publishing.
 
 ## Post-sign-off build and test cleanup
 

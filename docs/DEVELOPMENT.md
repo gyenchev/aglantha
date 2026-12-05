@@ -326,21 +326,19 @@ revoke or delete the device in Jellyfin's dashboard when done.
 
 It can also be started on demand with `gh workflow run release.yml`; the manual
 `bump` input defaults to `patch` and can be set to `minor`. A manual dispatch
-with `dry_run=true` builds and tests without bumping, merging, or publishing.
+with `dry_run=true` builds and tests without tagging or publishing.
 
 - checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
-  runner, then resets to the current `origin/main` so a queued run bumps from
-  the latest state,
+  runner, then resets to the current `origin/main` so a queued run releases the
+  latest state,
 - skips when there is nothing to release: a patch run whose `main` tip already
   carries the latest tag, or a minor run without commits since the previous
   minor tag,
-- runs `make test`, bumps the version with `tools/set_version.sh`, which updates
-  every tracked place the version appears (`base/base.h`, `docs/API.md`) and
-  fails if a new one shows up,
-- builds `make psp` (EBOOT plus `build/aglantha-psp.zip`; the image needs
-  `$PSPDEV/bin` on `PATH` and the `zip` package),
-- opens a release PR, merges it (branch protection requires a PR, not a direct
-  push), tags the merge commit `v<version>` and publishes a release whose notes
+- runs `make test`,
+- builds `make psp` with `VERSION=<next version>` (EBOOT plus
+  `build/aglantha-psp.zip`; the image needs `$PSPDEV/bin` on `PATH` and the
+  `zip` package). The version is compiled in, so no release commit is made,
+- tags the commit it built `v<version>` and publishes a release whose notes
   follow the standard structure: the commit list since the previous tag (for a
   minor, every commit since the previous minor tag), first-install steps, the
   in-app updater and manual update steps, and the custom-firmware note,
@@ -348,5 +346,5 @@ with `dry_run=true` builds and tests without bumping, merging, or publishing.
 - after a minor release, deletes all patch releases and their tags, keeping the
   release list to one entry per minor version.
 
-The job runs with the repository's `GITHUB_TOKEN`; the repository setting
-*Allow GitHub Actions to create and approve pull requests* is enabled for it.
+The job runs with the repository's `GITHUB_TOKEN` and only needs `contents:
+write`.
