@@ -17,6 +17,7 @@ static void test_report_text(void)
     char url[PF_REPORT_URL_MAX];
     char token[PF_REPORT_TOKEN_MAX];
     char small[40];
+    char short_name[32];
     int number = -1;
     static const char *const RESPONSE =
         "{\"number\":42,\"html_url\":"
@@ -34,15 +35,28 @@ static void test_report_text(void)
     CHECK_STR(title, "Aglantha report: bad ? byte");
     CHECK_INT(pf_report_title("caf\xC3\xA9", title, sizeof(title)), PF_OK);
     CHECK_STR(title, "Aglantha report: caf\xC3\xA9");
+    CHECK_INT(pf_report_title("host 10.0.0.5", title, sizeof(title)), PF_OK);
+    CHECK_STR(title, "Aglantha report: host ********");
 
     CHECK_INT(pf_report_body("psp-01", "- RAM: 1 MB",
-                             "[0.1] host 10.0.0.5 user=alice ok\n",
+                             "[0.1] host 10.0.0.5 user=alice ok\n"
+                             "[0.2] wifi 192.168.1.9 fe80::1 "
+                             "aa:bb:cc:dd:ee:ff\n"
+                             "[0.3] mail bob@example.com SSID HomeNet\n",
                              "10.0.0.5", "alice", body, sizeof(body)), PF_OK);
     CHECK(strstr(body, "Aglantha report: psp-01") != NULL);
     CHECK(strstr(body, "10.0.0.5") == NULL);
     CHECK(strstr(body, "alice") == NULL);
     CHECK(strstr(body, "[0.1] host ******** user=***** ok") != NULL);
+    CHECK(strstr(body, "192.168.1.9") == NULL);
+    CHECK(strstr(body, "fe80::1") == NULL);
+    CHECK(strstr(body, "aa:bb:cc:dd:ee:ff") == NULL);
+    CHECK(strstr(body, "example.com") == NULL);
+    CHECK(strstr(body, "HomeNet") == NULL);
     CHECK(strstr(body, "~~~ log") != NULL);
+    snprintf(short_name, sizeof(short_name), "%s", "user=a about a");
+    pf_report_scrub(short_name, "a");
+    CHECK_STR(short_name, "user=* about *");
     CHECK_INT(pf_report_body("x", "m", "l", "h", "u", small, sizeof(small)),
               PF_E_MEM);
 

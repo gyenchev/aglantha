@@ -178,7 +178,8 @@ container as the Jellyfin credentials) and deletes `report.txt`. Then open
 
 The issue body carries the app version, platform, CPU, RAM, VPN state, cache
 counters and the run log. The Jellyfin host and user name are replaced with
-asterisks, and credentials are never logged. The Diagnostics screen shows the
+asterisks, and IP/MAC addresses, e-mail addresses and the Wi-Fi network name
+are anonymized. Credentials are never logged. The Diagnostics screen shows the
 created issue number and URL, or GitHub's error message if the request failed.
 Reports are public issues; anyone can read them, and a stolen card can be used
 to spam issues until you revoke the token on GitHub.
