@@ -38,7 +38,7 @@ void nw_request_report(NetWorker *w, const PfPlaybackReport *report)
     w->report_tail = (w->report_tail + 1) % NW_REPORT_EVENTS;
     w->report_count++;
     nw_unlock(w);
-    port_sema_post(w->wake);
+    port_sema_post(w->lanes[NW_LANE_CONTROL].wake);
 }
 
 void nw_wait_reports(NetWorker *w, int timeout_ms)
@@ -72,6 +72,7 @@ void nw_drain_reports(NetWorker *w)
         }
         nw_unlock(w);
         if (!have) return;
+        nw_sync_lane_api(w, NW_LANE_CONTROL);
 
         if ((int32_t)(r.seq - w->report_last_seq) < 0) {
             pf_logf("report: dropping stale report %u", (unsigned)r.seq);
@@ -83,7 +84,7 @@ void nw_drain_reports(NetWorker *w)
                 (w->vpn_enabled && !vpn_up())) {
                 pf_logf("report: skipped, network is down");
             } else {
-                res = api_report_playback(&w->api, &r, err, sizeof(err));
+                res = api_report_playback(&w->ctl_api, &r, err, sizeof(err));
                 if (res != PF_OK)
                     pf_logf("report: failed: %s",
                             err[0] ? err : "request failed");

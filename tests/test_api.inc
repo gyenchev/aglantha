@@ -712,6 +712,7 @@ static void test_worker(void)
     NwStats st;
     HomeData home;
     ItemDetail detail;
+    static ListData slow_list;
     int req = 1000, got;
     int waited;
 
@@ -740,6 +741,32 @@ static void test_worker(void)
     CHECK_STR(se.session.user_id, "user-1");
     pf_strlcpy(s.token, se.session.token, sizeof(s.token));
     pf_strlcpy(s.user_id, se.session.user_id, sizeof(s.user_id));
+
+    /* A slow API request must not hold the image lane: the poster finishes
+     * while the list is still sleeping in the fake server. */
+    {
+        int list_req = ++req;
+        uint32_t started = port_now_ms();
+        nw_request_list(w, list_req, "slow-list", 1, "Movie", NULL, 0, 48,
+                        PF_SORT_NAME, PF_FILTER_ALL);
+        nw_request_image(w, ++req, "m1", 0, "tag-lane", 5);
+        got = 0;
+        for (waited = 0; waited < 1200; waited += 10) {
+            if (nw_take_image(w, &ie)) { got = 1; break; }
+            port_sleep_ms(10);
+        }
+        CHECK_INT(got, 1);
+        CHECK_INT(ie.ok, 1);
+        CHECK(port_now_ms() - started < 1200);
+        memset(&slow_list, 0, sizeof(slow_list));
+        got = 0;
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_list(w, &list_req, &slow_list)) { got = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(got, 1);
+        CHECK_INT(slow_list.count, 0);
+    }
 
     nw_request_home(w, ++req, API_HOME_LIBS | API_HOME_RESUME | API_HOME_NEXTUP | API_HOME_LATEST);
     memset(&home, 0, sizeof(home));

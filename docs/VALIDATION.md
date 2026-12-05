@@ -32,6 +32,8 @@ Covered:
 - poster pack persistence, corruption preservation, explicit clear, compaction
   without evicting live entries, capacity limits and cache hits across restarts
 - worker auth/home/detail/image/mark, cache hit after worker restart
+- parallel network lanes: a slow API request does not block an image fetch
+  (and a blocked stream lane does not hold catalogue or image requests)
 - bandwidth sample parsing, worker measurement, fallback and VPN paths, and
   the settings suggestion UI
 - GitHub release parsing (drafts/prereleases/assets/notes), PBP magic and size

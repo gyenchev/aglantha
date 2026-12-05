@@ -41,30 +41,42 @@ static void image_buffers_free(NetWorker *w)
     w->imgbuf = NULL;
 }
 
-static int image_jobs_pending(NetWorker *w)
+/* The preload runs in the API lane, so it needs its own scratch to avoid
+ * racing a browsing image request in the image lane. */
+static int preload_buffers_alloc(NetWorker *w)
 {
-    int i, pending = 0;
-    nw_lock(w);
-    for (i = 0; i < w->job_count; i++) {
-        const NetJob *j = &w->jobs[(w->job_head + i) % NW_JOB_MAX];
-        if (j->kind == NJ_IMAGE) { pending = 1; break; }
+    if (!w->pre_img565)
+        w->pre_img565 = (uint16_t *)pf_mem_alloc(sizeof(uint16_t) *
+                                                 NW_POSTER_W * NW_POSTER_H);
+    if (!w->pre_imgbuf)
+        w->pre_imgbuf = (uint8_t *)pf_mem_alloc_aligned(NW_IMG_BUF_CAP, 64);
+    if (!w->pre_img565 || !w->pre_imgbuf) {
+        pf_mem_free(w->pre_img565);
+        pf_mem_free_aligned(w->pre_imgbuf);
+        w->pre_img565 = NULL;
+        w->pre_imgbuf = NULL;
+        return 0;
     }
-    nw_unlock(w);
-    return pending;
+    return 1;
 }
 
 void nw_job_browse(NetWorker *w)
 {
     if (pf_atomic_load(&w->browse_paused)) {
-        /* Image jobs already queued will free the buffers when they finish;
-         * freeing now would leave them with dangling pointers. */
-        if (!image_jobs_pending(w)) {
+        /* Image jobs already queued or running will free the buffers when
+         * they finish; freeing now would leave them with dangling pointers. */
+        nw_lock(w);
+        if (w->lanes[NW_LANE_IMAGE].count == 0 && !w->img_busy) {
             image_buffers_free(w);
             pf_logf("worker: browse buffers released");
         }
+        nw_unlock(w);
     } else {
-        image_buffers_alloc(w);
-        pf_logf("worker: browse buffers ready");
+        int ok;
+        nw_lock(w);
+        ok = image_buffers_alloc(w);
+        nw_unlock(w);
+        pf_logf("worker: browse buffers %s", ok ? "ready" : "unavailable");
     }
 }
 
@@ -94,8 +106,9 @@ static void blit_bank(uint16_t *bank, int bank_w, int bank_h, const uint16_t *sr
  * server returns 128x192 posters / 480x256 backdrops; the pack stores the
  * decoded 16-bit image at exactly that size.  Returns 0 when the image is
  * unavailable; *cached is 0 when it was fetched but could not be stored. */
-static int image_load(NetWorker *w, const char *id, const char *tag,
-                      int backdrop, int *cached)
+static int image_load(NetWorker *w, ApiCtx *api, const char *id,
+                      const char *tag, int backdrop, uint16_t *pixels,
+                      uint8_t *buf, int *cached)
 {
     char key[PF_CACHE_KEY_MAX];
     int wpx = backdrop ? NW_BACKDROP_W : NW_POSTER_W;
@@ -105,18 +118,17 @@ static int image_load(NetWorker *w, const char *id, const char *tag,
 
     if (cached) *cached = 0;
     poster_cache_key(key, sizeof(key), id, tag, backdrop);
-    if (w->cache && poster_cache_get(w->cache, key, w->img565, wpx, hpx)) {
+    if (nw_cache_get(w, key, pixels, wpx, hpx)) {
         if (cached) *cached = 1;
         return 1;
     }
     {
-        uint8_t *buf = w->imgbuf;
         size_t len = 0;
         PfResult r;
         PfResult dr = PF_E_UNSUPPORTED;
         pf_logf("image %s: fetch %s", id, backdrop ? "backdrop" : "poster");
         pf_log_flush();
-        r = api_fetch_image(&w->api, id, backdrop, tag, buf,
+        r = api_fetch_image(api, id, backdrop, tag, buf,
                             NW_IMG_BUF_CAP, &len, err, sizeof(err));
         pf_logf("image %s: fetch rc %d, %u bytes", id, (int)r,
                 (unsigned)len);
@@ -128,18 +140,21 @@ static int image_load(NetWorker *w, const char *id, const char *tag,
             int iw = 0, ih = 0;
             pf_logf("image %s: decode %u bytes", id, (unsigned)len);
             pf_log_flush();
+            port_mutex_lock(w->jpeg_lock);
             dr = port_jpeg_decode(buf, len, &rgba, &iw, &ih);
             pf_logf("image %s: decode rc %d %dx%d", id, (int)dr, iw, ih);
             pf_log_flush();
             if (dr == PF_OK && rgba) {
-                pf_image_scale_565(rgba, iw, ih, w->img565, wpx, hpx, backdrop, 0x0000);
+                pf_image_scale_565(rgba, iw, ih, pixels, wpx, hpx, backdrop,
+                                   0x0000);
                 ok = 1;
-                if (w->cache && poster_cache_put(w->cache, key, w->img565,
-                                                 wpx, hpx)) {
+                if (nw_cache_put(w, key, pixels, wpx, hpx)) {
                     w->last_put_ms = port_now_ms();
                     if (cached) *cached = 1;
                 }
-            } else {
+            }
+            port_mutex_unlock(w->jpeg_lock);
+            if (!ok) {
                 pf_logf("image %s: JPEG decode failed (%d bytes, %d)", id,
                         (int)len, (int)dr);
             }
@@ -161,16 +176,23 @@ void nw_job_image(NetWorker *w, NetJob *j)
         nw_post_image(w, j->req, j->slot, 0, j->id, backdrop);
         return;
     }
+    nw_sync_lane_api(w, NW_LANE_IMAGE);
+    nw_lock(w);
+    w->img_busy = 1;
     if (!image_buffers_alloc(w)) {
+        w->img_busy = 0;
+        nw_unlock(w);
         nw_post_image(w, j->req, j->slot, 0, j->id, backdrop);
         return;
     }
-    ok = image_load(w, j->id, j->tag, backdrop, &cached);
-    if (ok && cached && w->cache && w->cache->dirty) {
+    nw_unlock(w);
+    ok = image_load(w, &w->img_api, j->id, j->tag, backdrop, w->img565,
+                    w->imgbuf, &cached);
+    if (ok && cached && nw_cache_dirty(w)) {
         /* Persist the index with the payload instead of relying on the idle
          * timer; a crash or forced exit must not turn every cached thumbnail
          * into a redownload. */
-        poster_cache_flush(w->cache);
+        nw_cache_flush(w);
         w->last_flush_ms = w->last_put_ms;
     }
 
@@ -183,7 +205,10 @@ void nw_job_image(NetWorker *w, NetJob *j)
                       NW_POSTER_W, NW_POSTER_TEX_H, w->img565, wpx, hpx);
     }
     nw_post_image(w, j->req, j->slot, ok, j->id, backdrop);
+    nw_lock(w);
+    w->img_busy = 0;
     if (pf_atomic_load(&w->browse_paused)) image_buffers_free(w);
+    nw_unlock(w);
 }
 
 /* ------------------------------------------------ poster cache preload */
@@ -194,12 +219,12 @@ void nw_job_image(NetWorker *w, NetJob *j)
     "Movie,Series,Season,Episode,Video,MusicVideo,BoxSet,MusicAlbum,MusicArtist"
 #define NW_PRELOAD_BATCH 4
 
-static ListData preload_page;   /* worker thread only */
+static ListData preload_page;   /* API lane only */
 
 static void preload_finish(NetWorker *w)
 {
-    if (w->cache && w->cache->dirty) {
-        poster_cache_flush(w->cache);
+    if (nw_cache_dirty(w)) {
+        nw_cache_flush(w);
         w->last_flush_ms = w->last_put_ms;
     }
     nw_lock(w);
@@ -208,7 +233,10 @@ static void preload_finish(NetWorker *w)
     w->preload_index = 0;
     w->preload_start = 0;
     nw_unlock(w);
-    if (pf_atomic_load(&w->browse_paused)) image_buffers_free(w);
+    pf_mem_free(w->pre_img565);
+    pf_mem_free_aligned(w->pre_imgbuf);
+    w->pre_img565 = NULL;
+    w->pre_imgbuf = NULL;
     pf_logf("preload: stopped at %d/%d", w->preload_done, w->preload_total);
 }
 
@@ -218,7 +246,7 @@ void nw_job_preload(NetWorker *w, NetJob *j)
     (void)j;
     if (!w || !w->preload_active) return;
     if (pf_atomic_load(&w->preload_abort) || !w->cache ||
-        !image_buffers_alloc(w)) {
+        !preload_buffers_alloc(w)) {
         preload_finish(w);
         return;
     }
@@ -262,8 +290,14 @@ void nw_job_preload(NetWorker *w, NetJob *j)
         w->preload_done++;
         nw_unlock(w);
         if (it->image_id[0] && it->image_tag[0]) {
-            if (image_load(w, it->image_id, it->image_tag, 0, &cached) &&
-                !cached) {
+            int ok;
+            /* A dead poster socket must not sit on the API lane for the full
+             * catalogue budget; the next preload run retries it. */
+            w->api.io_timeout_ms = 10000;
+            ok = image_load(w, &w->api, it->image_id, it->image_tag, 0,
+                            w->pre_img565, w->pre_imgbuf, &cached);
+            w->api.io_timeout_ms = 0;
+            if (ok && !cached) {
                 pf_logf("preload: poster cache full at %d/%d",
                         w->preload_done, w->preload_total);
                 preload_finish(w);
@@ -276,8 +310,8 @@ void nw_job_preload(NetWorker *w, NetJob *j)
             return;
         }
     }
-    if (w->cache && w->cache->dirty) {
-        poster_cache_flush(w->cache);
+    if (nw_cache_dirty(w)) {
+        nw_cache_flush(w);
         w->last_flush_ms = w->last_put_ms;
     }
     nw_requeue_preload(w);

@@ -14,30 +14,15 @@
 #define TOTAL_TIMEOUT_MS 45000
 #define IO_CHUNK 8192
 
-/* While a stream is playing from the SD buffer the worker must not sit in a
- * dead socket for the full receive timeout: it has to get back to feeding the
- * decoder ring.  The stream job lowers this for its own fetches. */
-static uint32_t g_fetch_timeout_ms;
-
-void pf_http_set_timeout(uint32_t ms) { g_fetch_timeout_ms = ms; }
-static uint32_t recv_timeout_ms(void)
-{
-    return g_fetch_timeout_ms ? g_fetch_timeout_ms : RECV_TIMEOUT_MS;
-}
-static uint32_t connect_timeout_ms(void)
-{
-    return g_fetch_timeout_ms ? g_fetch_timeout_ms : CONNECT_TIMEOUT_MS;
-}
-static uint32_t total_timeout_ms(void)
-{
-    return g_fetch_timeout_ms ? g_fetch_timeout_ms * 2u : TOTAL_TIMEOUT_MS;
-}
+/* A request may set a shorter inactivity/connect timeout (the stream lane
+ * does) without changing the timeouts of every other network lane. */
 
 /* One request's transport.  Plain sockets and TLS share the read/write/close
  * calls below, so the HTTP parser does not branch on the scheme. */
 typedef struct HttpIo {
-    int    fd;
-    PfTls *tls;
+    int      fd;
+    PfTls   *tls;
+    uint32_t recv_ms;
 } HttpIo;
 
 static int io_send(HttpIo *io, const void *buf, size_t len, int timeout_ms)
@@ -121,7 +106,7 @@ static PfResult read_line(HttpIo *io, char *buf, size_t cap, uint32_t deadline)
         char c;
         int r;
         if (deadline_passed(deadline)) return PF_E_TIMEOUT;
-        r = io_recv(io, &c, 1, recv_timeout_ms());
+        r = io_recv(io, &c, 1, io->recv_ms);
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         if (c == '\n') {
@@ -165,7 +150,7 @@ static PfResult read_body_n(HttpIo *io, uint8_t *out, size_t cap, size_t *len,
             *truncated = 1;
             return PF_E_MEM;
         }
-        r = io_recv(io, tmp, chunk, recv_timeout_ms());
+        r = io_recv(io, tmp, chunk, io->recv_ms);
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
         memcpy(out + *len + done, tmp, (size_t)r);
@@ -213,10 +198,10 @@ static PfResult read_chunked(HttpIo *io, uint8_t *out, size_t cap, size_t *len,
         if (r != PF_OK) return r;
         {
             char crlf[3];
-            int rr = io_recv(io, crlf, 1, recv_timeout_ms());
+            int rr = io_recv(io, crlf, 1, io->recv_ms);
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = io_recv(io, crlf, 1, recv_timeout_ms());
+                rr = io_recv(io, crlf, 1, io->recv_ms);
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -284,7 +269,7 @@ static PfResult read_lines_feed(HttpIo *io, size_t want, int until_close,
         } else {
             chunk = sizeof(tmp);
         }
-        n = io_recv(io, tmp, chunk, recv_timeout_ms());
+        n = io_recv(io, tmp, chunk, io->recv_ms);
         if (n == PF_E_TIMEOUT) return until_close ? PF_OK : PF_E_TIMEOUT;
         if (n == 0) return until_close ? PF_OK : PF_E_NET;
         if (n < 0) return PF_E_NET;
@@ -306,10 +291,10 @@ static PfResult read_chunked_lines(HttpIo *io, uint32_t deadline, LineSink *s)
         if (s->stopped) return PF_OK;
         {
             char crlf[2];
-            int rr = io_recv(io, crlf, 1, (int)recv_timeout_ms());
+            int rr = io_recv(io, crlf, 1, (int)io->recv_ms);
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = io_recv(io, crlf + 1, 1, (int)recv_timeout_ms());
+                rr = io_recv(io, crlf + 1, 1, (int)io->recv_ms);
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -339,7 +324,7 @@ static PfResult read_data_feed(HttpIo *io, unsigned long want, int have_len,
             chunk = (size_t)PF_MINV(want - done, (unsigned long)sizeof(tmp));
         }
         if (deadline_passed(deadline)) return PF_E_TIMEOUT;
-        n = io_recv(io, tmp, chunk, (int)recv_timeout_ms());
+        n = io_recv(io, tmp, chunk, (int)io->recv_ms);
         if (n == PF_E_TIMEOUT) return have_len ? PF_E_TIMEOUT : PF_OK;
         if (n == 0) return have_len ? PF_E_NET : PF_OK;
         if (n < 0) return PF_E_NET;
@@ -364,10 +349,10 @@ static PfResult read_chunked_data(HttpIo *io, uint32_t deadline, DataSink *s)
         if (s->stopped) return PF_OK;
         {
             char crlf[2];
-            int rr = io_recv(io, crlf, 1, (int)recv_timeout_ms());
+            int rr = io_recv(io, crlf, 1, (int)io->recv_ms);
             if (rr <= 0) return PF_E_NET;
             if (crlf[0] == '\r') {
-                rr = io_recv(io, crlf + 1, 1, (int)recv_timeout_ms());
+                rr = io_recv(io, crlf + 1, 1, (int)io->recv_ms);
                 if (rr <= 0) return PF_E_NET;
             }
         }
@@ -380,7 +365,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                           PfHttpLineFn line_fn, void *line_ctx,
                           PfHttpDataFn data_fn, void *data_ctx,
                           PfHttpResult *res,
-                          char *err, size_t errcap, int depth)
+                          char *err, size_t errcap, int depth,
+                          uint32_t timeout_ms)
 {
     int fd;
     HttpIo hio;
@@ -389,6 +375,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     char headers[PF_HTTP_MAX_HEADER];
     size_t hn = 0;
     uint32_t deadline;
+    uint32_t recv_ms = timeout_ms ? timeout_ms : RECV_TIMEOUT_MS;
+    uint32_t connect_ms = timeout_ms ? timeout_ms : CONNECT_TIMEOUT_MS;
+    uint32_t total_ms = timeout_ms ? timeout_ms * 2u : TOTAL_TIMEOUT_MS;
     int r;
     int header_done = 0;
     PfResult status;
@@ -402,8 +391,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
      * timeout still catches a dead connection. */
     deadline = port_now_us() +
                ((line_fn || data_fn)
-                    ? (g_fetch_timeout_ms ? total_timeout_ms() : 240000u)
-                    : total_timeout_ms()) * 1000u;
+                    ? (timeout_ms ? total_ms : 240000u)
+                    : total_ms) * 1000u;
 
     pf_str_init(&req, req_buf, sizeof(req_buf));
     pf_str_printf(&req,
@@ -424,11 +413,12 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         return PF_E_MEM;
     }
 
-    fd = pf_net_connect(conn->host, conn->port, connect_timeout_ms(), err, errcap);
+    fd = pf_net_connect(conn->host, conn->port, (int)connect_ms, err, errcap);
     if (fd < 0) return (PfResult)fd;
 
     hio.fd = fd;
     hio.tls = NULL;
+    hio.recv_ms = recv_ms;
     if (conn->tls) {
         PfResult tr = pf_tls_open(fd, conn->host, &hio.tls, err, errcap);
         if (tr != PF_OK) {
@@ -464,7 +454,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 snprintf(err, errcap, "server timed out");
                 return PF_E_TIMEOUT;
             }
-            r = io_recv(&hio, &c, 1, recv_timeout_ms());
+            r = io_recv(&hio, &c, 1, hio.recv_ms);
             if (r == PF_E_TIMEOUT) {
                 io_close(&hio);
                 snprintf(err, errcap, "server timed out");
@@ -561,7 +551,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         return http_once(&next, next_method, next_path, next_headers,
                          next_body, next_body_len,
                          out, cap, prefix, line_fn, line_ctx,
-                         data_fn, data_ctx, res, err, errcap, depth + 1);
+                         data_fn, data_ctx, res, err, errcap, depth + 1,
+                         timeout_ms);
     }
 
     /* Body. */
@@ -667,7 +658,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                     status = PF_E_TIMEOUT;
                     break;
                 }
-                n = io_recv(&hio, tmp, sizeof(tmp), recv_timeout_ms());
+                n = io_recv(&hio, tmp, sizeof(tmp), hio.recv_ms);
                 if (n == 0) { status = PF_OK; break; }
                 if (n == PF_E_TIMEOUT) { status = PF_OK; break; }
                 if (n < 0) { status = PF_E_NET; break; }
@@ -715,8 +706,21 @@ PfResult pf_http_request(const PfConnConfig *conn,
                          uint8_t *out, size_t cap, PfHttpResult *result,
                          char *err, size_t errcap)
 {
-    return pf_http_request_prefix(conn, method, path, extra_headers, body,
-                                  body_len, out, cap, 0, result, err, errcap);
+    return pf_http_request_timeout(conn, 0, method, path, extra_headers,
+                                   body, body_len, out, cap, result, err,
+                                   errcap);
+}
+
+PfResult pf_http_request_timeout(const PfConnConfig *conn, uint32_t timeout_ms,
+                                 const char *method, const char *path,
+                                 const char *extra_headers,
+                                 const void *body, size_t body_len,
+                                 uint8_t *out, size_t cap, PfHttpResult *result,
+                                 char *err, size_t errcap)
+{
+    return pf_http_request_prefix_timeout(conn, timeout_ms, method, path,
+                                          extra_headers, body, body_len, out,
+                                          cap, 0, result, err, errcap);
 }
 
 PfResult pf_http_request_prefix(const PfConnConfig *conn,
@@ -727,12 +731,26 @@ PfResult pf_http_request_prefix(const PfConnConfig *conn,
                                 PfHttpResult *result,
                                 char *err, size_t errcap)
 {
+    return pf_http_request_prefix_timeout(conn, 0, method, path, extra_headers,
+                                          body, body_len, out, cap, prefix,
+                                          result, err, errcap);
+}
+
+PfResult pf_http_request_prefix_timeout(const PfConnConfig *conn,
+                                        uint32_t timeout_ms,
+                                        const char *method, const char *path,
+                                        const char *extra_headers,
+                                        const void *body, size_t body_len,
+                                        uint8_t *out, size_t cap, int prefix,
+                                        PfHttpResult *result,
+                                        char *err, size_t errcap)
+{
     char local_err[160];
     if (!err) { err = local_err; errcap = sizeof(local_err); }
     if (errcap) err[0] = 0;
     return http_once(conn, method, path, extra_headers, body, body_len,
                      out, cap, prefix, NULL, NULL, NULL, NULL, result, err,
-                     errcap, 0);
+                     errcap, 0, timeout_ms);
 }
 
 PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
@@ -740,6 +758,17 @@ PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
                            PfHttpLineFn fn, void *ctx,
                            PfHttpResult *result,
                            char *err, size_t errcap)
+{
+    return pf_http_get_lines_timeout(conn, 0, path, extra_headers, fn, ctx,
+                                     result, err, errcap);
+}
+
+PfResult pf_http_get_lines_timeout(const PfConnConfig *conn,
+                                   uint32_t timeout_ms, const char *path,
+                                   const char *extra_headers,
+                                   PfHttpLineFn fn, void *ctx,
+                                   PfHttpResult *result,
+                                   char *err, size_t errcap)
 {
     char local_err[160];
     PfHttpResult local_result;
@@ -751,7 +780,8 @@ PfResult pf_http_get_lines(const PfConnConfig *conn, const char *path,
         return PF_E_ARG;
     }
     return http_once(conn, "GET", path, extra_headers, NULL, 0,
-                     NULL, 0, 0, fn, ctx, NULL, NULL, result, err, errcap, 0);
+                     NULL, 0, 0, fn, ctx, NULL, NULL, result, err, errcap, 0,
+                     timeout_ms);
 }
 
 PfResult pf_http_get_stream(const PfConnConfig *conn, const char *path,
@@ -759,6 +789,17 @@ PfResult pf_http_get_stream(const PfConnConfig *conn, const char *path,
                             PfHttpDataFn fn, void *ctx,
                             PfHttpResult *result,
                             char *err, size_t errcap)
+{
+    return pf_http_get_stream_timeout(conn, 0, path, extra_headers, fn, ctx,
+                                      result, err, errcap);
+}
+
+PfResult pf_http_get_stream_timeout(const PfConnConfig *conn,
+                                    uint32_t timeout_ms, const char *path,
+                                    const char *extra_headers,
+                                    PfHttpDataFn fn, void *ctx,
+                                    PfHttpResult *result,
+                                    char *err, size_t errcap)
 {
     char local_err[160];
     PfHttpResult local_result;
@@ -770,5 +811,6 @@ PfResult pf_http_get_stream(const PfConnConfig *conn, const char *path,
         return PF_E_ARG;
     }
     return http_once(conn, "GET", path, extra_headers, NULL, 0,
-                     NULL, 0, 0, NULL, NULL, fn, ctx, result, err, errcap, 0);
+                     NULL, 0, 0, NULL, NULL, fn, ctx, result, err, errcap, 0,
+                     timeout_ms);
 }

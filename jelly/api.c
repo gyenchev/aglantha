@@ -115,8 +115,9 @@ static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
         } else {
             snprintf(hdr2, sizeof(hdr2), "%sAccept: application/json\r\n", hdr);
         }
-        r = pf_http_request(&ctx->conn, method, path, hdr2, body, body_len,
-                            out, cap, &hr, err, errcap);
+        r = pf_http_request_timeout(&ctx->conn, ctx->io_timeout_ms, method,
+                                    path, hdr2, body, body_len, out, cap, &hr,
+                                    err, errcap);
         ctx->last_http = hr.status;
         if (out_len) *out_len = hr.body_len;
         if (r == PF_OK) return PF_OK;
@@ -1354,7 +1355,7 @@ PfResult api_playlist_remove(ApiCtx *ctx, const char *playlist_id,
 PfResult api_report_playback(ApiCtx *ctx, const PfPlaybackReport *report,
                              char *err, size_t errcap)
 {
-    char path[700], body[1600];
+    char path[700], body[1600], response[512];
     int n;
     if (!ctx || !report) return PF_E_ARG;
     pf_playback_report_path(ctx, report->kind, path, sizeof(path));
@@ -1363,8 +1364,11 @@ PfResult api_report_playback(ApiCtx *ctx, const PfPlaybackReport *report,
         if (err && errcap) snprintf(err, errcap, "Playback report is too large");
         return PF_E_MEM;
     }
+    /* Reports get a private response buffer: the control lane must not touch
+     * the API lane's JSON scratch. */
     return api_request(ctx, "POST", path, "application/json", body, (size_t)n,
-                       1, 1, NULL, 0, NULL, err, errcap);
+                       0, 1, (uint8_t *)response, sizeof(response) - 1, NULL,
+                       err, errcap);
 }
 
 static PfResult api_mark(ApiCtx *ctx, const char *item_id, int favorite, int on,
@@ -1443,8 +1447,9 @@ static PfResult fetch_path(ApiCtx *ctx, const char *path, uint8_t *out,
     {
         char hdr2[900];
         snprintf(hdr2, sizeof(hdr2), "%sAccept: */*\r\n", hdr);
-        r = pf_http_request_prefix(&ctx->conn, "GET", path, hdr2, NULL, 0,
-                                   out, cap, prefix, &hr, err, errcap);
+        r = pf_http_request_prefix_timeout(&ctx->conn, ctx->io_timeout_ms,
+                                           "GET", path, hdr2, NULL, 0, out,
+                                           cap, prefix, &hr, err, errcap);
     }
     ctx->last_http = hr.status;
     if (out_len) *out_len = hr.body_len;
@@ -1557,8 +1562,9 @@ PfResult api_fetch_playlist_window(ApiCtx *ctx, const char *path,
     {
         char hdr2[900];
         snprintf(hdr2, sizeof(hdr2), "%sAccept: */*\r\n", hdr);
-        r = pf_http_get_lines(&ctx->conn, path, hdr2, playlist_line_cb, win,
-                              &hr, err, errcap);
+        r = pf_http_get_lines_timeout(&ctx->conn, ctx->io_timeout_ms, path,
+                                      hdr2, playlist_line_cb, win, &hr, err,
+                                      errcap);
     }
     ctx->last_http = hr.status;
     if (r == PF_E_HTTP && hr.status == 404) return PF_E_NOTFOUND;
@@ -1579,8 +1585,9 @@ PfResult api_fetch_image(ApiCtx *ctx, const char *item_id, int backdrop,
     {
         char hdr2[900];
         snprintf(hdr2, sizeof(hdr2), "%sAccept: image/jpeg,image/png,*/*\r\n", hdr);
-        r = pf_http_request(&ctx->conn, "GET", path, hdr2, NULL, 0,
-                            out, cap, &hr, err, errcap);
+        r = pf_http_request_timeout(&ctx->conn, ctx->io_timeout_ms, "GET",
+                                    path, hdr2, NULL, 0, out, cap, &hr, err,
+                                    errcap);
     }
     ctx->last_http = hr.status;
     if (out_len) *out_len = hr.body_len;

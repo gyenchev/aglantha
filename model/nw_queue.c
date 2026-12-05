@@ -13,18 +13,52 @@
 #include "base/log.h"
 #include "port/port.h"
 
+static int lane_for_kind(int kind)
+{
+    switch (kind) {
+    case NJ_IMAGE: return NW_LANE_IMAGE;
+    case NJ_STREAM: return NW_LANE_STREAM;
+    case NJ_SUBTITLE: return NW_LANE_CONTROL;
+    default: return NW_LANE_API;
+    }
+}
+
 void nw_enqueue(NetWorker *w, const NetJob *job)
 {
-    /* Progress reports are not urgent; start/stop reports and navigation
-     * must not wait behind a screenful of poster downloads. */
-    int priority = job->kind != NJ_IMAGE && job->kind != NJ_PING &&
-                   job->kind != NJ_PRELOAD;
+    NwLane *lane;
+    int priority;
+    if (!w || !job) return;
+    lane = &w->lanes[lane_for_kind(job->kind)];
+    /* Navigation and marks must not wait behind a screenful of poster
+     * downloads.  Images and preload are kept at the back of the API queue;
+     * the other lanes are FIFO. */
+    priority = lane->id == NW_LANE_API && job->kind != NJ_IMAGE &&
+               job->kind != NJ_PING && job->kind != NJ_PRELOAD;
     nw_lock(w);
-    if (w->job_count >= NW_JOB_MAX) {
+    if (job->kind == NJ_SUBTITLE) {
+        /* A new track supersedes an older one still waiting in the control
+         * lane; one subtitle fetch at a time is enough. */
+        int i, kept = 0;
+        for (i = 0; i < lane->count; i++) {
+            int src = (lane->head + i) % lane->cap;
+            if (lane->jobs[src].kind == NJ_SUBTITLE) continue;
+            if (kept != i) lane->jobs[(lane->head + kept) % lane->cap] = lane->jobs[src];
+            kept++;
+        }
+        lane->count = kept;
+    }
+    if (job->kind == NJ_STREAM && lane->count > 0) {
+        /* Only one playback can run; replace the queued stream request. */
+        lane->jobs[(lane->head + lane->count - 1) % lane->cap] = *job;
+        nw_unlock(w);
+        port_sema_post(lane->wake);
+        return;
+    }
+    if (lane->count >= lane->cap) {
         if (job->kind == NJ_PRELOAD) w->preload_active = 0;
         nw_unlock(w);
         if (job->kind == NJ_IMAGE) {
-            pf_logf("worker: queue full, failing image request %d", job->req);
+            pf_logf("worker: image queue full, failing request %d", job->req);
             nw_post_image(w, job->req, job->slot, 0, job->id, job->backdrop);
         } else if (job->kind == NJ_PING) {
             /* Keepalives are disposable. */
@@ -33,44 +67,46 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
         } else if (job->kind == NJ_PRELOAD) {
             pf_logf("worker: queue full, poster preload stopped");
         } else {
-            pf_logf("worker: queue full, dropping job %d", job->kind);
+            pf_logf("worker: lane %d full, dropping job %d", lane->id,
+                    job->kind);
             nw_post_error(w, job->req, job->kind, "Network queue full");
         }
         return;
     }
     if (priority) {
-        w->job_head = (w->job_head + NW_JOB_MAX - 1) % NW_JOB_MAX;
-        w->jobs[w->job_head] = *job;
+        lane->head = (lane->head + lane->cap - 1) % lane->cap;
+        lane->jobs[lane->head] = *job;
     } else {
-        w->jobs[(w->job_head + w->job_count) % NW_JOB_MAX] = *job;
+        lane->jobs[(lane->head + lane->count) % lane->cap] = *job;
     }
-    w->job_count++;
+    lane->count++;
     nw_unlock(w);
-    port_sema_post(w->wake);
+    port_sema_post(lane->wake);
 }
 
-int nw_take_pending_subtitle(NetWorker *w, NetJob *out)
+
+void nw_sync_lane_api(NetWorker *w, int lane)
 {
-    int i, kept = 0, found = 0;
-    nw_lock(w);
-    for (i = 0; i < w->job_count; i++) {
-        int src = (w->job_head + i) % NW_JOB_MAX;
-        if (w->jobs[src].kind == NJ_SUBTITLE) {
-            /* Subtitle changes supersede earlier selections; enqueue puts the
-             * newest request first. */
-            if (!found) {
-                *out = w->jobs[src];
-                found = 1;
-            }
-            continue;
-        }
-        if (kept != i)
-            w->jobs[(w->job_head + kept) % NW_JOB_MAX] = w->jobs[src];
-        kept++;
+    ApiCtx *dst;
+    if (!w || lane <= NW_LANE_API || lane >= NW_LANE_COUNT) return;
+    switch (lane) {
+    case NW_LANE_IMAGE: dst = &w->img_api; break;
+    case NW_LANE_STREAM: dst = &w->stream_api; break;
+    default: dst = &w->ctl_api; break;
     }
-    if (found) w->job_count = kept;
+    nw_lock(w);
+    memset(dst, 0, sizeof(*dst));
+    dst->conn = w->conn;
+    dst->session = w->lane_session;
     nw_unlock(w);
-    return found;
+    dst->on_auth = NULL;
+    dst->on_auth_ud = NULL;
+    /* The stream lane must return to the decoder feed quickly; the control
+     * lane must not sit on a dead subtitle/report socket for the full API
+     * budget.  The API and image lanes keep the normal request budget. */
+    if (lane == NW_LANE_STREAM) dst->io_timeout_ms = 2000u;
+    else if (lane == NW_LANE_CONTROL) dst->io_timeout_ms = 5000u;
+    else dst->io_timeout_ms = 0u;
 }
 
 void nw_set_config(NetWorker *w, const Settings *s, int clear_auth)
@@ -82,6 +118,7 @@ void nw_set_config(NetWorker *w, const Settings *s, int clear_auth)
         ? w->pending_clear_auth || clear_auth : clear_auth;
     w->config_pending = 1;
     nw_unlock(w);
+    port_sema_post(w->lanes[NW_LANE_API].wake);
     pf_logf("worker: config updated (%s:%d%s, vpn %s)", s->conn.host, s->conn.port,
             clear_auth ? ", auth cleared" : "", s->vpn_enabled ? "on" : "off");
 }
@@ -468,7 +505,7 @@ void nw_request_cache_seek(NetWorker *w, int req, long long ticks)
      * acquire-loads the flag.  The worker still reads the pair under lock. */
     pf_atomic_store(&w->cache_seek_req, 1);
     nw_unlock(w);
-    port_sema_post(w->wake);
+    port_sema_post(w->lanes[NW_LANE_STREAM].wake);
 }
 
 void nw_request_clear_cache(NetWorker *w)
@@ -494,6 +531,7 @@ void nw_preload_toggle(NetWorker *w)
     if (w->preload_active) {
         pf_atomic_store(&w->preload_abort, 1);
         nw_unlock(w);
+        port_sema_post(w->lanes[NW_LANE_API].wake);
         return;
     }
     w->preload_active = 1;

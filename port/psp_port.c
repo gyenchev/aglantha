@@ -465,15 +465,51 @@ void port_input_poll(PortInput *in)
     g_last_input_ms = now;
 }
 
+static volatile int g_hook_lock, g_hook_users, g_hook_changing;
+
+static void hook_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_hook_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void hook_unlock(void)
+{
+    __sync_lock_release(&g_hook_lock);
+}
+
 void port_set_wait_hook(PortWaitHook fn, void *ctx)
 {
+    hook_lock();
+    /* Stop new callbacks and wait for the ones in flight before changing the
+     * context. */
+    g_hook_changing = 1;
+    while (g_hook_users) {
+        hook_unlock();
+        port_sleep_ms(1);
+        hook_lock();
+    }
     g_wait_hook = fn;
     g_wait_ctx = ctx;
+    g_hook_changing = 0;
+    hook_unlock();
 }
 
 void port_wait_hook(void)
 {
-    if (g_wait_hook) g_wait_hook(g_wait_ctx);
+    PortWaitHook fn;
+    void *ctx;
+    hook_lock();
+    fn = g_hook_changing ? NULL : g_wait_hook;
+    ctx = g_wait_ctx;
+    if (fn) g_hook_users++;
+    hook_unlock();
+    if (fn) {
+        fn(ctx);
+        hook_lock();
+        g_hook_users--;
+        hook_unlock();
+    }
 }
 
 /* -------------------------------------------------------------- lifecycle */
@@ -1586,6 +1622,11 @@ PfResult port_thread_join(PortThread *t, int timeout_ms)
 void port_thread_destroy(PortThread *t) { pf_mem_free(t); }
 unsigned port_thread_count(void) { return g_threads; }
 
+int port_thread_is_self(const PortThread *t)
+{
+    return t && sceKernelGetThreadId() == t->id;
+}
+
 /* -------------------------------------------------------------------- jpeg */
 static int g_jpeg_inited;
 static int g_jpeg_ctx_w, g_jpeg_ctx_h;
@@ -1827,10 +1868,24 @@ int port_hw_id(uint8_t *out, size_t cap)
 static SceUID g_large_uid[PORT_LARGE_SLOTS] = { -1, -1, -1, -1 };
 static void *g_large_ptr[PORT_LARGE_SLOTS];
 
+static volatile int g_large_lock;
+
+static void large_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_large_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void large_unlock(void)
+{
+    __sync_lock_release(&g_large_lock);
+}
+
 void *port_mem_alloc_large(size_t bytes)
 {
     int i;
     void *p;
+    large_lock();
     for (i = 0; i < PORT_LARGE_SLOTS; i++) {
         if (g_large_uid[i] >= 0) continue;
         g_large_uid[i] = sceKernelAllocPartitionMemory(
@@ -1838,17 +1893,21 @@ void *port_mem_alloc_large(size_t bytes)
             (SceSize)bytes, NULL);
         if (g_large_uid[i] < 0) {
             g_large_uid[i] = -1;
+            large_unlock();
             return NULL;
         }
         p = sceKernelGetBlockHeadAddr(g_large_uid[i]);
         if (!p) {
             sceKernelFreePartitionMemory(g_large_uid[i]);
             g_large_uid[i] = -1;
+            large_unlock();
             return NULL;
         }
         g_large_ptr[i] = p;
+        large_unlock();
         return p;
     }
+    large_unlock();
     return NULL;
 }
 
@@ -1856,11 +1915,13 @@ void port_mem_free_large(void *ptr)
 {
     int i;
     if (!ptr) return;
+    large_lock();
     for (i = 0; i < PORT_LARGE_SLOTS; i++) {
         if (g_large_ptr[i] != ptr) continue;
         sceKernelFreePartitionMemory(g_large_uid[i]);
         g_large_uid[i] = -1;
         g_large_ptr[i] = NULL;
-        return;
+        break;
     }
+    large_unlock();
 }

@@ -13,6 +13,10 @@
 
 typedef struct PfTls PfTls;
 
+/* Serialises mbedTLS global state (the shared DRBG) across network lanes. */
+void pf_tls_lock_init(void);
+void pf_tls_lock_shutdown(void);
+
 /* Wraps an already-connected socket.  `host` is used for SNI and certificate
  * hostname verification.  On failure `*out` is untouched and `err` explains
  * why.  The caller still owns `fd`. */

@@ -2,6 +2,7 @@
 #include "model/nw_internal.h"
 #include "io/net.h"
 #include "io/http.h"
+#include "io/tls.h"
 #include "vpn/vpn.h"
 #include "jelly/image.h"
 #include "jelly/hls.h"
@@ -37,6 +38,7 @@ void nw_auth_cb(void *ud, ApiCtx *ctx)
     pf_strlcpy(ev.user, ctx->conn.user, sizeof(ev.user));
     nw_lock(w);
     w->session = ev;
+    w->lane_session = ctx->session;
     w->session_ready = 1;
     nw_unlock(w);
 }
@@ -66,14 +68,71 @@ static void configure_api(NetWorker *w, const Settings *s, int clear_auth)
         nw_stream_reserve_feed(w);
     w->api.on_auth = nw_auth_cb;
     w->api.on_auth_ud = w;
+    w->lane_session = w->api.session;
     if (!w->api.session.device_id[0])
         snprintf(w->api.session.device_id, sizeof(w->api.session.device_id),
                  "aglantha-%08x", (unsigned)port_random());
 }
 
-static void process(NetWorker *w, NetJob *j)
+int nw_cache_get(NetWorker *w, const char *key, void *pixels, int wpx, int hpx)
 {
-    if (j->kind != NJ_CLEAR_CACHE) {
+    int ok;
+    if (!w || !w->cache) return 0;
+    port_mutex_lock(w->cache_lock);
+    ok = poster_cache_get(w->cache, key, pixels, wpx, hpx);
+    port_mutex_unlock(w->cache_lock);
+    return ok;
+}
+
+int nw_cache_put(NetWorker *w, const char *key, const void *pixels, int wpx,
+                 int hpx)
+{
+    int ok;
+    if (!w || !w->cache) return 0;
+    port_mutex_lock(w->cache_lock);
+    ok = poster_cache_put(w->cache, key, pixels, wpx, hpx);
+    port_mutex_unlock(w->cache_lock);
+    return ok;
+}
+
+void nw_cache_flush(NetWorker *w)
+{
+    if (!w || !w->cache) return;
+    port_mutex_lock(w->cache_lock);
+    poster_cache_flush(w->cache);
+    port_mutex_unlock(w->cache_lock);
+}
+
+void nw_cache_clear(NetWorker *w)
+{
+    if (!w || !w->cache) return;
+    port_mutex_lock(w->cache_lock);
+    poster_cache_clear(w->cache);
+    port_mutex_unlock(w->cache_lock);
+}
+
+int nw_cache_dirty(NetWorker *w)
+{
+    int dirty;
+    if (!w || !w->cache) return 0;
+    port_mutex_lock(w->cache_lock);
+    dirty = w->cache->dirty;
+    port_mutex_unlock(w->cache_lock);
+    return dirty;
+}
+
+void nw_cache_stats(NetWorker *w, int *entries, uint32_t *bytes,
+                    uint32_t *max, int *hits, int *misses)
+{
+    if (!w || !w->cache) return;
+    port_mutex_lock(w->cache_lock);
+    poster_cache_stats(w->cache, entries, bytes, max, hits, misses);
+    port_mutex_unlock(w->cache_lock);
+}
+
+static void process(NetWorker *w, NetJob *j, int lane)
+{
+    if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE) {
         char verr[160] = "";
         if (nw_vpn_sync(w, verr, sizeof(verr)) != 0) {
             nw_post_error(w, j->req, j->kind, verr);
@@ -91,8 +150,8 @@ static void process(NetWorker *w, NetJob *j)
         nw_unlock(w);
         return;
     }
-    if (j->kind != NJ_CLEAR_CACHE && j->kind != NJ_IMAGE &&
-        j->kind != NJ_REPORT && j->kind != NJ_PING) {
+    if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE &&
+        j->kind != NJ_IMAGE && j->kind != NJ_REPORT && j->kind != NJ_PING) {
         PfResult nr = port_net_ensure(30000);
         if (nr != PF_OK) {
             const char *msg = nr == PF_E_TIMEOUT
@@ -131,25 +190,34 @@ static void process(NetWorker *w, NetJob *j)
     case NJ_MARK_PLAYED:
     case NJ_MARK_FAV: nw_job_mark(w, j); break;
     case NJ_CLEAR_CACHE:
-        /* Only the worker touches the cache, so no lock is needed here. */
-        if (w->cache) poster_cache_clear(w->cache);
+        nw_cache_clear(w);
         pf_logf("poster cache cleared");
         break;
     default: break;
     }
-    nw_lock(w);
-    if (w->vpn_enabled) {
-        pf_strlcpy(w->vpn_state, vpn_state(), sizeof(w->vpn_state));
-        pf_strlcpy(w->vpn_error, vpn_error(), sizeof(w->vpn_error));
+    {
+        char vstate[24] = "", verr[160] = "";
+        if (w->vpn_enabled) {
+            pf_net_vpn_lock();
+            pf_strlcpy(vstate, vpn_state(), sizeof(vstate));
+            pf_strlcpy(verr, vpn_error(), sizeof(verr));
+            pf_net_vpn_unlock();
+        }
+        nw_lock(w);
+        if (w->vpn_enabled) {
+            pf_strlcpy(w->vpn_state, vstate, sizeof(w->vpn_state));
+            pf_strlcpy(w->vpn_error, verr, sizeof(w->vpn_error));
+        }
+        w->jobs_done++;
+        nw_unlock(w);
     }
-    w->jobs_done++;
-    nw_unlock(w);
 }
 
 static void worker_main(void *arg)
 {
-    NetWorker *w = (NetWorker *)arg;
-    pf_logf("worker: started");
+    NwLane *lane = (NwLane *)arg;
+    NetWorker *w = lane->w;
+    pf_logf("worker: lane %d started", lane->id);
     for (;;) {
         NetJob job;
         Settings config;
@@ -158,72 +226,96 @@ static void worker_main(void *arg)
         int clear_auth = 0;
         if (pf_atomic_load(&w->stop)) break;
         nw_lock(w);
-        if (w->config_pending) {
+        if (lane->id == NW_LANE_API && w->config_pending) {
             config = w->pending_config;
             clear_auth = w->pending_clear_auth;
             w->config_pending = 0;
             apply_config = 1;
         }
-        if (w->job_count > 0) {
-            job = w->jobs[w->job_head];
-            w->job_head = (w->job_head + 1) % NW_JOB_MAX;
-            w->job_count--;
+        if (lane->count > 0) {
+            job = lane->jobs[lane->head];
+            lane->head = (lane->head + 1) % lane->cap;
+            lane->count--;
             have = 1;
         }
         nw_unlock(w);
         if (apply_config) {
             /* ApiCtx and VPN setup are worker-owned; never mutate them while a
              * blocking request is using the current configuration. */
-            configure_api(w, &config, clear_auth);
             nw_lock(w);
+            configure_api(w, &config, clear_auth);
             w->vpn_enabled = config.vpn_enabled;
             pf_strlcpy(w->vpn_config_path, config.vpn_config_path,
                        sizeof(w->vpn_config_path));
             nw_unlock(w);
         }
         if (have) {
-            process(w, &job);
-            nw_drain_reports(w);
-            nw_vpn_maintain();
-            nw_vpn_refresh_stats(w);
+            process(w, &job, lane->id);
+            if (lane->id == NW_LANE_CONTROL) nw_drain_reports(w);
+            if (lane->id == NW_LANE_API) {
+                nw_vpn_maintain();
+                nw_vpn_refresh_stats(w);
+            }
             continue;
         }
-        nw_drain_reports(w);
-        port_sema_wait(w->wake, 200);
-        nw_vpn_maintain();
-        nw_vpn_refresh_stats(w);
+        if (lane->id == NW_LANE_CONTROL) nw_drain_reports(w);
+        if (lane->id == NW_LANE_API) {
+            nw_vpn_maintain();
+            nw_vpn_refresh_stats(w);
+        }
+        port_sema_wait(lane->wake, 200);
 
-        {
+        if (lane->id == NW_LANE_API) {
             uint32_t now = port_now_ms();
             int do_flush = 0;
             nw_lock(w);
-            if (w->cache && w->cache->dirty &&
+            if (w->cache &&
                 (pf_elapsed_ms_at_least(w->last_put_ms, now, 3000) ||
                  pf_elapsed_ms_at_least(w->last_flush_ms, now, 8000))) {
-                do_flush = 1;
+                do_flush = nw_cache_dirty(w);
                 w->last_flush_ms = now;
             }
             nw_unlock(w);
-            if (do_flush) poster_cache_flush(w->cache);
+            if (do_flush) nw_cache_flush(w);
         }
         pf_log_flush();
     }
-    nw_lock(w);
-    if (w->cache) poster_cache_flush(w->cache);
-    w->running = 0;
-    nw_unlock(w);
-    pf_logf("worker: stopped");
+    if (lane->id == NW_LANE_API) {
+        nw_cache_flush(w);
+        nw_lock(w);
+        w->running = 0;
+        nw_unlock(w);
+    }
+    pf_logf("worker: lane %d stopped", lane->id);
 }
 
 NetWorker *nw_start(const Settings *settings,
                     uint16_t *poster_bank, uint16_t *backdrop_bank)
 {
+    static const int lane_caps[NW_LANE_COUNT] = { 32, 32, 2, 8 };
+    static const char *lane_names[NW_LANE_COUNT] = {
+        "api", "img", "stream", "ctl"
+    };
+    static const int lane_stack[NW_LANE_COUNT] = { 192, 192, 192, 192 };
     NetWorker *w;
+    int i, started = 0;
     if (!settings || !poster_bank || !backdrop_bank) return NULL;
     w = (NetWorker *)pf_mem_calloc(1, sizeof(*w));
     if (!w) return NULL;
     if (port_mutex_init(&w->lock) != PF_OK) goto fail;
-    if (port_sema_init(&w->wake, 0) != PF_OK) goto fail;
+    if (port_mutex_init(&w->cache_lock) != PF_OK) goto fail;
+    if (port_mutex_init(&w->jpeg_lock) != PF_OK) goto fail;
+    for (i = 0; i < NW_LANE_COUNT; i++) {
+        NwLane *lane = &w->lanes[i];
+        lane->w = w;
+        lane->id = i;
+        lane->cap = lane_caps[i];
+        lane->jobs = (NetJob *)pf_mem_calloc((size_t)lane->cap, sizeof(NetJob));
+        if (!lane->jobs) goto fail;
+        if (port_sema_init(&lane->wake, 0) != PF_OK) goto fail;
+    }
+    /* Compatibility alias for callers that still wake the API lane. */
+    w->wake = w->lanes[NW_LANE_API].wake;
     w->poster_bank = poster_bank;
     w->backdrop_bank = backdrop_bank;
     w->running = 1;
@@ -254,20 +346,46 @@ NetWorker *nw_start(const Settings *settings,
     w->last_put_ms = port_now_ms();
     w->last_flush_ms = w->last_put_ms;
 
+    pf_net_lock_init();
+    pf_tls_lock_init();
     vpn_init();
-    if (port_thread_start(&w->thread, "net", worker_main, w, 192) != PF_OK) {
-        pf_logf("worker: could not start thread");
-        goto fail;
+    for (i = 0; i < NW_LANE_COUNT; i++) {
+        NwLane *lane = &w->lanes[i];
+        if (port_thread_start(&lane->thread, lane_names[i], worker_main, lane,
+                              lane_stack[i]) != PF_OK) {
+            pf_logf("worker: could not start lane %d", i);
+            pf_atomic_store(&w->stop, 1);
+            while (started > 0) {
+                NwLane *prev = &w->lanes[--started];
+                port_sema_post(prev->wake);
+                if (port_thread_join(prev->thread, 2000) == PF_OK)
+                    port_thread_destroy(prev->thread);
+                prev->thread = NULL;
+            }
+            goto fail;
+        }
+        started++;
     }
-    pf_logf("worker: %s", w->cache ? "cache ready" : "no cache");
+    pf_logf("worker: %d lanes, %s", NW_LANE_COUNT,
+            w->cache ? "cache ready" : "no cache");
     return w;
 
 fail:
+    pf_net_lock_shutdown();
+    pf_tls_lock_shutdown();
     if (w->cache) poster_cache_close(w->cache);
+    for (i = 0; i < NW_LANE_COUNT; i++) {
+        if (w->lanes[i].thread) port_thread_destroy(w->lanes[i].thread);
+        if (w->lanes[i].wake) port_sema_destroy(w->lanes[i].wake);
+        pf_mem_free(w->lanes[i].jobs);
+    }
+    if (w->cache_lock) port_mutex_destroy(w->cache_lock);
+    if (w->jpeg_lock) port_mutex_destroy(w->jpeg_lock);
     if (w->lock) port_mutex_destroy(w->lock);
-    if (w->wake) port_sema_destroy(w->wake);
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
+    pf_mem_free(w->pre_img565);
+    pf_mem_free_aligned(w->pre_imgbuf);
     pf_mem_free(w->text);
     pf_mem_free(w->trick_px);
     pf_mem_free(w->trick_buf);
@@ -284,31 +402,49 @@ fail:
 
 void nw_stop(NetWorker *w)
 {
+    int i, stopped = 1;
     if (!w) return;
-    /* Publish the exit request before anything that can wake the worker: the
-     * loop re-checks the flag after every wake-up, so a lost semaphore post
-     * cannot keep it alive.  SEQ_CST store (release). */
+    /* Publish the exit request before anything that can wake a lane: every
+     * loop re-checks the flag after a wake-up, so a lost semaphore post cannot
+     * keep it alive.  SEQ_CST store (release). */
     pf_atomic_store(&w->stop, 1);
-    /* A WireGuard handshake blocks the worker for its full timeout; cancel it
-     * so the join below does not have to wait for the whole retry window. */
+    /* A WireGuard handshake blocks its lane for the full timeout; cancel it
+     * so the joins below do not have to wait for the retry window. */
     vpn_cancel();
-    port_sema_post(w->wake);
-    if (port_thread_join(w->thread, 8000) == PF_OK) {
-        port_thread_destroy(w->thread);
-    } else {
-        pf_logf("worker: did not stop in 8s; leaving it to process exit");
-        return;
+    for (i = 0; i < NW_LANE_COUNT; i++)
+        if (w->lanes[i].wake) port_sema_post(w->lanes[i].wake);
+    for (i = 0; i < NW_LANE_COUNT; i++) {
+        NwLane *lane = &w->lanes[i];
+        if (!lane->thread) continue;
+        if (port_thread_join(lane->thread, 8000) == PF_OK) {
+            port_thread_destroy(lane->thread);
+            lane->thread = NULL;
+        } else {
+            pf_logf("worker: lane %d did not stop in 8s; leaving it",
+                    lane->id);
+            stopped = 0;
+        }
     }
+    if (!stopped) return;
     pf_net_use_vpn(0);
     vpn_stop();
+    pf_net_lock_shutdown();
+    pf_tls_lock_shutdown();
     if (w->cache) poster_cache_close(w->cache);
+    for (i = 0; i < NW_LANE_COUNT; i++) {
+        if (w->lanes[i].wake) port_sema_destroy(w->lanes[i].wake);
+        pf_mem_free(w->lanes[i].jobs);
+    }
+    port_mutex_destroy(w->cache_lock);
+    port_mutex_destroy(w->jpeg_lock);
     port_mutex_destroy(w->lock);
-    port_sema_destroy(w->wake);
     if (w->subtitle_ready) pf_mem_free((void *)w->subtitle.data);
     pf_mem_free(w->trick_px);
     pf_mem_free(w->trick_buf);
     pf_mem_free(w->img565);
     pf_mem_free_aligned(w->imgbuf);
+    pf_mem_free(w->pre_img565);
+    pf_mem_free_aligned(w->pre_imgbuf);
     pf_mem_free(w->text);
     pf_mem_free(w->plist);
     pf_mem_free(w->abuf);

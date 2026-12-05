@@ -38,10 +38,14 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
 - **UI thread** — input, page logic, drawing, texture uploads (at most three per
   frame: two posters and the backdrop). Never blocks on sockets, files or JPEG.
   Uses fixed storage.
-- **Network worker** — auth, catalogue requests, marks, image fetch, JPEG
-  decode, poster pack I/O, WireGuard/lwIP service and log flushing. One
-  in-flight catalogue request at a time; image jobs are bounded by a 32-entry
-  queue.
+- **Network lanes** — four independent worker threads: **API** (auth,
+  catalogue, marks, preload, trickplay), **image** (poster/backdrop fetch and
+  JPEG decode), **stream** (HLS playlist/segment download) and **control**
+  (playback reports and subtitles). Each lane has its own queue, semaphore and
+  `ApiCtx`, so a blocked request only stalls that lane. The API lane owns the
+  shared JSON scratch; the poster pack and the hardware JPEG decoder are
+  protected by mutexes. WireGuard remains single-owner and its transport calls
+  are serialised, while plain HTTP lanes run independently.
 - **System dialogs** — the PSP utility handles OSK/netconf rendering; the app
   polls once per frame and does not open a GU frame while they are visible.
 - **Video thread** — owns the Media Engine: consumes the AVC sample ring, calls
@@ -54,10 +58,13 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   queue and now-playing page live in `app/app_music.c`; playback continues while
   other pages are open.
 
-No mutex is held across I/O. Worker shutdown is a stop flag + semaphore + bounded
-thread join (8 s); the poster pack is flushed after each put and at shutdown, so a
-forced exit does not lose the index. If the
-join expires the process exits and the kernel reclaims the thread.
+No API/JSON mutex is held across a request. The poster pack and JPEG engine
+have their own short-lived locks; the WireGuard transport serialises its own
+calls and TLS handshakes are serialised, while plain HTTP lanes run
+independently. Lane shutdown is a stop flag + per-lane semaphore + bounded
+thread join (8 s); the poster pack is flushed after each put and at shutdown, so
+a forced exit does not lose the index. If the join expires the process exits and
+the kernel reclaims the threads.
 
 ## Visual style
 
@@ -230,7 +237,7 @@ right-hand text and from the title ellipsis budget.
 ## Data flow
 
 ```
-input -> app pages -> request ids -> worker queue
+input -> app pages -> request ids -> lane queues (API / image / stream / control)
                          |                 |
                          |          Jellyfin HTTP / JPEG / pack
                          |                 |

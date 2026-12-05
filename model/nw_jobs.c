@@ -57,7 +57,7 @@ void nw_job_home(NetWorker *w, NetJob *j)
 void nw_job_list(NetWorker *w, NetJob *j)
 {
     /* 124 KB does not fit the worker stack next to the HTTP/VPN frames.
-     * Only this thread runs jobs, so one static scratch copy is safe. */
+     * Only the API lane runs list jobs, so one static scratch copy is safe. */
     static ListData tmp;
     char err[API_ERR_MAX] = "";
     PfResult r = api_list(&w->api, j->parent, j->recursive, j->include,
@@ -179,6 +179,7 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
     const char *media;
     char *buf;
     size_t len = 0;
+    nw_sync_lane_api(w, NW_LANE_CONTROL);
     PfResult r;
 
     /* One shot from the user partition: the 6 MB C heap is fragmented by the
@@ -200,14 +201,14 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
     snprintf(api_path, sizeof(api_path),
              "/Videos/%s/%s/Subtitles/%d/Stream.srt", j->id, media,
              j->sub_index);
-    pf_conn_path(&w->api.conn, api_path, path, sizeof(path));
+    pf_conn_path(&w->ctl_api.conn, api_path, path, sizeof(path));
     pf_logf("subtitles: GET %s", api_path);
-    r = api_fetch_path(&w->api, path, (uint8_t *)buf, NW_SUBTEXT_CAP - 1,
+    r = api_fetch_path(&w->ctl_api, path, (uint8_t *)buf, NW_SUBTEXT_CAP - 1,
                        &len, err, sizeof(err));
     if (r != PF_OK || len == 0) {
         pf_logf("subtitles: track %d fetch failed: %s (HTTP %d, %u bytes)",
                 j->sub_index, err[0] ? err : pf_result_str(r),
-                w->api.last_http, (unsigned)len);
+                w->ctl_api.last_http, (unsigned)len);
         port_mem_free_large(buf);
         nw_post_subtitle(w, j->req, 0, NULL, 0,
                       err[0] ? err : "Subtitle track is not available");
@@ -215,7 +216,7 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
     }
     buf[len] = 0;
     pf_logf("subtitles: track %d fetched %u bytes (HTTP %d)", j->sub_index,
-            (unsigned)len, w->api.last_http);
+            (unsigned)len, w->ctl_api.last_http);
     nw_post_subtitle(w, j->req, 1, buf, len, NULL);
     port_mem_free_large(buf);
 }
@@ -280,8 +281,8 @@ void nw_job_trickplay(NetWorker *w, NetJob *j)
     }
     snprintf(key, sizeof(key), "tp:%s:%d:%d:%dx%d", j->id, j->tp_width,
              j->tp_index, j->tp_tile_w, j->tp_tile_h);
-    if (w->cache && poster_cache_get(w->cache, key, w->trick_px,
-                                     PF_TRICK_PREVIEW_W, PF_TRICK_PREVIEW_H)) {
+    if (nw_cache_get(w, key, w->trick_px, PF_TRICK_PREVIEW_W,
+                     PF_TRICK_PREVIEW_H)) {
         ok = 1;
     } else {
         size_t len = 0;
@@ -303,6 +304,8 @@ void nw_job_trickplay(NetWorker *w, NetJob *j)
         if (r == PF_OK && len > 0) {
             const uint8_t *rgba = NULL;
             int iw = 0, ih = 0;
+            int decoded = 0;
+            port_mutex_lock(w->jpeg_lock);
             if (port_jpeg_decode(w->trick_buf, len, &rgba, &iw, &ih) == PF_OK &&
                 rgba && j->tp_sx + j->tp_thumb_w <= iw &&
                 j->tp_sy + j->tp_thumb_h <= ih) {
@@ -310,12 +313,16 @@ void nw_job_trickplay(NetWorker *w, NetJob *j)
                                         j->tp_thumb_w, j->tp_thumb_h,
                                         w->trick_px, PF_TRICK_PREVIEW_W,
                                         PF_TRICK_PREVIEW_H, 0x0000);
+                decoded = 1;
+            }
+            port_mutex_unlock(w->jpeg_lock);
+            if (decoded) {
                 ok = 1;
                 if (w->cache) {
-                    poster_cache_put(w->cache, key, w->trick_px,
+                    nw_cache_put(w, key, w->trick_px,
                                      PF_TRICK_PREVIEW_W, PF_TRICK_PREVIEW_H);
                     w->last_put_ms = port_now_ms();
-                    poster_cache_flush(w->cache);
+                    nw_cache_flush(w);
                     w->last_flush_ms = w->last_put_ms;
                 }
             } else {
@@ -374,7 +381,7 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
 
     /* A dead or very slow sample must not sit on the worker for the normal
      * 45 s HTTP budget; the test reports a timeout and leaves the link alone. */
-    pf_http_set_timeout(NW_BW_TIMEOUT_MS);
+    w->api.io_timeout_ms = NW_BW_TIMEOUT_MS;
     for (i = 0; i < NW_BW_SAMPLES; i++) {
         uint32_t started = port_now_us();
         uint32_t elapsed;
@@ -400,7 +407,7 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
         w->bw_progress = (i + 1) * 99 / NW_BW_SAMPLES;
         nw_unlock(w);
     }
-    pf_http_set_timeout(0);
+    w->api.io_timeout_ms = 0;
     pf_mem_free(buf);
 
     if (r == PF_OK) {
@@ -547,7 +554,7 @@ void nw_job_theme(NetWorker *w, NetJob *j)
 
 void nw_job_playlist(NetWorker *w, NetJob *j)
 {
-    static ListData list;   /* worker-thread only; see nw_job_list() */
+    static ListData list;   /* API-lane only; see nw_job_list() */
     char err[API_ERR_MAX] = "";
     char new_id[PF_ID_MAX] = "";
     PfResult r = PF_OK;

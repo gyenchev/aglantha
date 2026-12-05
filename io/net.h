@@ -7,6 +7,12 @@
 
 void pf_net_use_vpn(int on);
 int  pf_net_is_vpn(void);
+/* Lifecycle for the VPN transport lock.  The lock serialises the WireGuard
+ * engine, which is single-owner, while plain TCP lanes stay independent. */
+void pf_net_lock_init(void);
+void pf_net_lock_shutdown(void);
+void pf_net_vpn_lock(void);
+void pf_net_vpn_unlock(void);
 
 int  pf_net_connect(const char *host, int port, int timeout_ms,
                     char *err, size_t errcap);

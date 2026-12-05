@@ -27,5 +27,8 @@ PfResult port_thread_start(PortThread **out, const char *name, PortThreadFn fn,
 PfResult port_thread_join(PortThread *t, int timeout_ms);
 void     port_thread_destroy(PortThread *t);
 unsigned port_thread_count(void);
+/* True when the calling thread is the one identified by t.  Used to keep the
+ * playback feed hook on its own network lane. */
+int      port_thread_is_self(const PortThread *t);
 
 #endif
