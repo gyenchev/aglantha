@@ -478,6 +478,7 @@ void app_frame(App *a, const PortInput *in)
             case PAGE_CONNECT: page_connect_draw(a); break;
             case PAGE_SEARCH: page_search_draw(a); break;
             case PAGE_UPDATE: page_update_draw(a); break;
+            case PAGE_UPDATE_NOTES: page_update_notes_draw(a); break;
             default: break;
             }
             app_music_draw_bar(a, t);

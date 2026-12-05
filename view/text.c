@@ -394,7 +394,7 @@ void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale
 static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
                         const char *s, const uint8_t *style,
                         const uint16_t *palette, int first_line, int max_lines,
-                        int draw, int center)
+                        int draw, int center, int keep_blank)
 {
     int total = 0, drawn = 0;
     int line_h = text_wrap_line_height(scale);
@@ -409,11 +409,12 @@ static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
         const char *q = p;
         long long width_q8 = 0;
         size_t n;
+        int nl = 0;
 
         while (*q) {
             const char *before = q;
             uint32_t cp = utf8_next(&q);
-            if (cp == '\n') break;
+            if (cp == '\n') { nl = 1; q = before; break; }
             width_q8 += ui_icon_index(cp) >= 0
                       ? icon_advance_q8(cp, scale)
                       : glyph_advance_q8(cp, px);
@@ -434,9 +435,9 @@ static int wrapped_walk(int x, int y, int w, int scale, uint16_t color,
         n = (size_t)(q - line_start);
         while (n > 0 && (line_start[n - 1] == ' ' || line_start[n - 1] == '\r'))
             n--;
-        if (n > 0) {
+        if (n > 0 || (keep_blank && nl && q[1] != 0)) {
             if (total >= first_line && (max_lines <= 0 || drawn < max_lines)) {
-                if (draw) {
+                if (draw && n > 0) {
                     int lx = x;
                     if (center) {
                         int lw = text_width_n(line_start, n, scale);
@@ -467,20 +468,34 @@ int text_draw_wrapped_from(int x, int y, int w, int scale, uint16_t color,
                            const char *s, int first_line, int max_lines)
 {
     int drawn = wrapped_walk(x, y, w, scale, color, s, NULL, NULL,
-                             first_line, max_lines, 1, 0);
+                             first_line, max_lines, 1, 0, 0);
+    return drawn * text_wrap_line_height(scale);
+}
+
+int text_draw_wrapped_notes_from(int x, int y, int w, int scale,
+                                 uint16_t color, const char *s,
+                                 int first_line, int max_lines)
+{
+    int drawn = wrapped_walk(x, y, w, scale, color, s, NULL, NULL,
+                             first_line, max_lines, 1, 0, 1);
     return drawn * text_wrap_line_height(scale);
 }
 
 int text_wrap_count(int w, int scale, const char *s)
 {
-    return wrapped_walk(0, 0, w, scale, 0, s, NULL, NULL, 0, 0, 0, 0);
+    return wrapped_walk(0, 0, w, scale, 0, s, NULL, NULL, 0, 0, 0, 0, 0);
+}
+
+int text_wrap_count_notes(int w, int scale, const char *s)
+{
+    return wrapped_walk(0, 0, w, scale, 0, s, NULL, NULL, 0, 0, 0, 0, 1);
 }
 
 int text_draw_wrapped_center(int x, int y, int w, int scale, uint16_t color,
                              const char *s, int max_lines)
 {
     int drawn = wrapped_walk(x, y, w, scale, color, s, NULL, NULL,
-                             0, max_lines, 1, 1);
+                             0, max_lines, 1, 1, 0);
     return drawn * text_wrap_line_height(scale);
 }
 
@@ -490,7 +505,7 @@ int text_draw_wrapped_center_styled(int x, int y, int w, int scale,
                                     const uint16_t *palette, int max_lines)
 {
     int drawn = wrapped_walk(x, y, w, scale, color, s, style, palette,
-                             0, max_lines, 1, 1);
+                             0, max_lines, 1, 1, 0);
     return drawn * text_wrap_line_height(scale);
 }
 
@@ -526,7 +541,7 @@ static int wrap_layout(TextLine *lines, int max_lines, int w, int scale,
         while (*q) {
             const char *before = q;
             uint32_t cp = utf8_next(&q);
-            if (cp == '\n') break;
+            if (cp == '\n') { q = before; break; }
             width_q8 += ui_icon_index(cp) >= 0
                       ? icon_advance_q8(cp, scale)
                       : glyph_advance_q8(cp, px);

@@ -52,7 +52,8 @@ typedef enum {
     PAGE_VPN,
     PAGE_SEARCH,
     PAGE_NOW_PLAYING,
-    PAGE_UPDATE
+    PAGE_UPDATE,
+    PAGE_UPDATE_NOTES
 } PageId;
 
 enum {
@@ -109,6 +110,8 @@ typedef struct Page {
     uint32_t menu_at;
     int  menu;          /* 0 none, 1 sort, 2 filter */
     int  menu_focus;
+    uint32_t notes_at;  /* L+R release-notes chord */
+    int  notes_key;
     int  music_tab;     /* MUSIC_TAB_* for music libraries/playlists */
     int  music_zone;    /* detail: 0 actions, 1 albums/tracks, 2 tracks */
     int  music_focus;

@@ -64,28 +64,42 @@ static void copy_tag_version(const char *tag, char *version, size_t cap)
     pf_strlcpy(version, v, cap);
 }
 
-/* The GitHub body is multi-line.  The text renderer wraps a paragraph, so the
- * stored notes keep one line and collapse runs of whitespace. */
-static void flatten_notes(const char *body, char *out, size_t cap)
+/* The GitHub body is multi-line Markdown.  Keep explicit line breaks and one
+ * empty line between paragraphs, collapse runs of spaces/tabs, and drop
+ * leading/trailing blank lines.  The notes renderer draws the gaps. */
+static void normalize_notes(const char *body, char *out, size_t cap)
 {
     size_t n = 0;
     int pending_space = 0;
+    int line_start = 1;
+    int newlines = 0;
     const char *s = body;
 
     if (!out || cap == 0) return;
     out[0] = 0;
     if (!body) return;
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
     for (; *s && n + 1 < cap; s++) {
         char c = *s;
-        if (c == '\r' || c == '\n' || c == '\t' || c == ' ') {
-            pending_space = n > 0;
+        if (c == '\r') continue;
+        if (c == '\n') {
+            pending_space = 0;
+            if (n == 0) continue;          /* leading blank lines */
+            if (newlines < 2) out[n++] = '\n';
+            newlines++;
+            line_start = 1;
+            continue;
+        }
+        if (c == ' ' || c == '\t') {
+            if (!line_start) pending_space = 1;
             continue;
         }
         if (pending_space && n + 2 < cap) out[n++] = ' ';
         pending_space = 0;
+        line_start = 0;
+        newlines = 0;
         out[n++] = c;
     }
+    while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == ' ')) n--;
     out[n] = 0;
 }
 
@@ -168,8 +182,8 @@ PfResult pf_update_parse_releases(const char *json, size_t len,
             memcpy(dst->date, published, 10);
             dst->date[10] = 0;
         }
-        flatten_notes(pf_json_str(pf_json_get(rel, "body"), ""), dst->notes,
-                      sizeof(dst->notes));
+        normalize_notes(pf_json_str(pf_json_get(rel, "body"), ""), dst->notes,
+                        sizeof(dst->notes));
         pf_strlcpy(dst->url, url, sizeof(dst->url));
         dst->size = size;
         dst->package = package;

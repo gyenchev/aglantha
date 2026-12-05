@@ -19,6 +19,7 @@ const char *app_page_name(PageId id)
     case PAGE_SEARCH: return "search";
     case PAGE_NOW_PLAYING: return "now-playing";
     case PAGE_UPDATE: return "update";
+    case PAGE_UPDATE_NOTES: return "update-notes";
     default: return "none";
     }
 }
@@ -54,6 +55,7 @@ void app_enter_page(App *a, Page *p)
     case PAGE_SEARCH: page_search_enter(a); break;
     case PAGE_NOW_PLAYING: page_now_playing_enter(a); break;
     case PAGE_UPDATE: page_update_enter(a); break;
+    case PAGE_UPDATE_NOTES: page_update_notes_enter(a); break;
     default: break;
     }
     pf_logf("nav: %s depth=%d", app_page_name(p->id), a->depth);

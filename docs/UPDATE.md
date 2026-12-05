@@ -14,6 +14,8 @@ Open **Settings → System → Software update**:
   `aglantha-psp.zip` is preferred; older releases that only attach
   `EBOOT.PBP` still work.
 - The left panel shows the selected release's tag, date, size and notes.
+  Explicit line breaks and blank lines between paragraphs are preserved.
+- **L + R** opens the selected release notes fullscreen; Up/Down scrolls.
 - **Cross** asks `Install vX? Aglantha will restart.`; **Circle** backs out.
 - **Square** checks again.
 
@@ -27,7 +29,8 @@ Accept: application/vnd.github+json
 The request goes through the TLS transport (ACC-1) and the client's usual
 `User-Agent: aglantha/<version>`. Drafts and prereleases are skipped, as are
 releases without an update asset. Up to eight stable releases are kept.
-Notes are flattened to one paragraph and truncated to the UI's notes limit.
+Notes keep explicit line breaks and one blank line between paragraphs;
+whitespace is collapsed and the result is truncated to the UI's notes limit.
 
 The host simulator and tests point at a fake server instead:
 

@@ -21,6 +21,7 @@ static void dispatch_key(App *a, Page *p, PfKey key)
     case PAGE_CONNECT: page_connect_input(a, key); break;
     case PAGE_SEARCH: page_search_input(a, key); break;
     case PAGE_UPDATE: page_update_input(a, key); break;
+    case PAGE_UPDATE_NOTES: page_update_notes_input(a, key); break;
     default: break;
     }
 }
@@ -94,7 +95,8 @@ void app_input(App *a, const PortInput *in)
                 continue;
             }
             if (p->id == PAGE_SETTINGS || p->id == PAGE_DIAGNOSTICS ||
-                p->id == PAGE_VPN || p->id == PAGE_UPDATE) app_pop(a);
+                p->id == PAGE_VPN || p->id == PAGE_UPDATE ||
+                p->id == PAGE_UPDATE_NOTES) app_pop(a);
             else if (p->id != PAGE_CONNECT) {
                 Page *sp = app_push(a, PAGE_SETTINGS, "Settings");
                 app_enter_page(a, sp);

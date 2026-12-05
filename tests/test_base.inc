@@ -231,6 +231,9 @@ static void test_util(void)
                  2 * text_wrap_line_height(1));
         CHECK_INT(text_draw_wrapped_from(0, 0, 160, 1, 0, long_text, 0, 2),
                   2 * text_wrap_line_height(1));
+        CHECK_INT(text_wrap_count_notes(400, 1, "A\n\nB"), 3);
+        CHECK_INT(text_wrap_count_notes(400, 1, "A\nB"), 2);
+        CHECK_INT(text_wrap_count(400, 1, "A\n\nB"), 2);
     }
 
     test_image_scale();

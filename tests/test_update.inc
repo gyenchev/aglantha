@@ -59,7 +59,7 @@ static void test_update_json(void)
     CHECK_STR(list.releases[0].version, "99.0.0");
     CHECK_STR(list.releases[0].name, "Aglantha 99.0.0");
     CHECK_STR(list.releases[0].date, "2026-01-02");
-    CHECK_STR(list.releases[0].notes, "First line. Second line.");
+    CHECK_STR(list.releases[0].notes, "First line.\n\nSecond line.");
     CHECK_STR(list.releases[0].url, "http://h/z.zip");
     CHECK_INT((long long)list.releases[0].size, 20);
     CHECK_INT(list.releases[0].package, 1);
@@ -388,7 +388,8 @@ static void test_update_worker(void)
         CHECK_STR(le.list.releases[0].version, "99.0.0");
         CHECK_STR(le.list.releases[0].date, "2026-01-02");
         CHECK(strstr(le.list.releases[0].notes, "software update") != NULL);
-        CHECK(strchr(le.list.releases[0].notes, '\n') == NULL);
+        CHECK(strchr(le.list.releases[0].notes, '\n') != NULL);
+        CHECK(strstr(le.list.releases[0].notes, "\n\n") != NULL);
         CHECK(le.list.releases[0].size > 1000);
         CHECK(strstr(le.list.releases[0].url, "/aglantha/aglantha-psp.zip") != NULL);
         CHECK_INT(le.list.releases[0].package, 1);
@@ -502,6 +503,17 @@ static void test_update_ui(void)
     CHECK(app_wait(&app, pred_update_loaded, 12000));
     CHECK_INT(app.update_state, LOADED);
     CHECK_INT(app.update_list.count, 4);
+    CHECK(strstr(app.update_list.releases[0].notes, "\n\n") != NULL);
+
+    /* L + R opens the selected release notes fullscreen. */
+    app_tap(&app, PFK_L);
+    app_tap(&app, PFK_R);
+    CHECK_INT(app_page(&app)->id, PAGE_UPDATE_NOTES);
+    CHECK_INT(app_page(&app)->detail_focus, 0);
+    app_tap(&app, PFK_DOWN);
+    CHECK_INT(app_page(&app)->desc_scroll, 0);  /* notes fit; clamped */
+    app_tap(&app, PFK_CIRCLE);
+    CHECK_INT(app_page(&app)->id, PAGE_UPDATE);
 
     app_tap(&app, PFK_CROSS);
     CHECK_INT(app.confirm_active, 1);
