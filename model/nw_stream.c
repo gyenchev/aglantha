@@ -169,12 +169,24 @@ typedef struct StreamFeedCtx {
 static int stream_feed_one(StreamFeedCtx *c)
 {
     size_t len = 0;
+    const PfPlaybackCacheSegment *seg;
     NetWorker *w;
     if (!c || !c->cache || !c->stream) return 0;
     w = c->w;
     if (!w->fseg) return 0;
     if (*c->read_idx >= c->cache->count) return 0;
     if (pf_vstream_buffered_ms(c->stream) >= NW_STREAM_TARGET_MS) return 0;
+    seg = pf_cache_at(c->cache, *c->read_idx);
+    if (!seg) return 0;
+    /* Check the rings before touching the card.  The wait hook runs this
+     * during every network wait, and while the decoder is ahead the ring has
+     * no room: reading a segment only to drop it would hammer the Memory
+     * Stick's FAT driver and starve the feed when it is needed. */
+    if (pf_vstream_room(c->stream) < (size_t)seg->size + 65536u) return 0;
+    if (c->astream &&
+        (pf_astream_buffered_ms(c->astream) >= NW_STREAM_TARGET_MS ||
+         pf_astream_room(c->astream) < 192u * 1024u))
+        return 0;
     if (!pf_cache_read(c->cache, *c->read_idx, w->fseg, NW_SEG_CAP, &len)) {
         static uint32_t last_fail;
         uint32_t now = port_now_ms();
@@ -184,11 +196,6 @@ static int stream_feed_one(StreamFeedCtx *c)
         }
         return 0;
     }
-    if (pf_vstream_room(c->stream) < len + 65536u) return 0;
-    if (c->astream &&
-        (pf_astream_buffered_ms(c->astream) >= NW_STREAM_TARGET_MS ||
-         pf_astream_room(c->astream) < 192u * 1024u))
-        return 0;
     append_segment(w, c->stream, c->astream, c->video_id, c->audio_id,
                    w->fseg, len);
     if (pf_atomic_load(&w->cache_seek_req)) return 0;

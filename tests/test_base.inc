@@ -717,6 +717,27 @@ static void test_playback_cache(void)
         pf_cache_close(&c, 1);
     }
 
+    /* A segment bigger than the bounded SD read chunk, wrapped around the end
+     * of the data area, still reads back intact. */
+    {
+        static uint8_t big[300 * 1024];
+        static uint8_t mid[200 * 1024];
+        static uint8_t back[300 * 1024];
+        size_t i;
+        for (i = 0; i < sizeof(big); i++) big[i] = (uint8_t)(i * 7u);
+        for (i = 0; i < sizeof(mid); i++) mid[i] = (uint8_t)(i + 3u);
+        CHECK_INT(pf_cache_open(&c, path, 512 * 1024, "init", 4), 1);
+        CHECK_INT(pf_cache_add(&c, big, sizeof(big), 0, 3000, 0), 1);
+        CHECK_INT(pf_cache_add(&c, mid, sizeof(mid), 3000, 3000, 1), 1);
+        pf_cache_drop(&c, 1);
+        CHECK_INT(pf_cache_add(&c, big, sizeof(big), 6000, 3000, 2), 1);
+        memset(back, 0, sizeof(back));
+        CHECK_INT(pf_cache_read(&c, 1, back, sizeof(back), &len), 1);
+        CHECK_INT((int)len, (int)sizeof(big));
+        CHECK(memcmp(back, big, sizeof(big)) == 0);
+        pf_cache_close(&c, 1);
+    }
+
     CHECK_STR(settings_buffer_name(PF_BUFFER_RAM), "RAM");
     CHECK_STR(settings_buffer_name(PF_BUFFER_SD), "SD card");
 }

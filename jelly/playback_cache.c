@@ -61,6 +61,36 @@ static int cache_close_fd(PfPlaybackCache *c)
     return ret;
 }
 
+/* The Memory Stick FAT driver stalls on large single transfers; the file
+ * helpers already cap every call at 256 KB, so the cache does the same. */
+#define PF_PBC_IO_CHUNK (256u * 1024u)
+
+static int cache_read_bounded(int fd, uint8_t *dst, uint32_t len)
+{
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t left = len - done;
+        int chunk = (int)(left > PF_PBC_IO_CHUNK ? PF_PBC_IO_CHUNK : left);
+        int r = port_fs_read(fd, dst + done, chunk);
+        if (r <= 0) return 0;
+        done += (uint32_t)r;
+    }
+    return 1;
+}
+
+static int cache_write_bounded(int fd, const uint8_t *src, uint32_t len)
+{
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t left = len - done;
+        int chunk = (int)(left > PF_PBC_IO_CHUNK ? PF_PBC_IO_CHUNK : left);
+        int w = port_fs_write(fd, src + done, chunk);
+        if (w <= 0) return 0;
+        done += (uint32_t)w;
+    }
+    return 1;
+}
+
 int pf_cache_open(PfPlaybackCache *c, const char *path, uint32_t cap_bytes,
                   const void *init, size_t init_len)
 {
@@ -146,8 +176,7 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                     goto fail;
             }
         }
-        if (first > 0 &&
-            port_fs_write(c->fd, src, (int)first) != (int)first)
+        if (first > 0 && !cache_write_bounded(c->fd, src, first))
             goto fail;
         if (first < len) {
             uint32_t rest = (uint32_t)len - first;
@@ -160,7 +189,7 @@ int pf_cache_add(PfPlaybackCache *c, const void *data, size_t len,
                         goto fail;
                 }
             }
-            if (port_fs_write(c->fd, src + first, (int)rest) != (int)rest)
+            if (!cache_write_bounded(c->fd, src + first, rest))
                 goto fail;
         }
     }
@@ -203,19 +232,9 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
             if (actual != target) goto fail;
         }
     }
-    {
-        uint32_t done = 0;
-        while (done < first) {
-            int r = port_fs_read(c->fd, dst + done, (int)(first - done));
-            if (r <= 0) {
-                goto fail;
-            }
-            done += (uint32_t)r;
-        }
-    }
+    if (!cache_read_bounded(c->fd, dst, first)) goto fail;
     if (first < s->size) {
         uint32_t rest = s->size - first;
-        uint32_t done = 0;
         int64_t actual = port_fs_seek(c->fd, (int64_t)c->data_off, 0);
         if (actual != (int64_t)c->data_off) {
             if (!pf_cache_reopen(c) ||
@@ -223,12 +242,7 @@ int pf_cache_read(PfPlaybackCache *c, int index, void *out, size_t cap,
                     (int64_t)c->data_off)
                 goto fail;
         }
-        while (done < rest) {
-            int r = port_fs_read(c->fd, dst + first + done,
-                                 (int)(rest - done));
-            if (r <= 0) goto fail;
-            done += (uint32_t)r;
-        }
+        if (!cache_read_bounded(c->fd, dst + first, rest)) goto fail;
     }
     if (out_len) *out_len = s->size;
     cache_close_fd(c);
