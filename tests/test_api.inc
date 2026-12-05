@@ -275,6 +275,15 @@ static void test_api(void)
     CHECK_INT(list.count, 1);
     CHECK_STR(list.items[0].name, "Season 1");
 
+    /* A 96-item page with long overviews decodes: the DOM needs more than the
+     * old 256 KB arena, which made the poster preload stop with a JSON error. */
+    err[0] = 0;
+    CHECK_INT(api_list(&ctx, "big-list", 1, "Movie", NULL, 0, 96, PF_SORT_NAME,
+                       PF_FILTER_ALL, &list, err, sizeof(err)), PF_OK);
+    CHECK_INT(list.count, 96);
+    CHECK_INT(list.total, 96);
+    CHECK_STR(list.items[95].name, "Big 095");
+
     /* Global search spans both libraries and returns full items. */
     {
         SearchData sr;

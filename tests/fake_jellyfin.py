@@ -702,6 +702,22 @@ class Handler(BaseHTTPRequestHandler):
             types = qs.get("IncludeItemTypes", [""])[0]
             artists = qs.get("ArtistIds", [""])[0]
             recursive = qs.get("Recursive", ["false"])[0] == "true"
+            if parent == "big-list":
+                # A full 96-item page with long overviews: the decoded JSON DOM
+                # needs more than the old 256 KB arena.
+                start = int(qs.get("StartIndex", ["0"])[0])
+                limit = int(qs.get("Limit", ["48"])[0])
+                base = item_json("m1")
+                items = []
+                for n in range(96):
+                    item = dict(base)
+                    item["Id"] = "big-%03d" % n
+                    item["Name"] = "Big %03d" % n
+                    item["ParentId"] = "big-list"
+                    item["Overview"] = "x" * 1600
+                    items.append(item)
+                self.send_json(query_result(items, start, limit))
+                return
             if artists:
                 ids = [i for i in ITEMS
                        if ITEMS[i].get("AlbumArtistId") == artists]

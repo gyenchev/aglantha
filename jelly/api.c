@@ -11,7 +11,9 @@
 #include "port/port.h"
 
 #define API_BODY_CAP (256 * 1024)
-#define API_ARENA_CAP (256 * 1024)
+/* A 96-item list page with Overview fields needs ~330 KB of DOM; 256 KB made
+ * the poster preload stop with a JSON parse error on large libraries. */
+#define API_ARENA_CAP (512 * 1024)
 
 static uint8_t  g_body[API_BODY_CAP];
 static uint8_t  g_arena_mem[API_ARENA_CAP];
