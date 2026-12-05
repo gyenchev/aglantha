@@ -70,6 +70,10 @@ while held; **Settings → System → Button press repeat** sets that interval, 
 the same interval controls held seeking in the player.
 Controller prompts are drawn as baked PSP button images in the footer.
 
+**Settings → System → Debug overlay** draws FPS, frame time, free RAM, poster
+cache usage, RX/TX network speed and CPU clock in a corner on top of every
+screen, including playback.
+
 While the player deck is up, its title row shows the console battery percentage
 and a green plug when the console is on AC power.
 

@@ -5,6 +5,7 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "base/mem.h"
+#include "io/net.h"
 #include "jelly/api.h"
 #include "port/port.h"
 #include "view/buttons.h"
@@ -17,6 +18,63 @@
 #include <strings.h>
 
 #define SAVE_INTERVAL_MS 500
+
+/* Small always-on-top panel for performance checks.  Network speed is derived
+ * from the transport byte counters once a second so the numbers stay stable. */
+static void app_debug_overlay(App *a, const Theme *t)
+{
+    char line[96], memfree[24], used[24], cap[24], rx[24], tx[24];
+    uint32_t now, freemem = 0, rx_b = 0, tx_b = 0;
+    int x, y, w, lh, h;
+
+    if (!a->cfg.debug_overlay) return;
+
+    now = port_now_ms();
+    pf_net_traffic(&rx_b, &tx_b);
+    if (a->debug_rate_at == 0) {
+        a->debug_rx_seen = rx_b;
+        a->debug_tx_seen = tx_b;
+        a->debug_rate_at = now ? now : 1;
+    } else if ((uint32_t)(now - a->debug_rate_at) >= 1000) {
+        uint32_t ms = now - a->debug_rate_at;
+        a->debug_rx_bps = (uint32_t)((uint64_t)(uint32_t)(rx_b - a->debug_rx_seen) *
+                                     1000u / ms);
+        a->debug_tx_bps = (uint32_t)((uint64_t)(uint32_t)(tx_b - a->debug_tx_seen) *
+                                     1000u / ms);
+        a->debug_rx_seen = rx_b;
+        a->debug_tx_seen = tx_b;
+        a->debug_rate_at = now;
+    }
+
+    port_memory_info(&freemem, NULL);
+    pf_format_size(memfree, sizeof(memfree), freemem);
+    pf_format_size(used, sizeof(used), a->cache_used_bytes);
+    pf_format_size(cap, sizeof(cap), a->cache_cap_bytes);
+    pf_format_size(rx, sizeof(rx), a->debug_rx_bps);
+    pf_format_size(tx, sizeof(tx), a->debug_tx_bps);
+
+    lh = text_line_height(1);
+    w = 190;
+    h = lh * 5 + 7;
+    x = PORT_SCREEN_W - w - 4;
+    y = 4;
+    port_rect_alpha(x, y, w, h, t->bg, 210);
+    port_rect(x, y, w, 1, t->accent_dim);
+    x += 6;
+    y += 4;
+    snprintf(line, sizeof(line), "FPS %d · %d ms", a->fps, a->frame_ms);
+    text_draw_max(x, y, line, 1, t->accent, w - 12);
+    snprintf(line, sizeof(line), "RAM %s free · heap %llu KB", memfree,
+             pf_mem_stats().peak_bytes / 1024ull);
+    text_draw_max(x, y + lh, line, 1, t->text_dim, w - 12);
+    snprintf(line, sizeof(line), "cache %s / %s", used, cap);
+    text_draw_max(x, y + lh * 2, line, 1, t->text_dim, w - 12);
+    snprintf(line, sizeof(line), "RX %s/s · TX %s/s", rx, tx);
+    text_draw_max(x, y + lh * 3, line, 1, t->good, w - 12);
+    snprintf(line, sizeof(line), "CPU %d MHz · %u threads", port_cpu_mhz(),
+             port_thread_count());
+    text_draw_max(x, y + lh * 4, line, 1, t->text_dim, w - 12);
+}
 
 const Theme *app_theme(const App *a)
 {
@@ -152,7 +210,7 @@ PfResult app_init(App *a, const char *data_dir)
     port_set_suspend_hook(app_suspend_hook, a);
     {
         uint32_t freemem = 0, maxblock = 0;
-        port_memory_info(&freemem, &maxblock);
+        port_memory_info(&freemem, NULL);
         pf_logf("memory: free %u KB, largest %u KB, heap %llu KB",
                 (unsigned)(freemem / 1024), (unsigned)(maxblock / 1024),
                 pf_mem_stats().peak_bytes / 1024ull);
@@ -210,7 +268,7 @@ void app_shutdown(App *a)
 {
     uint32_t freemem = 0, maxblock = 0;
     if (!a) return;
-    port_memory_info(&freemem, &maxblock);
+    port_memory_info(&freemem, NULL);
     pf_logf("memory at exit: free %u KB, largest %u KB, heap peak %llu KB",
             (unsigned)(freemem / 1024), (unsigned)(maxblock / 1024),
             pf_mem_stats().peak_bytes / 1024ull);
@@ -452,6 +510,7 @@ void app_frame(App *a, const PortInput *in)
         }
         if (a->startup_wifi_pending || a->startup_wifi_waiting)
             app_startup_wifi_draw(a, t);
+        app_debug_overlay(a, t);
         port_gfx_end();
     }
 

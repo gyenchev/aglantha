@@ -14,4 +14,8 @@ int  pf_net_send(int fd, const void *buf, size_t len, int timeout_ms);
 int  pf_net_recv(int fd, void *buf, size_t len, int timeout_ms);
 void pf_net_close(int fd);
 
+/* Cumulative application bytes moved over the TCP transport (wrapped
+ * counters).  The debug overlay samples them to show RX/TX speed. */
+void pf_net_traffic(uint32_t *rx_bytes, uint32_t *tx_bytes);
+
 #endif

@@ -361,6 +361,11 @@ typedef struct App {
     int  fps_frames;
     int  fps;
 
+    /* Debug overlay: network speed sampled from the transport counters. */
+    uint32_t debug_rate_at;
+    uint32_t debug_rx_seen, debug_tx_seen;
+    uint32_t debug_rx_bps, debug_tx_bps;
+
     uint32_t last_save_ms;
     uint32_t last_net_poll;
     uint32_t last_net_retry;
