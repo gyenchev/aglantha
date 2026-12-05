@@ -20,8 +20,23 @@
 /* The host build and simulator deliberately do not carry mbedTLS: the host
  * tests and fake server use HTTP, and distro mbedTLS versions moved away from
  * the 2.28 API.  The real TLS client is compiled into the PSP EBOOT only. */
-PfResult pf_tls_open(int fd, const char *host, PfTls **out,
-                     char *err, size_t errcap)
+static PortMutex *g_tls_lock;
+
+void pf_tls_lock_init(void)
+{
+    if (!g_tls_lock) port_mutex_init(&g_tls_lock);
+}
+
+void pf_tls_lock_shutdown(void)
+{
+    if (g_tls_lock) {
+        port_mutex_destroy(g_tls_lock);
+        g_tls_lock = NULL;
+    }
+}
+
+static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
+                                     char *err, size_t errcap)
 {
     (void)fd;
     (void)host;
@@ -29,6 +44,16 @@ PfResult pf_tls_open(int fd, const char *host, PfTls **out,
     if (err && errcap)
         snprintf(err, errcap, "HTTPS is only available on the PSP");
     return PF_E_UNSUPPORTED;
+}
+
+PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+                     char *err, size_t errcap)
+{
+    PfResult r;
+    if (g_tls_lock) port_mutex_lock(g_tls_lock);
+    r = pf_tls_open_unlocked(fd, host, out, err, errcap);
+    if (g_tls_lock) port_mutex_unlock(g_tls_lock);
+    return r;
 }
 
 int pf_tls_send(PfTls *t, const void *buf, size_t len)
@@ -71,6 +96,20 @@ static mbedtls_ssl_config      g_conf;
 static mbedtls_x509_crt        g_roots;
 static mbedtls_ctr_drbg_context g_drbg;
 static int                     g_state;   /* 0 new, 1 ready, -1 failed */
+static PortMutex              *g_tls_lock;
+
+void pf_tls_lock_init(void)
+{
+    if (!g_tls_lock) port_mutex_init(&g_tls_lock);
+}
+
+void pf_tls_lock_shutdown(void)
+{
+    if (g_tls_lock) {
+        port_mutex_destroy(g_tls_lock);
+        g_tls_lock = NULL;
+    }
+}
 
 static void tls_error(char *err, size_t errcap, const char *what, int rc)
 {
@@ -238,8 +277,8 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
     return n;
 }
 
-PfResult pf_tls_open(int fd, const char *host, PfTls **out,
-                     char *err, size_t errcap)
+static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
+                                     char *err, size_t errcap)
 {
     PfTls *t;
     int rc;
@@ -291,6 +330,16 @@ PfResult pf_tls_open(int fd, const char *host, PfTls **out,
 
     *out = t;
     return PF_OK;
+}
+
+PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+                     char *err, size_t errcap)
+{
+    PfResult r;
+    if (g_tls_lock) port_mutex_lock(g_tls_lock);
+    r = pf_tls_open_unlocked(fd, host, out, err, errcap);
+    if (g_tls_lock) port_mutex_unlock(g_tls_lock);
+    return r;
 }
 
 int pf_tls_send(PfTls *t, const void *buf, size_t len)

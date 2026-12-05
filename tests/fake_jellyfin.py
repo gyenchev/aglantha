@@ -702,6 +702,12 @@ class Handler(BaseHTTPRequestHandler):
             types = qs.get("IncludeItemTypes", [""])[0]
             artists = qs.get("ArtistIds", [""])[0]
             recursive = qs.get("Recursive", ["false"])[0] == "true"
+            if parent == "slow-list":
+                # Holds the API lane for 1.5 s so a test can prove another
+                # lane still serves a request meanwhile.
+                time.sleep(1.5)
+                self.send_json(query_result([]))
+                return
             if parent == "big-list":
                 # A full 96-item page with long overviews: the decoded JSON DOM
                 # needs more than the old 256 KB arena.

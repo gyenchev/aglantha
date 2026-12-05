@@ -43,7 +43,12 @@ void nw_get_stats(NetWorker *w, NwStats *out)
         w->vpn_stats = live;
     out->running = w->running;
     out->jobs_done = w->jobs_done;
-    out->pending = w->job_count;
+    out->pending = 0;
+    {
+        int li;
+        for (li = 0; li < NW_LANE_COUNT; li++)
+            out->pending += w->lanes[li].count;
+    }
     out->bw_running = w->bw_running;
     out->bw_progress = w->bw_progress;
     out->preload_active = w->preload_active;
@@ -53,8 +58,8 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     out->cache_hits = out->cache_misses = 0;
     out->cache_bytes = out->cache_max = 0;
     if (w->cache)
-        poster_cache_stats(w->cache, &out->cache_entries, &out->cache_bytes,
-                           &out->cache_max, &out->cache_hits, &out->cache_misses);
+        nw_cache_stats(w, &out->cache_entries, &out->cache_bytes,
+                       &out->cache_max, &out->cache_hits, &out->cache_misses);
     out->vpn_enabled = w->vpn_enabled;
     pf_strlcpy(out->vpn_state, w->vpn_enabled ? w->vpn_state : "off",
                sizeof(out->vpn_state));

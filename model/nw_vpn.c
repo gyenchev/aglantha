@@ -38,15 +38,24 @@ void nw_vpn_refresh_stats(NetWorker *w)
         w->vpn_sample_rx = vs.rx_bytes;
         w->vpn_sample_tx = vs.tx_bytes;
     }
-    nw_lock(w);
-    w->vpn_stats = vs;
-    /* The page reads these without waiting for a job, so a tunnel that is
-     * handshaking or errored shows the truth immediately. */
-    if (w->vpn_enabled) {
-        pf_strlcpy(w->vpn_state, vpn_state(), sizeof(w->vpn_state));
-        pf_strlcpy(w->vpn_error, vpn_error(), sizeof(w->vpn_error));
+    {
+        char vstate[24] = "", verr[160] = "";
+        if (w->vpn_enabled) {
+            pf_net_vpn_lock();
+            pf_strlcpy(vstate, vpn_state(), sizeof(vstate));
+            pf_strlcpy(verr, vpn_error(), sizeof(verr));
+            pf_net_vpn_unlock();
+        }
+        nw_lock(w);
+        w->vpn_stats = vs;
+        /* The page reads these without waiting for a job, so a tunnel that is
+         * handshaking or errored shows the truth immediately. */
+        if (w->vpn_enabled) {
+            pf_strlcpy(w->vpn_state, vstate, sizeof(w->vpn_state));
+            pf_strlcpy(w->vpn_error, verr, sizeof(w->vpn_error));
+        }
+        nw_unlock(w);
     }
-    nw_unlock(w);
 }
 
 static void post_vpn_test(NetWorker *w, const NwVpnTestEvent *ev)
@@ -100,7 +109,7 @@ void nw_job_vpn_test(NetWorker *w, NetJob *j)
     post_vpn_test(w, &ev);
 }
 
-int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
+static int nw_vpn_sync_unlocked(NetWorker *w, char *err, size_t errcap)
 {
     int retry;
     if (!w->vpn_enabled) {
@@ -159,9 +168,29 @@ int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
     return 0;
 }
 
+int nw_vpn_sync(NetWorker *w, char *err, size_t errcap)
+{
+    int r, fast;
+    /* The common case is an unchanged, already-running tunnel.  Do not queue
+     * behind the stream lane's VPN lock just to rediscover that. */
+    nw_lock(w);
+    fast = w->vpn_enabled && w->vpn_active && !w->vpn_retry &&
+           !strcmp(w->vpn_last_path, w->vpn_config_path);
+    nw_unlock(w);
+    if (fast && vpn_started()) {
+        pf_net_use_vpn(1);
+        return 0;
+    }
+    pf_net_vpn_lock();
+    r = nw_vpn_sync_unlocked(w, err, errcap);
+    pf_net_vpn_unlock();
+    return r;
+}
+
 void nw_vpn_maintain(void)
 {
-    int active = vpn_started();
-    if (active && port_net_state() == PORT_NET_CONNECTED)
+    pf_net_vpn_lock();
+    if (vpn_started() && port_net_state() == PORT_NET_CONNECTED)
         vpn_maintenance();
+    pf_net_vpn_unlock();
 }

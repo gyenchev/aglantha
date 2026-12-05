@@ -13,6 +13,7 @@ typedef struct ApiCtx {
     PfConnConfig conn;
     PfSessionInfo session;   /* token, user id, server identity */
     int  last_http;
+    uint32_t io_timeout_ms;  /* per-request transport timeout, 0 = defaults */
     void (*on_auth)(void *ud, struct ApiCtx *ctx);
     void *on_auth_ud;
 } ApiCtx;

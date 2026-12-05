@@ -33,8 +33,14 @@ static int stream_paused(NetWorker *w)
  * lives, and reserve it as soon as SD buffering is configured. */
 int nw_stream_reserve_feed(NetWorker *w)
 {
+    int ok = 0;
     if (!w) return 0;
-    if (w->fseg) return 1;
+    while (__sync_lock_test_and_set(&w->fseg_lock, 1))
+        port_sleep_ms(1);
+    if (w->fseg) {
+        ok = 1;
+        goto done;
+    }
     w->fseg = (uint8_t *)port_mem_alloc_large(NW_SEG_CAP);
     if (!w->fseg) {
         uint32_t freemem = 0, maxblock = 0;
@@ -43,11 +49,14 @@ int nw_stream_reserve_feed(NetWorker *w)
                 "(free %u KB, largest %u KB)",
                 (unsigned)(NW_SEG_CAP / 1024u), (unsigned)(freemem / 1024u),
                 (unsigned)(maxblock / 1024u));
-        return 0;
+        goto done;
     }
     pf_logf("stream: %u KB feed buffer reserved",
             (unsigned)(NW_SEG_CAP / 1024u));
-    return 1;
+    ok = 1;
+done:
+    __sync_lock_release(&w->fseg_lock);
+    return ok;
 }
 
 void nw_stream_stage(NetWorker *w, int stage, int ms, const char *err)
@@ -228,6 +237,12 @@ static void stream_wait_feed(void *arg)
 {
     StreamFeedCtx *c = (StreamFeedCtx *)arg;
     int i;
+    /* The wait hook is process-wide, but only the stream lane may touch the
+     * playback cache and decoder rings.  Other lanes that stall on a socket
+     * also call it; they must not feed. */
+    if (!c || !c->w ||
+        !port_thread_is_self(c->w->lanes[NW_LANE_STREAM].thread))
+        return;
     for (i = 0; i < 4 && stream_feed_one(c); i++)
         ;
 }
@@ -235,6 +250,7 @@ static void stream_wait_feed(void *arg)
 void nw_job_stream(NetWorker *w, NetJob *j)
 {
     char err[API_ERR_MAX] = "";
+    ApiCtx *api;
     char base[1200], uri[PF_HLS_URI_MAX], next[PF_HLS_URI_MAX];
     char cache_path[340];
     PfHlsWindow win;
@@ -259,6 +275,8 @@ void nw_job_stream(NetWorker *w, NetJob *j)
 
     memset(&video, 0, sizeof(video));
     memset(&audio, 0, sizeof(audio));
+    nw_sync_lane_api(w, NW_LANE_STREAM);
+    api = &w->stream_api;
     pf_strlcpy(base, j->url, sizeof(base));
 
     if (!w->text) w->text = (uint8_t *)pf_mem_alloc(NW_TEXT_CAP);
@@ -298,7 +316,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     pf_atomic_store(&w->stream_abort, 0);
 
     nw_stream_stage(w, 0, 0, "");
-    ret = api_fetch_path_prefix(&w->api, base, w->text, NW_TEXT_CAP - 1, &len,
+    ret = api_fetch_path_prefix(api, base, w->text, NW_TEXT_CAP - 1, &len,
                                 &truncated, err, sizeof(err));
     if (ret != PF_OK) {
         pf_logf("stream: playlist %s failed: %s", base, err);
@@ -405,13 +423,11 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     pending_seek_ms = stream_seek_ms;
     pending_req = j->req;
     if (deep) {
-        pf_http_set_timeout(2000);
         if (!nw_stream_reserve_feed(w)) {
             pf_logf("stream: feed buffer unavailable; using RAM");
             pf_cache_close(cache, 1);
             cache = NULL;
             deep = 0;
-            pf_http_set_timeout(0);
             nw_lock(w);
             w->cache_active = 0;
             nw_unlock(w);
@@ -438,17 +454,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
         long long seek_ticks = 0;
         int seek_req_id = 0;
         if (nw_job_cancelled(w)) break;
-        {
-            NetJob subjob;
-            if (nw_take_pending_subtitle(w, &subjob)) {
-                nw_job_subtitle(w, &subjob);
-                nw_lock(w);
-                w->jobs_done++;
-                nw_unlock(w);
-            }
-        }
-        nw_drain_reports(w);
-
         if (pf_atomic_load(&w->cache_seek_req)) {
             nw_lock(w);
             if (pf_atomic_load(&w->cache_seek_req)) {
@@ -555,7 +560,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
                                                          w->plist_cap, skip, -1,
                                                          1500, err, sizeof(err));
                             if (ret == PF_E_TIMEOUT) {
-                                nw_drain_reports(w);
                                 port_sleep_ms(20);
                                 continue;
                             }
@@ -591,7 +595,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
                         ret = nw_stream_fetch_segment(w, stream, next, &len,
                                                       1500, err, sizeof(err));
                         if (ret == PF_E_TIMEOUT) {
-                            nw_drain_reports(w);
                             port_sleep_ms(20);
                             continue;
                         }
@@ -657,7 +660,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
                     }
                 }
             }
-            nw_drain_reports(w);
             port_sleep_ms(20);
             continue;
         }
@@ -665,7 +667,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
         /* RAM mode: fill at most NW_STREAM_TARGET_MS ahead of the decoder. */
         buffered = (int)pf_vstream_buffered_ms(stream);
         if (buffered >= NW_STREAM_TARGET_MS) {
-            nw_drain_reports(w);
             port_sleep_ms(50);
             continue;
         }
@@ -768,7 +769,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     }
 
     port_set_wait_hook(NULL, NULL);
-    pf_http_set_timeout(0);
     if (cache) {
         pf_cache_close(cache, 1);
         cache = NULL;

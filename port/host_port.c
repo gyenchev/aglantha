@@ -316,14 +316,51 @@ PortNetState port_net_state(void) { return PORT_NET_CONNECTED; }
 uint32_t port_net_generation(void) { return 0; }
 static PortWaitHook g_wait_hook;
 static void *g_wait_ctx;
+static volatile int g_hook_lock, g_hook_users, g_hook_changing;
+
+static void hook_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_hook_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void hook_unlock(void)
+{
+    __sync_lock_release(&g_hook_lock);
+}
+
 void port_set_wait_hook(PortWaitHook fn, void *ctx)
 {
+    hook_lock();
+    /* Stop new callbacks and wait for the ones in flight before changing the
+     * context. */
+    g_hook_changing = 1;
+    while (g_hook_users) {
+        hook_unlock();
+        port_sleep_ms(1);
+        hook_lock();
+    }
     g_wait_hook = fn;
     g_wait_ctx = ctx;
+    g_hook_changing = 0;
+    hook_unlock();
 }
+
 void port_wait_hook(void)
 {
-    if (g_wait_hook) g_wait_hook(g_wait_ctx);
+    PortWaitHook fn;
+    void *ctx;
+    hook_lock();
+    fn = g_hook_changing ? NULL : g_wait_hook;
+    ctx = g_wait_ctx;
+    if (fn) g_hook_users++;
+    hook_unlock();
+    if (fn) {
+        fn(ctx);
+        hook_lock();
+        g_hook_users--;
+        hook_unlock();
+    }
 }
 
 PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
@@ -951,6 +988,11 @@ void port_thread_destroy(PortThread *t)
     free(t);
 }
 unsigned port_thread_count(void) { return g_threads; }
+
+int port_thread_is_self(const PortThread *t)
+{
+    return t && pthread_equal(pthread_self(), t->thread);
+}
 
 /* -------------------------------------------------------------------- jpeg */
 PfResult port_av_ensure(void) { return PF_OK; }

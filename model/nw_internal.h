@@ -15,7 +15,6 @@
 #include "port/port.h"
 #include "vpn/vpn.h"
 
-#define NW_JOB_MAX 32
 #define NW_REPORT_EVENTS 16
 #define NW_IMAGE_EVENTS 32
 #define NW_MARK_EVENTS 8
@@ -99,18 +98,38 @@ typedef struct NetJob {
     PfPlaybackReport report;
 } NetJob;
 
+/* Independent request lanes.  Each lane has its own queue, thread and API
+ * context, so a blocked request only stalls that lane.  The API lane owns the
+ * shared JSON scratch and the poster preload; images, playback and playback
+ * reports/subtitles have their own transport. */
+enum {
+    NW_LANE_API = 0,
+    NW_LANE_IMAGE,
+    NW_LANE_STREAM,
+    NW_LANE_CONTROL,
+    NW_LANE_COUNT
+};
+
+typedef struct NwLane {
+    struct NetWorker *w;
+    int        id;
+    PortThread *thread;
+    PortSema  *wake;
+    NetJob    *jobs;
+    int        cap;
+    int        head, count;
+} NwLane;
+
 struct NetWorker {
     PortMutex *lock;
-    PortSema  *wake;
-    PortThread *thread;
+    PortSema  *wake;   /* API lane alias */
     int        running;
     volatile int stop;          /* pf_atomic_*: UI asks the worker to exit */
     Settings   pending_config;
     int        config_pending;
     int        pending_clear_auth;
 
-    NetJob jobs[NW_JOB_MAX];
-    int    job_head, job_count;
+    NwLane lanes[NW_LANE_COUNT];
     PfPlaybackReport reports[NW_REPORT_EVENTS];
     int    report_head, report_tail, report_count;
     uint32_t report_last_seq;
@@ -136,14 +155,24 @@ struct NetWorker {
     long long cache_seek_ticks;
 
     ApiCtx api;
+    ApiCtx img_api;
+    ApiCtx stream_api;
+    ApiCtx ctl_api;
     PfConnConfig conn;
+    PfSessionInfo lane_session;   /* token snapshot for the non-API lanes */
     PosterCache *cache;
+    PortMutex *cache_lock;
+    PortMutex *jpeg_lock;
     char cache_path[320];
 
     uint16_t *poster_bank;
     uint16_t *backdrop_bank;
     uint16_t *img565;
     uint8_t  *imgbuf;
+    uint16_t *pre_img565;   /* preload has its own scratch so it can run beside
+                             * a browsing image request */
+    uint8_t  *pre_imgbuf;
+    int       img_busy;
     volatile int browse_paused;     /* pf_atomic_*: player owns the scratch banks */
 
     int home_ready, home_req;
@@ -165,6 +194,7 @@ struct NetWorker {
     long long stream_start_ticks;
     uint8_t *seg;
     uint8_t *fseg;          /* feeder scratch, separate from the network one */
+    volatile int fseg_lock;  /* API lane may reserve it while the stream runs */
     uint8_t *text;
     uint8_t *plist;
     size_t   plist_cap;
@@ -269,7 +299,17 @@ void nw_job_stream(NetWorker *w, NetJob *j);
 
 /* nw_queue.c */
 void nw_enqueue(NetWorker *w, const NetJob *job);
-int  nw_take_pending_subtitle(NetWorker *w, NetJob *out);
+void nw_sync_lane_api(NetWorker *w, int lane);
+
+/* worker.c cache helpers (safe across the image, preload and control lanes). */
+int  nw_cache_get(NetWorker *w, const char *key, void *pixels, int wpx, int hpx);
+int  nw_cache_put(NetWorker *w, const char *key, const void *pixels, int wpx,
+                  int hpx);
+void nw_cache_flush(NetWorker *w);
+void nw_cache_clear(NetWorker *w);
+int  nw_cache_dirty(NetWorker *w);
+void nw_cache_stats(NetWorker *w, int *entries, uint32_t *bytes,
+                    uint32_t *max, int *hits, int *misses);
 
 /* nw_jobs.c */
 void nw_job_auth(NetWorker *w, NetJob *j);

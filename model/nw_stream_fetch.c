@@ -19,7 +19,7 @@ static int stream_error_is_transient(NetWorker *w, PfResult r)
     /* A 5xx or 429 on one segment is usually a busy server; retry it the
      * same way as a dropped connection instead of failing playback. */
     if (r == PF_E_HTTP) {
-        int status = w ? w->api.last_http : 0;
+        int status = w ? w->stream_api.last_http : 0;
         return status == 408 || status == 429 || status >= 500;
     }
     return 0;
@@ -49,7 +49,7 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
             return PF_E_TIMEOUT;
         ns = port_net_state();
         if (vpn_started() && ns == PORT_NET_CONNECTED)
-            vpn_maintenance();
+            nw_vpn_maintain();
         if (ns != PORT_NET_CONNECTED) {
             if (!announced) {
                 pf_logf("stream: playlist paused, Wi-Fi %s",
@@ -60,7 +60,7 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
         } else {
             /* A retry must not append to a partially read window. */
             pf_hls_window_init(win, arena, cap, skip_index, skip_ms);
-            r = api_fetch_playlist_window(&w->api, url, win, err, errcap);
+            r = api_fetch_playlist_window(&w->stream_api, url, win, err, errcap);
             if (r == PF_OK || r == PF_E_NOTFOUND) {
                 if (r == PF_OK && announced)
                     pf_logf("stream: playlist fetch resumed");
@@ -100,7 +100,7 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
         /* Keep WireGuard's own retries alive while we wait; this job owns the
          * worker thread, so the main worker loop cannot tick it. */
         if (vpn_started() && ns == PORT_NET_CONNECTED)
-            vpn_maintenance();
+            nw_vpn_maintain();
         if (ns != PORT_NET_CONNECTED) {
             if (!announced) {
                 pf_logf("stream: paused, Wi-Fi %s",
@@ -109,7 +109,7 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
             }
             nw_stream_stage(w, 0, buffered, "Waiting for Wi-Fi");
         } else {
-            r = api_fetch_path(&w->api, url, w->seg, NW_SEG_CAP, len, err,
+            r = api_fetch_path(&w->stream_api, url, w->seg, NW_SEG_CAP, len, err,
                                errcap);
             if (r == PF_OK) {
                 if (announced) {
