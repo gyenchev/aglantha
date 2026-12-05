@@ -395,20 +395,26 @@ static void test_player_osd(void)
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_SUBS);
     CHECK_INT(a.video_panel_focus, 0);   /* Track */
 
-    /* A text track can be switched live; Auto needs a restart. */
+    /* The list is Off plus the media's tracks, with no Auto row.  Moving off
+     * the active track only stages the change; the stream and its subtitle
+     * fetch wait until the panel closes. */
     page_player_input(&a, PFK_LEFT);
     CHECK_INT(a.video_pending_sub_set, 1);
-    CHECK_INT(a.video_pending_sub, -2);
+    CHECK_INT(a.video_pending_sub, -1);
     CHECK_INT(app_player_pending(&a), 1);
-    page_player_input(&a, PFK_LEFT);
-    CHECK_INT(a.sub_local_active, 0);
-    CHECK_INT(app_player_active_sub(&a), -1);
-    CHECK_INT(a.video_pending_sub_set, 0);
-    /* The track selector stays available so subtitles can be turned back on. */
+    CHECK_INT(a.sub_local_active, 1);
+    CHECK_INT(app_player_active_sub(&a), 2);
+    CHECK_INT(a.subtitle_pending, 0);
+    /* Closing the panel applies the staged change; Off is live, so the
+     * stream keeps running and no subtitle request is queued. */
     CHECK_INT(a.video_panel_focus, 0);   /* Track */
     page_player_input(&a, PFK_CIRCLE);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_NONE);
     CHECK_INT(a.video_osd, 1);
+    CHECK_INT(a.sub_local_active, 0);
+    CHECK_INT(app_player_active_sub(&a), -1);
+    CHECK_INT(a.video_pending_sub_set, 0);
+    CHECK_INT(a.subtitle_pending, 0);
 
     /* Style rows stay available with local render, even while the preferred
      * subtitle language is Off. */
@@ -446,6 +452,11 @@ static void test_player_osd(void)
     CHECK_INT(a.video_osd, 0);
 
     /* Square toggles local text subtitles without a restart. */
+    a.cfg.bitrate_kbps = a.video_start_bitrate;
+    a.cfg.video_buffer = a.video_start_buffer;
+    a.cfg.video_cache_mb = a.video_start_cache;
+    a.cfg.sub_render = a.video_start_sub_render;
+    CHECK_INT(app_player_pending(&a), 0);
     a.sub_local_active = 1;
     a.play_sub_stream = 2;
     a.server_sub_stream = -1;
