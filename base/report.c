@@ -11,6 +11,9 @@
 
 #include <stdlib.h>
 
+static int report_is_alnum(char c);
+static void report_anonymize(char *text);
+
 const char *pf_report_api_url(void)
 {
 #ifdef PF_HOST_BUILD
@@ -73,6 +76,7 @@ PfResult pf_report_title(const char *value, char *out, size_t cap)
 
     if (!value || !out || cap == 0) return PF_E_ARG;
     if (!report_clean_id(value, id, sizeof(id))) return PF_E_ARG;
+    report_anonymize(id);
     len = snprintf(out, cap, "Aglantha report: %s", id);
     if (len < 0 || (size_t)len >= cap) {
         out[0] = 0;
@@ -87,9 +91,12 @@ void pf_report_scrub(char *text, const char *needle)
 
     if (!text || !needle) return;
     n = strlen(needle);
-    if (n < 3) return;
+    if (n == 0) return;
     while (text[i]) {
-        if (strncmp(text + i, needle, n) == 0) {
+        /* Short names need word boundaries so "a" does not mangle the log. */
+        if (strncmp(text + i, needle, n) == 0 &&
+            (n >= 3 || ((i == 0 || !report_is_alnum(text[i - 1])) &&
+                        !report_is_alnum(text[i + n])))) {
             memset(text + out, '*', n);
             out += n;
             i += n;
@@ -98,6 +105,129 @@ void pf_report_scrub(char *text, const char *needle)
         }
     }
     text[out] = 0;
+}
+
+static int report_is_digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+static int report_is_hex(char c)
+{
+    return report_is_digit(c) || (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F');
+}
+
+static int report_is_alnum(char c)
+{
+    return report_is_digit(c) || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z');
+}
+
+static int report_is_email_char(char c)
+{
+    return report_is_alnum(c) || c == '.' || c == '_' || c == '%' ||
+           c == '+' || c == '-';
+}
+
+/* Length of a dotted-quad address at the start of s, or 0. */
+static size_t report_ipv4_len(const char *s)
+{
+    size_t i = 0;
+    int part;
+
+    for (part = 0; part < 4; part++) {
+        size_t start = i;
+        unsigned value = 0;
+        while (report_is_digit(s[i]) && i - start < 3)
+            value = value * 10u + (unsigned)(s[i++] - '0');
+        if (i == start || value > 255u) return 0;
+        if (part < 3) {
+            if (s[i] != '.') return 0;
+            i++;
+        }
+    }
+    if (report_is_digit(s[i]) || s[i] == '.') return 0;
+    return i;
+}
+
+/* Length of an IPv6 address or MAC at the start of s, or 0. */
+static size_t report_ipv6_len(const char *s)
+{
+    size_t i = 0, colons = 0;
+    int hex = 0, compressed = 0;
+
+    while (report_is_hex(s[i]) || s[i] == ':' || s[i] == '.') {
+        if (s[i] == ':') {
+            colons++;
+            if (i > 0 && s[i - 1] == ':') compressed = 1;
+        } else if (s[i] != '.') {
+            hex = 1;
+        }
+        i++;
+    }
+    /* A time like 12:34:56 also fits the character set; require either a
+     * compressed group or enough colons for an IPv6 address. */
+    if (!hex || colons < 2 || (colons < 3 && !compressed)) return 0;
+    return i;
+}
+
+static size_t report_email_len(const char *s)
+{
+    size_t i = 0;
+    int dot = 0;
+
+    while (report_is_email_char(s[i])) i++;
+    if (i == 0 || s[i] != '@') return 0;
+    i++;
+    if (!report_is_alnum(s[i])) return 0;
+    while (report_is_alnum(s[i]) || s[i] == '.' || s[i] == '-') {
+        if (s[i] == '.') dot = 1;
+        i++;
+    }
+    if (!dot || s[i - 1] == '.' || s[i - 1] == '-') return 0;
+    return i;
+}
+
+/* Masks addresses and e-mail addresses in place.  The length is preserved so
+ * callers can keep using the same buffer. */
+static void report_anonymize(char *text)
+{
+    size_t i = 0;
+
+    while (text[i]) {
+        char prev = i ? text[i - 1] : 0;
+        size_t n = 0;
+
+        if ((report_is_hex(text[i]) || text[i] == ':') &&
+            !report_is_hex(prev) && prev != ':' && prev != '.')
+            n = report_ipv6_len(text + i);
+        if (n == 0 && report_is_digit(text[i]) && !report_is_hex(prev) &&
+            prev != '.')
+            n = report_ipv4_len(text + i);
+        if (n == 0 && !report_is_email_char(prev))
+            n = report_email_len(text + i);
+        if (n) {
+            memset(text + i, '*', n);
+            i += n;
+        } else {
+            i++;
+        }
+    }
+}
+
+/* Masks the rest of the line after each marker, for free-form values such as
+ * the Wi-Fi network name. */
+static void report_scrub_marker(char *text, const char *marker)
+{
+    size_t n = strlen(marker);
+    char *p = text;
+
+    while ((p = strstr(p, marker)) != NULL) {
+        char *value = p + n;
+        while (*value && *value != '\n' && *value != '\r') *value++ = '*';
+        p = value;
+    }
 }
 
 PfResult pf_report_body(const char *value, const char *meta, const char *log,
@@ -119,6 +249,8 @@ PfResult pf_report_body(const char *value, const char *meta, const char *log,
     report_utf8_clean(scrub);
     pf_report_scrub(scrub, host);
     pf_report_scrub(scrub, user);
+    report_anonymize(scrub);
+    report_scrub_marker(scrub, "SSID ");
 
     pf_str_init(&s, out, cap);
     pf_str_printf(&s, "**Aglantha report: %s**\n\n%s\n\n"

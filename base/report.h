@@ -27,13 +27,15 @@
 
 const char *pf_report_api_url(void);
 
-/* "Aglantha report: <value>".  The value is trimmed and control characters
- * are dropped; an empty value is rejected (PF_E_ARG). */
+/* "Aglantha report: <value>".  The value is trimmed, control characters are
+ * dropped and network/e-mail addresses are anonymized; an empty value is
+ * rejected (PF_E_ARG). */
 PfResult pf_report_title(const char *value, char *out, size_t cap);
 
 /* Markdown body: the metadata block, then the run log in a fence.  `host`
- * and `user` are scrubbed out of the log so a public issue does not leak the
- * Jellyfin server address or account name. */
+ * and `user` are scrubbed out of the log, and IP/MAC addresses, e-mail
+ * addresses and Wi-Fi SSIDs are anonymized, so a public issue does not leak
+ * personal data or network addresses. */
 PfResult pf_report_body(const char *value, const char *meta, const char *log,
                         const char *host, const char *user, char *out,
                         size_t cap);
@@ -52,8 +54,8 @@ PfResult pf_report_parse_token(const char *text, size_t len, char *out,
                                size_t cap);
 
 /* Replaces every exact occurrence of `needle` with '*' characters.  Values
- * shorter than three bytes are ignored so one-character account names cannot
- * mangle the log. */
+ * shorter than three bytes are replaced only on word boundaries so
+ * one-character account names cannot mangle the whole log. */
 void pf_report_scrub(char *text, const char *needle);
 
 #endif
