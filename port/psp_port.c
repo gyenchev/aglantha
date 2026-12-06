@@ -1228,6 +1228,25 @@ static int wait_fd(int fd, int for_write, int timeout_ms)
     return 1;
 }
 
+/* A socket wait must notice a link drop instead of polling to its own
+ * deadline.  port_net_state() is a kernel call, so sample it at most every
+ * 100 ms and give the link 500 ms to recover before failing the call. */
+static int net_wait_link_lost(uint32_t *down_since, uint32_t *checked_ms)
+{
+    uint32_t now = port_now_ms();
+    if ((uint32_t)(now - *checked_ms) < 100u) return 0;
+    *checked_ms = now;
+    if (port_net_state() == PORT_NET_CONNECTED) {
+        *down_since = 0;
+        return 0;
+    }
+    if (!*down_since) {
+        *down_since = now;
+        return 0;
+    }
+    return (uint32_t)(now - *down_since) >= 500u;
+}
+
 int port_tcp_connect(const char *host, int portnum, int timeout_ms,
                      char *err, size_t errcap)
 {
@@ -1320,6 +1339,7 @@ int port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms)
     const uint8_t *p = (const uint8_t *)buf;
     size_t done = 0;
     uint32_t start = port_now_ms();
+    uint32_t down_since = 0, link_check = start;
     while (done < len) {
         int n;
         if ((uint32_t)(port_now_ms() - start) > (uint32_t)timeout_ms)
@@ -1331,6 +1351,8 @@ int port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms)
             if (e == EAGAIN || e == EWOULDBLOCK) {
                 port_sleep_ms(5);
                 port_wait_hook();
+                if (net_wait_link_lost(&down_since, &link_check))
+                    return PF_E_NET;
                 continue;
             }
             return PF_E_NET;
@@ -1342,6 +1364,7 @@ int port_tcp_send(int fd, const void *buf, size_t len, int timeout_ms)
 int port_tcp_recv(int fd, void *buf, size_t len, int timeout_ms)
 {
     uint32_t start = port_now_ms();
+    uint32_t down_since = 0, link_check = start;
     for (;;) {
         int n = (int)sceNetInetRecv(fd, buf, len, 0);
         if (n >= 0) return n;
@@ -1352,6 +1375,8 @@ int port_tcp_recv(int fd, void *buf, size_t len, int timeout_ms)
                     return PF_E_TIMEOUT;
                 port_sleep_ms(5);
                 port_wait_hook();
+                if (net_wait_link_lost(&down_since, &link_check))
+                    return PF_E_NET;
                 continue;
             }
             return PF_E_NET;

@@ -371,6 +371,25 @@ static void conn_reset(VpnConn *c)
     memset(c, 0, sizeof(*c));
 }
 
+/* The tunnel cannot make progress while Wi-Fi is down (vpn_service() returns
+ * early), so abort a wait after a short grace instead of polling to the
+ * caller's deadline.  port_net_state() is sampled at most every 100 ms. */
+static int vpn_wait_link_lost(uint32_t *down_since, uint32_t *checked_ms)
+{
+    uint32_t now = port_now_ms();
+    if ((uint32_t)(now - *checked_ms) < 100u) return 0;
+    *checked_ms = now;
+    if (port_net_state() == PORT_NET_CONNECTED) {
+        *down_since = 0;
+        return 0;
+    }
+    if (!*down_since) {
+        *down_since = now;
+        return 0;
+    }
+    return (uint32_t)(now - *down_since) >= 500u;
+}
+
 static err_t conn_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
     VpnConn *c = (VpnConn *)arg;
@@ -720,6 +739,7 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
     const uint8_t *p = (const uint8_t *)buf;
     size_t done = 0;
     uint32_t start = port_now_ms();
+    uint32_t down_since = 0, link_check = start;
     if (idx < 0 || idx >= VPN_MAX_CONN || !g_conns[idx].used) return PF_E_ARG;
     c = &g_conns[idx];
     while (done < len) {
@@ -734,6 +754,8 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
                 return PF_E_TIMEOUT;
             port_sleep_ms(2);
             port_wait_hook();
+            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            if (!c->used || c->failed || !c->pcb) return PF_E_NET;
             continue;
         }
         chunk = len - done < space ? len - done : space;
@@ -749,6 +771,8 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
                 return PF_E_TIMEOUT;
             port_sleep_ms(2);
             port_wait_hook();
+            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            if (!c->used || c->failed || !c->pcb) return PF_E_NET;
             continue;
         }
         return PF_E_NET;
@@ -760,6 +784,7 @@ int vpn_tcp_recv(int idx, void *buf, size_t len, int timeout_ms)
 {
     VpnConn *c;
     uint32_t start = port_now_ms();
+    uint32_t down_since = 0, link_check = start;
     if (idx < 0 || idx >= VPN_MAX_CONN || !g_conns[idx].used) return PF_E_ARG;
     c = &g_conns[idx];
     for (;;) {
@@ -786,6 +811,8 @@ int vpn_tcp_recv(int idx, void *buf, size_t len, int timeout_ms)
             return PF_E_TIMEOUT;
         port_sleep_ms(2);
         port_wait_hook();
+        if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+        if (!c->used || !c->pcb) return PF_E_NET;
     }
 }
 

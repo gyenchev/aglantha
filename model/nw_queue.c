@@ -23,17 +23,22 @@ static int lane_for_kind(int kind)
     }
 }
 
-void nw_enqueue(NetWorker *w, const NetJob *job)
+static int job_is_priority(const NetJob *j)
+{
+    return j->kind != NJ_IMAGE && j->kind != NJ_PING &&
+           j->kind != NJ_PRELOAD;
+}
+
+int nw_enqueue(NetWorker *w, const NetJob *job)
 {
     NwLane *lane;
     int priority;
-    if (!w || !job) return;
+    if (!w || !job) return -1;
     lane = &w->lanes[lane_for_kind(job->kind)];
     /* Navigation and marks must not wait behind a screenful of poster
      * downloads.  Images and preload are kept at the back of the API queue;
      * the other lanes are FIFO. */
-    priority = lane->id == NW_LANE_API && job->kind != NJ_IMAGE &&
-               job->kind != NJ_PING && job->kind != NJ_PRELOAD;
+    priority = lane->id == NW_LANE_API && job_is_priority(job);
     nw_lock(w);
     if (job->kind == NJ_SUBTITLE) {
         /* A new track supersedes an older one still waiting in the control
@@ -52,11 +57,13 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
         lane->jobs[(lane->head + lane->count - 1) % lane->cap] = *job;
         nw_unlock(w);
         port_sema_post(lane->wake);
-        return;
+        return 0;
     }
     if (lane->count >= lane->cap) {
+        int preload_image = job->kind == NJ_IMAGE && job->preload;
         if (job->kind == NJ_PRELOAD) w->preload_active = 0;
         nw_unlock(w);
+        if (preload_image) return -1;
         if (job->kind == NJ_IMAGE) {
             pf_logf("worker: image queue full, failing request %d", job->req);
             nw_post_image(w, job->req, job->slot, 0, job->id, job->backdrop);
@@ -71,17 +78,26 @@ void nw_enqueue(NetWorker *w, const NetJob *job)
                     job->kind);
             nw_post_error(w, job->req, job->kind, "Network queue full");
         }
-        return;
+        return -1;
     }
     if (priority) {
-        lane->head = (lane->head + lane->cap - 1) % lane->cap;
-        lane->jobs[lane->head] = *job;
+        int pos = 0, i;
+        /* Priority jobs keep their own FIFO order: insert after the leading
+         * priority block, ahead of the images and preload. */
+        while (pos < lane->count &&
+               job_is_priority(&lane->jobs[(lane->head + pos) % lane->cap]))
+            pos++;
+        for (i = lane->count; i > pos; i--)
+            lane->jobs[(lane->head + i) % lane->cap] =
+                lane->jobs[(lane->head + i - 1) % lane->cap];
+        lane->jobs[(lane->head + pos) % lane->cap] = *job;
     } else {
         lane->jobs[(lane->head + lane->count) % lane->cap] = *job;
     }
     lane->count++;
     nw_unlock(w);
     port_sema_post(lane->wake);
+    return 0;
 }
 
 
@@ -530,6 +546,15 @@ void nw_preload_toggle(NetWorker *w)
     nw_lock(w);
     if (w->preload_active) {
         pf_atomic_store(&w->preload_abort, 1);
+        w->preload_active = 0;
+        /* Image jobs already dispatched still own the scratch buffers; the
+         * last completion frees them. */
+        if (w->preload_pending == 0) {
+            pf_mem_free(w->pre_img565);
+            pf_mem_free_aligned(w->pre_imgbuf);
+            w->pre_img565 = NULL;
+            w->pre_imgbuf = NULL;
+        }
         nw_unlock(w);
         port_sema_post(w->lanes[NW_LANE_API].wake);
         return;
