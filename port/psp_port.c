@@ -1189,6 +1189,10 @@ int port_netconf_open(void)
     static pspUtilityNetconfData data;
     static struct pspUtilityNetconfAdhoc adhocparam;
     int lang = 0;
+    /* The utility needs the network modules loaded.  The worker used to do
+     * this through port_net_ensure() before its first job; now the dialog is
+     * often the first network user on a cold start. */
+    if (net_init() != 0) return PF_E_NET;
     memset(&data, 0, sizeof(data));
     /* The SDK sample and pkgi-psp both pass a zeroed adhoc block even for
      * infrastructure mode; the utility does not accept a NULL pointer. */

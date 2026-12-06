@@ -93,7 +93,10 @@ void app_net_poll(App *a)
     ns = port_net_state();
     if (ns == PORT_NET_CONNECTED) {
         a->net_loss_at = 0;
-    } else if (a->had_network) {
+    } else {
+        /* Also on a cold start: the worker no longer runs port_net_ensure()
+         * before its jobs, so this poll is what loads the network modules and
+         * starts the saved profile. */
         if (!a->net_loss_at) a->net_loss_at = now ? now : 1;
         if (a->net_down ||
             pf_elapsed_ms_at_least(a->net_loss_at, now, NET_LOSS_GRACE_MS)) {
@@ -106,7 +109,7 @@ void app_net_poll(App *a)
              * do it while it is serving playback. */
             if (pf_deadline_reached(a->last_net_retry, now, 2000)) {
                 a->last_net_retry = now;
-                port_net_ensure(0);
+                if (port_wlan_switch_on()) port_net_ensure(0);
             }
         }
     }
