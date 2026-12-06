@@ -9,9 +9,9 @@
 
 #include <ctype.h>
 
-#define RECV_TIMEOUT_MS 15000
-#define CONNECT_TIMEOUT_MS 8000
-#define TOTAL_TIMEOUT_MS 45000
+#define RECV_TIMEOUT_MS 10000
+#define CONNECT_TIMEOUT_MS 5000
+#define TOTAL_TIMEOUT_MS 30000
 #define IO_CHUNK 8192
 
 /* A request may set a shorter inactivity/connect timeout (the stream lane

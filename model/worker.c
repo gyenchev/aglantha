@@ -266,17 +266,11 @@ static void worker_main(void *arg)
         if (have) {
             process(w, &job, lane->id);
             if (lane->id == NW_LANE_CONTROL) nw_drain_reports(w);
-            if (lane->id == NW_LANE_API) {
-                nw_vpn_maintain();
-                nw_vpn_refresh_stats(w);
-            }
+            if (lane->id == NW_LANE_API) nw_vpn_refresh_stats(w);
             continue;
         }
         if (lane->id == NW_LANE_CONTROL) nw_drain_reports(w);
-        if (lane->id == NW_LANE_API) {
-            nw_vpn_maintain();
-            nw_vpn_refresh_stats(w);
-        }
+        if (lane->id == NW_LANE_API) nw_vpn_refresh_stats(w);
         port_sema_wait(lane->wake, 200);
 
         if (lane->id == NW_LANE_API) {
@@ -363,6 +357,7 @@ NetWorker *nw_start(const Settings *settings,
     pf_net_lock_init();
     pf_tls_lock_init();
     vpn_init();
+    vpn_pump_start();
     for (i = 0; i < NW_LANE_COUNT; i++) {
         NwLane *lane = &w->lanes[i];
         if (port_thread_start(&lane->thread, lane_names[i], worker_main, lane,
@@ -385,6 +380,7 @@ NetWorker *nw_start(const Settings *settings,
     return w;
 
 fail:
+    vpn_pump_stop();
     pf_net_lock_shutdown();
     pf_tls_lock_shutdown();
     if (w->cache) poster_cache_close(w->cache);
@@ -439,8 +435,12 @@ void nw_stop(NetWorker *w)
             stopped = 0;
         }
     }
-    if (!stopped) return;
+    if (!stopped) {
+        vpn_pump_stop();
+        return;
+    }
     pf_net_use_vpn(0);
+    vpn_pump_stop();
     vpn_stop();
     pf_net_lock_shutdown();
     pf_tls_lock_shutdown();
