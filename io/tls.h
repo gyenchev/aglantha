@@ -18,9 +18,10 @@ void pf_tls_lock_init(void);
 void pf_tls_lock_shutdown(void);
 
 /* Wraps an already-connected socket.  `host` is used for SNI and certificate
- * hostname verification.  On failure `*out` is untouched and `err` explains
- * why.  The caller still owns `fd`. */
-PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+ * hostname verification.  `timeout_ms` bounds each handshake/record I/O; 0
+ * keeps the default.  On failure `*out` is untouched and `err` explains why.
+ * The caller still owns `fd`. */
+PfResult pf_tls_open(int fd, const char *host, uint32_t timeout_ms, PfTls **out,
                      char *err, size_t errcap);
 
 /* Bytes sent/received, or a negative PF_E_* / mbedTLS error. */

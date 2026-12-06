@@ -34,10 +34,17 @@ void nw_post_error(NetWorker *w, int req, int kind, const char *msg)
 void nw_get_stats(NetWorker *w, NwStats *out)
 {
     WgStats live;
+    int cache_entries = 0, cache_hits = 0, cache_misses = 0;
+    uint32_t cache_bytes = 0, cache_max = 0;
     if (!w || !out) return;
     /* vpn_get_stats copies a lock-protected snapshot; it never touches the
      * engine, so the UI can read it while a request is blocked in the worker. */
     vpn_get_stats(&live);
+    /* Read the cache counters before nw_lock(): nw_cache_stats() takes the
+     * cache lock and may block on a Memory Stick write. */
+    if (w->cache)
+        nw_cache_stats(w, &cache_entries, &cache_bytes,
+                       &cache_max, &cache_hits, &cache_misses);
     nw_lock(w);
     if (live.peer_count || live.up || live.address[0])
         w->vpn_stats = live;
@@ -54,12 +61,11 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     out->preload_active = w->preload_active;
     out->preload_done = w->preload_done;
     out->preload_total = w->preload_total;
-    out->cache_entries = 0;
-    out->cache_hits = out->cache_misses = 0;
-    out->cache_bytes = out->cache_max = 0;
-    if (w->cache)
-        nw_cache_stats(w, &out->cache_entries, &out->cache_bytes,
-                       &out->cache_max, &out->cache_hits, &out->cache_misses);
+    out->cache_entries = cache_entries;
+    out->cache_hits = cache_hits;
+    out->cache_misses = cache_misses;
+    out->cache_bytes = cache_bytes;
+    out->cache_max = cache_max;
     out->vpn_enabled = w->vpn_enabled;
     pf_strlcpy(out->vpn_state, w->vpn_enabled ? w->vpn_state : "off",
                sizeof(out->vpn_state));
