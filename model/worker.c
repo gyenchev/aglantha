@@ -160,13 +160,18 @@ static void process(NetWorker *w, NetJob *j, int lane)
         return;
     }
     if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE &&
-        j->kind != NJ_IMAGE && j->kind != NJ_REPORT && j->kind != NJ_PING) {
-        PfResult nr = port_net_ensure(30000);
-        if (nr != PF_OK) {
-            const char *msg = nr == PF_E_TIMEOUT
-                ? "Wi-Fi connection timed out"
-                : "Wi-Fi is not connected. Check the PSP network settings.";
-            nw_post_error(w, j->req, j->kind, msg);
+        j->kind != NJ_IMAGE && j->kind != NJ_REPORT && j->kind != NJ_PING &&
+        port_net_state() != PORT_NET_CONNECTED) {
+        if (j->kind == NJ_PRELOAD) {
+            /* Requeueing now would spin against a dead link. */
+            nw_preload_finish(w);
+            return;
+        }
+        if (j->kind != NJ_VPN && j->kind != NJ_BROWSE &&
+            j->kind != NJ_VPN_TEST) {
+            nw_post_error(w, j->req, j->kind,
+                          "Network is offline. It will retry when the "
+                          "connection returns.");
             return;
         }
     }

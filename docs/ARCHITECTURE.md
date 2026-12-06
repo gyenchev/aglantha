@@ -39,12 +39,14 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   frame: two posters and the backdrop). Never blocks on sockets, files or JPEG.
   Uses fixed storage.
 - **Network lanes** — four independent worker threads: **API** (auth,
-  catalogue, marks, preload, trickplay), **image** (poster/backdrop fetch and
-  JPEG decode), **stream** (HLS playlist/segment download) and **control**
-  (playback reports and subtitles). Each lane has its own queue, semaphore and
-  `ApiCtx`, so a blocked request only stalls that lane. The API lane owns the
-  shared JSON scratch; the poster pack and the hardware JPEG decoder are
-  protected by mutexes. WireGuard remains single-owner and its transport calls
+  catalogue, marks, preload list pages, trickplay), **image** (poster/backdrop
+  fetch and JPEG decode), **stream** (HLS playlist/segment download) and
+  **control** (playback reports and subtitles). Each lane has its own queue,
+  semaphore and `ApiCtx`, so a blocked request only stalls that lane. The API
+  lane owns the shared JSON scratch; poster preload dispatches its image
+  fetches to the image lane. Navigation jobs keep FIFO order ahead of image and
+  preload work. A link loss aborts an in-flight socket after 500 ms instead of
+  waiting for the request timeout. WireGuard remains single-owner and its transport calls
   are serialised, while plain HTTP lanes run independently.
 - **System dialogs** — the PSP utility handles OSK/netconf rendering; the app
   polls once per frame and does not open a GU frame while they are visible.

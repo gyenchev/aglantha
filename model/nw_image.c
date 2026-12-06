@@ -41,8 +41,8 @@ static void image_buffers_free(NetWorker *w)
     w->imgbuf = NULL;
 }
 
-/* The preload runs in the API lane, so it needs its own scratch to avoid
- * racing a browsing image request in the image lane. */
+/* The preload images run in the image lane, so they need their own scratch to
+ * avoid racing a browsing image request. */
 static int preload_buffers_alloc(NetWorker *w)
 {
     if (!w->pre_img565)
@@ -165,6 +165,33 @@ static int image_load(NetWorker *w, ApiCtx *api, const char *id,
     return ok;
 }
 
+/* Accounting for one dispatched preload image.  The API lane owns the list
+ * walk; this runs on the image lane, so every shared field stays under lock.
+ * The last completion either requeues the list job or frees the scratch. */
+static void preload_image_done(NetWorker *w, int ok, int cached)
+{
+    int finish = 0, free_bufs = 0, requeue = 0;
+    nw_lock(w);
+    w->preload_done++;
+    w->preload_pending--;
+    if (ok && !cached) {
+        finish = 1;   /* cache full: stop the run, keep draining the rest */
+    } else if (!w->preload_active) {
+        free_bufs = w->preload_pending == 0;
+    } else if (w->preload_pending == 0) {
+        requeue = 1;
+    }
+    if (free_bufs) {
+        pf_mem_free(w->pre_img565);
+        pf_mem_free_aligned(w->pre_imgbuf);
+        w->pre_img565 = NULL;
+        w->pre_imgbuf = NULL;
+    }
+    nw_unlock(w);
+    if (finish) nw_preload_finish(w);
+    if (requeue) nw_requeue_preload(w);
+}
+
 void nw_job_image(NetWorker *w, NetJob *j)
 {
     int backdrop = j->backdrop;
@@ -172,6 +199,18 @@ void nw_job_image(NetWorker *w, NetJob *j)
     int hpx = backdrop ? NW_BACKDROP_H : NW_POSTER_H;
     int ok = 0, cached = 0;
 
+    if (j->preload) {
+        /* Preload images run on the image lane: no poster bank, no image
+         * event, and a short timeout so a dead poster socket only stalls
+         * preload. */
+        nw_sync_lane_api(w, NW_LANE_IMAGE);
+        w->img_api.io_timeout_ms = 4000;
+        ok = image_load(w, &w->img_api, j->id, j->tag, 0, w->pre_img565,
+                        w->pre_imgbuf, &cached);
+        w->img_api.io_timeout_ms = 0;
+        preload_image_done(w, ok, cached);
+        return;
+    }
     if (!j->id[0]) {
         nw_post_image(w, j->req, j->slot, 0, j->id, backdrop);
         return;
@@ -221,39 +260,54 @@ void nw_job_image(NetWorker *w, NetJob *j)
 
 static ListData preload_page;   /* API lane only */
 
-static void preload_finish(NetWorker *w)
+void nw_preload_finish(NetWorker *w)
 {
+    int was_active, pending;
+    if (!w) return;
     if (nw_cache_dirty(w)) {
         nw_cache_flush(w);
         w->last_flush_ms = w->last_put_ms;
     }
     nw_lock(w);
+    was_active = w->preload_active;
     w->preload_active = 0;
     w->preload_page_valid = 0;
     w->preload_index = 0;
     w->preload_start = 0;
+    /* Dispatched image jobs still hold these pointers; the last completion
+     * frees them once it is safe. */
+    pending = w->preload_pending;
+    if (pending == 0) {
+        pf_mem_free(w->pre_img565);
+        pf_mem_free_aligned(w->pre_imgbuf);
+        w->pre_img565 = NULL;
+        w->pre_imgbuf = NULL;
+    }
     nw_unlock(w);
-    pf_mem_free(w->pre_img565);
-    pf_mem_free_aligned(w->pre_imgbuf);
-    w->pre_img565 = NULL;
-    w->pre_imgbuf = NULL;
-    pf_logf("preload: stopped at %d/%d", w->preload_done, w->preload_total);
+    if (was_active)
+        pf_logf("preload: stopped at %d/%d", w->preload_done,
+                w->preload_total);
 }
 
 void nw_job_preload(NetWorker *w, NetJob *j)
 {
-    int batch = 0;
+    int batch = 0, dispatched = 0, pending;
     (void)j;
     if (!w || !w->preload_active) return;
-    if (pf_atomic_load(&w->preload_abort) || !w->cache ||
-        !preload_buffers_alloc(w)) {
-        preload_finish(w);
+    if (pf_atomic_load(&w->preload_abort) || !w->cache) {
+        nw_preload_finish(w);
         return;
     }
+    nw_lock(w);
+    if (!w->preload_active || !preload_buffers_alloc(w)) {
+        nw_unlock(w);
+        nw_preload_finish(w);
+        return;
+    }
+    nw_unlock(w);
     while (batch < NW_PRELOAD_BATCH) {
         char err[API_ERR_MAX] = "";
         const Item *it;
-        int cached = 0;
         if (!w->preload_page_valid) {
             PfResult r = api_list(&w->api, "", 1, NW_PRELOAD_TYPES, NULL,
                                   w->preload_start, PF_LIST_ITEMS, PF_SORT_NAME,
@@ -262,7 +316,7 @@ void nw_job_preload(NetWorker *w, NetJob *j)
             if (r != PF_OK) {
                 pf_logf("preload: list failed: %s",
                         err[0] ? err : pf_result_str(r));
-                preload_finish(w);
+                nw_preload_finish(w);
                 return;
             }
             nw_lock(w);
@@ -271,42 +325,63 @@ void nw_job_preload(NetWorker *w, NetJob *j)
             w->preload_page_valid = 1;
             nw_unlock(w);
             if (preload_page.count <= 0) {
-                preload_finish(w);
+                nw_preload_finish(w);
                 return;
             }
         }
         if (w->preload_index >= preload_page.count) {
             w->preload_start += preload_page.count;
             w->preload_page_valid = 0;
+            nw_lock(w);
+            pending = w->preload_pending;
+            nw_unlock(w);
+            /* The images from this page still own the scratch; the last one
+             * to land requeues the list job. */
+            if (pending > 0) return;
             if (w->preload_total > 0 && w->preload_start >= w->preload_total) {
-                preload_finish(w);
+                nw_preload_finish(w);
                 return;
             }
             continue;
         }
         it = &preload_page.items[w->preload_index];
         w->preload_index++;
-        nw_lock(w);
-        w->preload_done++;
-        nw_unlock(w);
-        if (it->image_id[0] && it->image_tag[0]) {
-            int ok;
-            /* A dead poster socket must not sit on the API lane for the full
-             * catalogue budget; the next preload run retries it. */
-            w->api.io_timeout_ms = 10000;
-            ok = image_load(w, &w->api, it->image_id, it->image_tag, 0,
-                            w->pre_img565, w->pre_imgbuf, &cached);
-            w->api.io_timeout_ms = 0;
-            if (ok && !cached) {
-                pf_logf("preload: poster cache full at %d/%d",
-                        w->preload_done, w->preload_total);
-                preload_finish(w);
+        if (!it->image_id[0] || !it->image_tag[0]) {
+            /* Nothing to fetch, so the item is already done. */
+            nw_lock(w);
+            w->preload_done++;
+            nw_unlock(w);
+        } else {
+            NetJob ij;
+            memset(&ij, 0, sizeof(ij));
+            ij.kind = NJ_IMAGE;
+            ij.preload = 1;
+            ij.slot = -1;
+            pf_strlcpy(ij.id, it->image_id, sizeof(ij.id));
+            pf_strlcpy(ij.tag, it->image_tag, sizeof(ij.tag));
+            nw_lock(w);
+            /* Stopping the run frees the scratch, so look at both together:
+             * either this job owns a pending slot or it must not dispatch. */
+            if (!w->preload_active) {
+                nw_unlock(w);
                 return;
             }
+            w->preload_pending++;
+            nw_unlock(w);
+            if (nw_enqueue(w, &ij) != 0) {
+                nw_lock(w);
+                w->preload_pending--;
+                nw_unlock(w);
+                /* The image lane is saturated; stop cleanly rather than
+                 * spinning on a full queue. */
+                nw_preload_finish(w);
+                return;
+            }
+            dispatched++;
         }
         batch++;
         if (pf_atomic_load(&w->preload_abort)) {
-            preload_finish(w);
+            nw_preload_finish(w);
             return;
         }
     }
@@ -314,5 +389,10 @@ void nw_job_preload(NetWorker *w, NetJob *j)
         nw_cache_flush(w);
         w->last_flush_ms = w->last_put_ms;
     }
-    nw_requeue_preload(w);
+    nw_lock(w);
+    pending = w->preload_pending;
+    nw_unlock(w);
+    /* A dispatched image requeues when it lands; a batch with nothing to fetch
+     * must carry on by itself. */
+    if (dispatched == 0 && pending == 0) nw_requeue_preload(w);
 }
