@@ -858,7 +858,9 @@ int vpn_tcp_recv(int idx, void *buf, size_t len, int timeout_ms)
         port_sleep_ms(2);
         port_wait_hook();
         pf_net_vpn_lock();
-        if (!c->used || c->failed || c->closed || !c->pcb) return PF_E_NET;
+        /* Re-check only that the slot was not torn down; the loop top drains
+         * any data that arrived before the peer closed. */
+        if (!c->used || !c->pcb) return PF_E_NET;
     }
 }
 
