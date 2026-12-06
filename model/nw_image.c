@@ -372,7 +372,9 @@ void nw_job_preload(NetWorker *w, NetJob *j)
                 nw_lock(w);
                 w->preload_pending--;
                 nw_unlock(w);
-                /* Image queue full: do not spin; the pending jobs requeue. */
+                /* The image lane is saturated; stop cleanly rather than
+                 * spinning on a full queue. */
+                nw_preload_finish(w);
                 return;
             }
             dispatched++;
