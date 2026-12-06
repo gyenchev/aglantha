@@ -153,6 +153,10 @@ static PfResult read_body_n(HttpIo *io, uint8_t *out, size_t cap, size_t *len,
         r = io_recv(io, tmp, chunk, io->recv_ms);
         if (r == PF_E_TIMEOUT) return PF_E_TIMEOUT;
         if (r <= 0) return PF_E_NET;
+        /* The SD feeder rides the wait hook.  Pump it when data arrives too,
+         * not only when a socket times out, or a slow or throttled segment
+         * download leaves the decoder ring un-fed for its whole length. */
+        port_wait_hook();
         memcpy(out + *len + done, tmp, (size_t)r);
         done += (size_t)r;
     }
@@ -273,6 +277,7 @@ static PfResult read_lines_feed(HttpIo *io, size_t want, int until_close,
         if (n == PF_E_TIMEOUT) return until_close ? PF_OK : PF_E_TIMEOUT;
         if (n == 0) return until_close ? PF_OK : PF_E_NET;
         if (n < 0) return PF_E_NET;
+        port_wait_hook();
         line_sink_feed(s, tmp, (size_t)n);
         done += (size_t)n;
     }
@@ -328,6 +333,7 @@ static PfResult read_data_feed(HttpIo *io, unsigned long want, int have_len,
         if (n == PF_E_TIMEOUT) return have_len ? PF_E_TIMEOUT : PF_OK;
         if (n == 0) return have_len ? PF_E_NET : PF_OK;
         if (n < 0) return PF_E_NET;
+        port_wait_hook();
         done += (unsigned long)n;
         if (!s->fn(s->ctx, tmp, (size_t)n)) {
             s->stopped = 1;
@@ -679,6 +685,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 if (n == 0) { status = PF_OK; break; }
                 if (n == PF_E_TIMEOUT) { status = PF_OK; break; }
                 if (n < 0) { status = PF_E_NET; break; }
+                port_wait_hook();
                 if (res->body_len + (size_t)n > cap) {
                     if (prefix) {
                         size_t room = cap - res->body_len;

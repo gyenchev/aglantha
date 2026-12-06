@@ -534,6 +534,19 @@ void nw_job_stream(NetWorker *w, NetJob *j)
             if (buffered > NW_STREAM_TARGET_MS) buffered = NW_STREAM_TARGET_MS;
             nw_stream_stage(w, 1, buffered, "");
 
+            /* The decoder ran dry while the card still holds segments: the
+             * feeder is the suspect, not the network. */
+            if (started && buffered == 0 && read_idx < cache->count) {
+                static uint32_t underrun_at;
+                uint32_t now = port_now_ms();
+                if (!underrun_at ||
+                    pf_elapsed_ms_at_least(underrun_at, now, 5000)) {
+                    underrun_at = now;
+                    pf_logf("stream: ring empty with %d segments cached",
+                            cache->count - read_idx);
+                }
+            }
+
             if (playlist_done && read_idx >= cache->count && buffered == 0)
                 break;
 
