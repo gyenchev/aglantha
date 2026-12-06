@@ -56,6 +56,10 @@ void app_net_poll(App *a)
     PortNetState ns;
     int was_vpn_up = a->vpn_up;
     if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
+    /* The system Wi-Fi dialog owns APCTL while it is open.  Do not reconnect
+     * or ping underneath it: an external sceNetApctlConnect can make the
+     * dialog close itself before the user picks a network. */
+    if (a->netconf_active || a->netconf_disconnect_pending) return;
     if (a->netconf_save_profile && !a->netconf_active &&
         port_net_state() == PORT_NET_CONNECTED) {
         a->netconf_save_profile = 0;

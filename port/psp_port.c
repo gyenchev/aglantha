@@ -1176,6 +1176,13 @@ PfResult port_net_ensure(int timeout_ms)
     return PF_E_TIMEOUT;
 }
 
+/* InitStart is asynchronous: GetStatus reports NONE until the utility
+ * thread has started.  Remember that the dialog was actually seen so NONE
+ * afterwards can mean "closed", and keep a watchdog for a dialog that never
+ * appears. */
+static uint32_t g_netconf_opened_ms;
+static int g_netconf_seen;
+
 int port_netconf_open(void)
 {
     static pspUtilityNetconfData data;
@@ -1193,14 +1200,22 @@ int port_netconf_open(void)
     data.hotspot = 0;
     data.wifisp = 0;
     if (sceUtilityNetconfInitStart(&data) < 0) return PF_E_UNSUPPORTED;
+    g_netconf_seen = 0;
+    g_netconf_opened_ms = port_now_ms();
     return PF_OK;
 }
 
 int port_netconf_poll(void)
 {
     int status = sceUtilityNetconfGetStatus();
+    if (status != PSP_UTILITY_DIALOG_NONE) g_netconf_seen = 1;
     switch (status) {
-    case PSP_UTILITY_DIALOG_NONE: return 1;
+    case PSP_UTILITY_DIALOG_NONE:
+        /* The SDK sample ends only on FINISHED.  Before the dialog is seen,
+         * NONE is the asynchronous start, not a completed run. */
+        if (g_netconf_seen) return 1;
+        return (uint32_t)(port_now_ms() - g_netconf_opened_ms) >= 5000u
+                   ? 1 : 0;
     case PSP_UTILITY_DIALOG_INIT:
         return 0;
     case PSP_UTILITY_DIALOG_VISIBLE:
