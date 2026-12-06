@@ -428,6 +428,10 @@ void app_frame(App *a, const PortInput *in)
                     app_toast(a, "Network settings updated", 0);
                     app_retry_current(a);
                 }
+            } else if (r < 0) {
+                /* The utility aborted before the dialog reached the screen. */
+                app_netconf_restore(a);
+                app_toast(a, "Could not open the Wi-Fi dialog", 1);
             }
         }
         port_gfx_present();
