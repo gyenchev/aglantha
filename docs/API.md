@@ -211,7 +211,7 @@ keep the real subtitle index even though the server transcode has none, so the
 Jellyfin dashboard still shows the selected track.
 
 Device profile: H.264 baseline (required), ≤480×272, bitrate from the Playback
-setting (300–3500 kbps, default 2800), AAC stereo 44.1 kHz without HE-AAC,
+setting (300–3500 kbps, default 1000), AAC stereo 44.1 kHz without HE-AAC,
 HLS fMP4, one-segment minimum, keyframe-aligned, text subtitles burned in or
 rendered locally, no PGS decode. Video and audio sample rings are separate; the
 decoder is the PSP Media Engine (`sceMpeg` for AVC, `sceAudiocodec` for AAC).

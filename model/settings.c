@@ -222,7 +222,7 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("library_titles",   library_titles,    1),
     SETTINGS_INT("library_view",     library_view,      0),
     SETTINGS_INT("cache_mb",         cache_mb,          32),
-    SETTINGS_INT("bitrate_kbps",     bitrate_kbps,      2800),
+    SETTINGS_INT("bitrate_kbps",     bitrate_kbps,      1000),
     SETTINGS_INT("video_buffer",     video_buffer,      PF_BUFFER_RAM),
     SETTINGS_INT("video_cache_mb",   video_cache_mb,    512),
     /* The stored key predates the rename to a global held-button setting. */

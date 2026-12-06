@@ -7,7 +7,7 @@
 void pf_device_profile_default(PfDeviceProfile *p, const Settings *s)
 {
     memset(p, 0, sizeof(*p));
-    p->max_bitrate = (s && s->bitrate_kbps > 0 ? s->bitrate_kbps : 2800) * 1000;
+    p->max_bitrate = (s && s->bitrate_kbps > 0 ? s->bitrate_kbps : 1000) * 1000;
     p->max_width = 480;
     p->max_height = 272;
     p->audio_rate = 44100;
@@ -222,7 +222,7 @@ void pf_transcode_stream_url(const ApiCtx *ctx, const char *item_id,
     pf_url_add_int(buf, cap, "MaxHeight", 272);
     pf_url_add_int(buf, cap, "AudioChannels", 2);
     pf_url_add_int(buf, cap, "VideoBitrate",
-                   (long long)(bitrate_kbps > 0 ? bitrate_kbps : 2800) * 1000);
+                   (long long)(bitrate_kbps > 0 ? bitrate_kbps : 1000) * 1000);
     pf_url_add_int(buf, cap, "StartTimeTicks", start_ticks);
     if (audio_stream != -2)
         pf_url_add_int(buf, cap, "AudioStreamIndex", audio_stream);
