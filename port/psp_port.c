@@ -1246,14 +1246,14 @@ int port_tcp_connect(const char *host, int portnum, int timeout_ms,
     }
     addr = inet_addr(host);
     if (addr == 0xFFFFFFFFu) {
-        static uint8_t resbuf[1024];
+        uint8_t resbuf[1024];
         int rid = -1;
         struct in_addr in;
         if (sceNetResolverCreate(&rid, resbuf, sizeof(resbuf)) < 0) {
             if (err) pf_strlcpy(err, "DNS resolver unavailable", errcap);
             return PF_E_NET;
         }
-        if (sceNetResolverStartNtoA(rid, host, &in, 2000000, 5) < 0) {
+        if (sceNetResolverStartNtoA(rid, host, &in, 2, 2) < 0) {
             sceNetResolverDelete(rid);
             if (err) snprintf(err, errcap, "Cannot resolve %s", host);
             return PF_E_NET;
@@ -1431,7 +1431,7 @@ int port_udp_resolve(const char *host, uint32_t *addr_be, char *err, size_t errc
             if (err) pf_strlcpy(err, "DNS resolver unavailable", errcap);
             return PF_E_NET;
         }
-        if (sceNetResolverStartNtoA(rid, host, &in, 2000000, 5) < 0) {
+        if (sceNetResolverStartNtoA(rid, host, &in, 2, 2) < 0) {
             sceNetResolverDelete(rid);
             if (err) snprintf(err, errcap, "Cannot resolve %s", host);
             return PF_E_NET;

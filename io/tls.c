@@ -35,23 +35,25 @@ void pf_tls_lock_shutdown(void)
     }
 }
 
-static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
+static PfResult pf_tls_open_unlocked(int fd, const char *host,
+                                     uint32_t timeout_ms, PfTls **out,
                                      char *err, size_t errcap)
 {
     (void)fd;
     (void)host;
+    (void)timeout_ms;
     if (out) *out = NULL;
     if (err && errcap)
         snprintf(err, errcap, "HTTPS is only available on the PSP");
     return PF_E_UNSUPPORTED;
 }
 
-PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+PfResult pf_tls_open(int fd, const char *host, uint32_t timeout_ms, PfTls **out,
                      char *err, size_t errcap)
 {
     PfResult r;
     if (g_tls_lock) port_mutex_lock(g_tls_lock);
-    r = pf_tls_open_unlocked(fd, host, out, err, errcap);
+    r = pf_tls_open_unlocked(fd, host, timeout_ms, out, err, errcap);
     if (g_tls_lock) port_mutex_unlock(g_tls_lock);
     return r;
 }
@@ -90,6 +92,7 @@ void pf_tls_close(PfTls *t) { (void)t; }
 struct PfTls {
     mbedtls_ssl_context ssl;
     int                 fd;
+    uint32_t            timeout_ms;
 };
 
 static mbedtls_ssl_config      g_conf;
@@ -262,7 +265,8 @@ static int tls_init(char *err, size_t errcap)
 static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 {
     PfTls *t = (PfTls *)ctx;
-    int n = pf_net_send(t->fd, buf, len, TLS_IO_TIMEOUT_MS);
+    uint32_t timeout_ms = t->timeout_ms ? t->timeout_ms : TLS_IO_TIMEOUT_MS;
+    int n = pf_net_send(t->fd, buf, len, (int)timeout_ms);
     if (n == PF_E_TIMEOUT) return MBEDTLS_ERR_SSL_TIMEOUT;
     if (n < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     return n;
@@ -271,13 +275,15 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
     PfTls *t = (PfTls *)ctx;
-    int n = pf_net_recv(t->fd, buf, len, TLS_IO_TIMEOUT_MS);
+    uint32_t timeout_ms = t->timeout_ms ? t->timeout_ms : TLS_IO_TIMEOUT_MS;
+    int n = pf_net_recv(t->fd, buf, len, (int)timeout_ms);
     if (n == PF_E_TIMEOUT) return MBEDTLS_ERR_SSL_TIMEOUT;
     if (n < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     return n;
 }
 
-static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
+static PfResult pf_tls_open_unlocked(int fd, const char *host,
+                                     uint32_t timeout_ms, PfTls **out,
                                      char *err, size_t errcap)
 {
     PfTls *t;
@@ -294,6 +300,7 @@ static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
         return PF_E_MEM;
     }
     t->fd = fd;
+    t->timeout_ms = timeout_ms;
     mbedtls_ssl_init(&t->ssl);
 
     rc = mbedtls_ssl_setup(&t->ssl, &g_conf);
@@ -332,12 +339,12 @@ static PfResult pf_tls_open_unlocked(int fd, const char *host, PfTls **out,
     return PF_OK;
 }
 
-PfResult pf_tls_open(int fd, const char *host, PfTls **out,
+PfResult pf_tls_open(int fd, const char *host, uint32_t timeout_ms, PfTls **out,
                      char *err, size_t errcap)
 {
     PfResult r;
     if (g_tls_lock) port_mutex_lock(g_tls_lock);
-    r = pf_tls_open_unlocked(fd, host, out, err, errcap);
+    r = pf_tls_open_unlocked(fd, host, timeout_ms, out, err, errcap);
     if (g_tls_lock) port_mutex_unlock(g_tls_lock);
     return r;
 }

@@ -268,6 +268,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     int stream_seek_ms = 0;
     int playlist_start = 0;
     uint32_t stream_ms = 0;
+    uint32_t fetch_start = 0;
     int deep = 0, read_idx = 0, playlist_done = 0, cache_write_failed = 0;
     StreamFeedCtx feedctx;
     long long pending_ticks = 0;
@@ -706,6 +707,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
 
         pf_hls_resolve(base, pf_hls_window_uri(&win, win_pos), next,
                        sizeof(next));
+        fetch_start = port_now_ms();
         ret = nw_stream_fetch_segment(w, stream, next, &len, 0, err, sizeof(err));
         if (ret == PF_E_NOTFOUND && refreshes < 3) {
             int skip = win.first_index + win_pos;
@@ -734,6 +736,11 @@ void nw_job_stream(NetWorker *w, NetJob *j)
             break;
         }
         refreshes = 0;
+        {
+            uint32_t fetched_ms = port_now_ms() - fetch_start;
+            if (fetched_ms >= 2000u)
+                pf_logf("stream: segment %d fetched in %u ms", seg, fetched_ms);
+        }
         stream_ms += win.ms[win_pos] ? win.ms[win_pos] : 3000;
         append_segment(w, stream, astream, video.track_id, audio.track_id,
                        w->seg, len);

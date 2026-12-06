@@ -4,7 +4,7 @@
 #include "port/port.h"
 
 #define VPN_FD_MARK 0x40000000
-static int g_vpn;
+static volatile int g_vpn;
 static uint32_t g_rx_bytes, g_tx_bytes;
 static PortMutex *g_vpn_lock;
 
@@ -39,12 +39,12 @@ void pf_net_traffic(uint32_t *rx_bytes, uint32_t *tx_bytes)
 
 void pf_net_use_vpn(int on)
 {
-    g_vpn = on ? 1 : 0;
+    pf_atomic_store(&g_vpn, on ? 1 : 0);
 }
 
 int pf_net_is_vpn(void)
 {
-    return g_vpn;
+    return pf_atomic_load(&g_vpn);
 }
 
 int pf_net_connect(const char *host, int port, int timeout_ms, int vpn,

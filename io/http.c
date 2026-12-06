@@ -375,9 +375,18 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     char headers[PF_HTTP_MAX_HEADER];
     size_t hn = 0;
     uint32_t deadline;
+    uint32_t body_deadline;
     uint32_t recv_ms = timeout_ms ? timeout_ms : RECV_TIMEOUT_MS;
     uint32_t connect_ms = timeout_ms ? timeout_ms : CONNECT_TIMEOUT_MS;
-    uint32_t total_ms = timeout_ms ? timeout_ms * 2u : TOTAL_TIMEOUT_MS;
+    uint32_t header_budget = timeout_ms
+                                 ? (timeout_ms * 3u > 15000u ? timeout_ms * 3u
+                                                             : 15000u)
+                                 : TOTAL_TIMEOUT_MS;
+    uint32_t body_budget = timeout_ms
+                               ? (timeout_ms * 6u > 30000u ? timeout_ms * 6u
+                                                           : 30000u)
+                               : TOTAL_TIMEOUT_MS;
+    uint32_t stream_budget = timeout_ms ? body_budget : 240000u;
     int r;
     int header_done = 0;
     PfResult status;
@@ -387,12 +396,11 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     if (out && cap > 0) out[0] = 0;
     if (!out && cap > 0) return PF_E_ARG;
     if (!conn || !conn->host[0] || !method || !path) return PF_E_ARG;
-    /* A streamed playlist or EBOOT may be several megabytes; the per-receive
-     * timeout still catches a dead connection. */
-    deadline = port_now_us() +
-               ((line_fn || data_fn)
-                    ? (timeout_ms ? total_ms : 240000u)
-                    : total_ms) * 1000u;
+    /* The header budget covers connect, TLS handshake and the response
+     * headers from request start.  A streamed playlist or EBOOT may be
+     * several megabytes; the per-receive timeout still catches a dead
+     * connection. */
+    deadline = port_now_us() + header_budget * 1000u;
 
     pf_str_init(&req, req_buf, sizeof(req_buf));
     pf_str_printf(&req,
@@ -421,7 +429,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     hio.tls = NULL;
     hio.recv_ms = recv_ms;
     if (conn->tls) {
-        PfResult tr = pf_tls_open(fd, conn->host, &hio.tls, err, errcap);
+        PfResult tr = pf_tls_open(fd, conn->host, hio.recv_ms, &hio.tls,
+                                  err, errcap);
         if (tr != PF_OK) {
             pf_net_close(fd);
             return tr;
@@ -495,6 +504,11 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         io_close(&hio);
         return PF_E_PARSE;
     }
+
+    /* Body budget starts once the headers are in, so a slow handshake cannot
+     * eat the transfer time.  Streams keep the longer total. */
+    body_deadline = port_now_us() +
+                    ((line_fn || data_fn) ? stream_budget : body_budget) * 1000u;
 
     /* Status line is the first header line. */
     if (strncmp(headers, "HTTP/", 5) != 0) {
@@ -594,11 +608,12 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
             sink.fn = line_fn;
             sink.ctx = line_ctx;
             if (chunked)
-                status = read_chunked_lines(&hio, deadline, &sink);
+                status = read_chunked_lines(&hio, body_deadline, &sink);
             else if (have_len)
-                status = read_lines_feed(&hio, (size_t)want, 0, deadline, &sink);
+                status = read_lines_feed(&hio, (size_t)want, 0, body_deadline,
+                                         &sink);
             else
-                status = read_lines_feed(&hio, 0, 1, deadline, &sink);
+                status = read_lines_feed(&hio, 0, 1, body_deadline, &sink);
             io_close(&hio);
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
@@ -625,9 +640,10 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
             sink.fn = data_fn;
             sink.ctx = data_ctx;
             if (chunked) {
-                status = read_chunked_data(&hio, deadline, &sink);
+                status = read_chunked_data(&hio, body_deadline, &sink);
             } else {
-                status = read_data_feed(&hio, want, have_len, deadline, &sink);
+                status = read_data_feed(&hio, want, have_len, body_deadline,
+                                        &sink);
                 if (sink.stopped) res->truncated = 1;
             }
             io_close(&hio);
@@ -639,7 +655,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         }
 
         if (chunked) {
-            status = read_chunked(&hio, out, cap, &res->body_len, deadline,
+            status = read_chunked(&hio, out, cap, &res->body_len, body_deadline,
                                   &res->truncated, prefix);
         } else if (have_len) {
             /* A prefix request only needs the beginning of a large body
@@ -648,14 +664,14 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 want = cap;
                 res->truncated = 1;
             }
-            status = read_body_n(&hio, out, cap, &res->body_len, (size_t)want, deadline,
-                                 &res->truncated);
+            status = read_body_n(&hio, out, cap, &res->body_len, (size_t)want,
+                                 body_deadline, &res->truncated);
         } else {
             /* read until close */
             for (;;) {
                 uint8_t tmp[IO_CHUNK];
                 int n;
-                if (deadline_passed(deadline)) {
+                if (deadline_passed(body_deadline)) {
                     status = PF_E_TIMEOUT;
                     break;
                 }
