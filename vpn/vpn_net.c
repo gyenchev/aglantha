@@ -2,6 +2,7 @@
 #include "vpn/vpn.h"
 #include "vpn/wg.h"
 #include "vpn/wg_config.h"
+#include "io/net.h"
 #include "base/log.h"
 #include "base/mem.h"
 #include "port/port.h"
@@ -286,6 +287,45 @@ static void vpn_service(void)
 void vpn_maintenance(void)
 {
     vpn_service();
+}
+
+/* A dedicated pump keeps handshakes, keepalives and rekeys running even while
+ * a lane owns the tunnel for a long request. */
+static PortThread *g_pump;
+static volatile int g_pump_run;
+
+static void vpn_pump_main(void *arg)
+{
+    (void)arg;
+    while (pf_atomic_load(&g_pump_run)) {
+        pf_net_vpn_lock();
+        vpn_service();
+        pf_net_vpn_unlock();
+        port_sleep_ms(20);
+    }
+}
+
+void vpn_pump_start(void)
+{
+    if (g_pump) return;
+    g_pump_run = 1;
+    if (port_thread_start(&g_pump, "vpn", vpn_pump_main, NULL, 64) != PF_OK) {
+        pf_logf("vpn: could not start the pump thread");
+        g_pump = NULL;
+        g_pump_run = 0;
+    }
+}
+
+void vpn_pump_stop(void)
+{
+    if (!g_pump) return;
+    pf_atomic_store(&g_pump_run, 0);
+    if (port_thread_join(g_pump, 2000) == PF_OK) {
+        port_thread_destroy(g_pump);
+        g_pump = NULL;
+    } else {
+        pf_logf("vpn: pump thread did not stop in 2s; leaving it");
+    }
 }
 
 /* --------------------------------------------------------------- DNS */
@@ -752,9 +792,11 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
             vpn_service();
             if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
                 return PF_E_TIMEOUT;
+            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            pf_net_vpn_unlock();
             port_sleep_ms(2);
             port_wait_hook();
-            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            pf_net_vpn_lock();
             if (!c->used || c->failed || !c->pcb) return PF_E_NET;
             continue;
         }
@@ -769,9 +811,11 @@ int vpn_tcp_send(int idx, const void *buf, size_t len, int timeout_ms)
             vpn_service();
             if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
                 return PF_E_TIMEOUT;
+            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            pf_net_vpn_unlock();
             port_sleep_ms(2);
             port_wait_hook();
-            if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+            pf_net_vpn_lock();
             if (!c->used || c->failed || !c->pcb) return PF_E_NET;
             continue;
         }
@@ -809,10 +853,12 @@ int vpn_tcp_recv(int idx, void *buf, size_t len, int timeout_ms)
         if (c->rxq_count > 0 || c->closed || c->failed) continue;
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
             return PF_E_TIMEOUT;
+        if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
+        pf_net_vpn_unlock();
         port_sleep_ms(2);
         port_wait_hook();
-        if (vpn_wait_link_lost(&down_since, &link_check)) return PF_E_NET;
-        if (!c->used || !c->pcb) return PF_E_NET;
+        pf_net_vpn_lock();
+        if (!c->used || c->failed || c->closed || !c->pcb) return PF_E_NET;
     }
 }
 

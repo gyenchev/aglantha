@@ -11,6 +11,8 @@ void     vpn_init(void);
 void     vpn_stop(void);
 void     vpn_cancel(void);
 void     vpn_maintenance(void);
+void     vpn_pump_start(void);
+void     vpn_pump_stop(void);
 int      vpn_started(void);
 int      vpn_up(void);
 const char *vpn_state(void);

@@ -101,7 +101,7 @@ static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
     char hdr2[800];
     PfHttpResult hr;
     PfResult r;
-    int retried = 0;
+    int reauth_done = 0, transient_tries = 0;
 
     if (!ctx || !path) return PF_E_ARG;
     if (!out) { out = g_body; cap = sizeof(g_body); }
@@ -123,13 +123,13 @@ static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
         if (r == PF_OK) return PF_OK;
 
         if (hr.status == 401 || hr.status == 403) {
-            if (allow_reauth && with_token && !retried && ctx->conn.user[0]) {
+            if (allow_reauth && with_token && !reauth_done && ctx->conn.user[0]) {
                 char aerr[API_ERR_MAX];
                 PfResult ar;
                 pf_logf("api: got %d, re-authenticating once", hr.status);
                 ar = api_authenticate(ctx, aerr, sizeof(aerr));
                 if (ar == PF_OK) {
-                    retried = 1;
+                    reauth_done = 1;
                     continue;
                 }
                 snprintf(err, errcap, "Session expired. Sign in again.");
@@ -156,16 +156,19 @@ static PfResult api_request(ApiCtx *ctx, const char *method, const char *path,
             snprintf(err, errcap, "Server response was too large");
             return r;
         }
-        /* One quiet retry for a dropped connection or a 5xx: the UI should
-         * not show an error for a hiccup that clears on its own. */
-        if (!retried && !body_len && !strcmp(method, "GET") &&
+        /* Bounded retries for a dropped connection or a 5xx: the UI should
+         * not show an error for a hiccup that clears on its own.  Only
+         * idempotent GETs without a body are retried, never POST/DELETE. */
+        if (transient_tries < 2 && !body_len && !strcmp(method, "GET") &&
             (pf_result_is_transient(r) || hr.status == 408 ||
              hr.status == 429 || hr.status >= 500)) {
-            retried = 1;
+            int delay = transient_tries == 0 ? 200 : 600;
+            transient_tries++;
+            delay += (int)(port_random() % 151u);
             pf_logf("api: retrying %s after %s", path,
                     err[0] ? err : pf_result_str(r));
             err[0] = 0;
-            port_sleep_ms(150);
+            port_sleep_ms(delay);
             continue;
         }
         if (!err[0]) snprintf(err, errcap, "%s", pf_result_str(r));
@@ -789,8 +792,8 @@ PfResult api_media_segments(ApiCtx *ctx, const char *item_id, PfSegment *out,
 
 PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
                            long long start_ticks, int audio_stream,
-                           int sub_stream, PfPlaybackSource *out,
-                           char *err, size_t errcap)
+                           int sub_stream, const char *play_session_id,
+                           PfPlaybackSource *out, char *err, size_t errcap)
 {
     PfDeviceProfile profile;
     char api_path[500], path[700], body[6000], session[64];
@@ -803,7 +806,10 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
 
     if (!ctx || !item || !item->id[0] || !out) return PF_E_ARG;
     memset(out, 0, sizeof(*out));
-    snprintf(session, sizeof(session), "aglantha-%08x", (unsigned)port_random());
+    if (play_session_id && play_session_id[0])
+        pf_strlcpy(session, play_session_id, sizeof(session));
+    else
+        snprintf(session, sizeof(session), "aglantha-%08x", (unsigned)port_random());
     pf_device_profile_default(&profile, NULL);
     if (bitrate_kbps > 0) profile.max_bitrate = bitrate_kbps * 1000;
 

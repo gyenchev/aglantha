@@ -46,8 +46,11 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   lane owns the shared JSON scratch; poster preload dispatches its image
   fetches to the image lane. Navigation jobs keep FIFO order ahead of image and
   preload work. A link loss aborts an in-flight socket after 500 ms instead of
-  waiting for the request timeout. WireGuard remains single-owner and its transport calls
-  are serialised, while plain HTTP lanes run independently.
+  waiting for the request timeout. A dedicated **WireGuard pump** thread services
+  handshakes, keepalives and rekeys, so the tunnel keeps ticking while a lane is
+  busy. WireGuard remains single-owner and its transport calls are serialised
+  with the pump, but the tunnel lock is released around wait points while plain
+  HTTP lanes run independently.
 - **System dialogs** — the PSP utility handles OSK/netconf rendering; the app
   polls once per frame and does not open a GU frame while they are visible.
 - **Video thread** — owns the Media Engine: consumes the AVC sample ring, calls

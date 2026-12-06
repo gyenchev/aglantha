@@ -144,14 +144,19 @@ void nw_job_playback(NetWorker *w, NetJob *j)
     Item item;
     PfPlaybackSource src;
     char err[API_ERR_MAX] = "";
+    char session[64];
     PfResult r = PF_E_NET;
     int attempt;
 
     memset(&item, 0, sizeof(item));
     pf_strlcpy(item.id, j->id, sizeof(item.id));
+    /* Keep one PlaySessionId across retries: a new id would orphan the
+     * transcode session the server already started for the first attempt. */
+    snprintf(session, sizeof(session), "aglantha-%08x",
+             (unsigned)port_random());
     for (attempt = 0; attempt < 2; attempt++) {
         r = api_playback_info(&w->api, &item, j->bitrate, j->ticks,
-                              j->audio_index, j->sub_index, &src, err,
+                              j->audio_index, j->sub_index, session, &src, err,
                               sizeof(err));
         if (r == PF_OK || !pf_result_is_transient(r)) break;
         pf_logf("playback: %s; retrying",
@@ -346,6 +351,15 @@ void nw_job_mark(NetWorker *w, NetJob *j)
     PfResult r = favorite
         ? api_set_favorite(&w->api, j->id, j->value, &mr, err, sizeof(err))
         : api_set_played(&w->api, j->id, j->value, &mr, err, sizeof(err));
+    if (r != PF_OK && pf_result_is_transient(r)) {
+        /* Played/favourite marks are idempotent, so one quiet retry is safe. */
+        pf_logf("mark: %s; retrying", err[0] ? err : pf_result_str(r));
+        err[0] = 0;
+        port_sleep_ms(300);
+        r = favorite
+            ? api_set_favorite(&w->api, j->id, j->value, &mr, err, sizeof(err))
+            : api_set_played(&w->api, j->id, j->value, &mr, err, sizeof(err));
+    }
     if (r != PF_OK) {
         pf_logf("mark failed: %s", err);
         nw_post_mark(w, j->req, j->id, favorite, j->value, 0, err);

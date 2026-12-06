@@ -48,8 +48,6 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
         if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
-        if (vpn_started() && ns == PORT_NET_CONNECTED)
-            nw_vpn_maintain();
         if (ns != PORT_NET_CONNECTED) {
             if (!announced) {
                 pf_logf("stream: playlist paused, Wi-Fi %s",
@@ -97,10 +95,6 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
         if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
-        /* Keep WireGuard's own retries alive while we wait; this job owns the
-         * worker thread, so the main worker loop cannot tick it. */
-        if (vpn_started() && ns == PORT_NET_CONNECTED)
-            nw_vpn_maintain();
         if (ns != PORT_NET_CONNECTED) {
             if (!announced) {
                 pf_logf("stream: paused, Wi-Fi %s",

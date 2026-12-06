@@ -378,7 +378,7 @@ static void test_api(void)
         memset(&item, 0, sizeof(item));
         pf_strlcpy(item.id, "m1", sizeof(item.id));
         err[0] = 0;
-        CHECK_INT(api_playback_info(&ctx, &item, 1500, 0, -2, -2, &pb, err,
+        CHECK_INT(api_playback_info(&ctx, &item, 1500, 0, -2, -2, NULL, &pb, err,
                                     sizeof(err)), PF_OK);
         CHECK_INT(pb.direct, 0);
         CHECK(strstr(pb.url, "/stream.mp4") != NULL);

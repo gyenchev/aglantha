@@ -120,8 +120,8 @@ void nw_sync_lane_api(NetWorker *w, int lane)
     /* The stream lane must return to the decoder feed quickly; the control
      * lane must not sit on a dead subtitle/report socket for the full API
      * budget.  The API and image lanes keep the normal request budget. */
-    if (lane == NW_LANE_STREAM) dst->io_timeout_ms = 2000u;
-    else if (lane == NW_LANE_CONTROL) dst->io_timeout_ms = 5000u;
+    if (lane == NW_LANE_STREAM) dst->io_timeout_ms = 5000u;
+    else if (lane == NW_LANE_CONTROL) dst->io_timeout_ms = 8000u;
     else dst->io_timeout_ms = 0u;
 }
 

@@ -142,8 +142,8 @@ PfResult api_media_segments(ApiCtx *ctx, const char *item_id, PfSegment *out,
  * returns the URL / play session the player will read. */
 PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
                            long long start_ticks, int audio_stream,
-                           int sub_stream, PfPlaybackSource *out,
-                           char *err, size_t errcap);
+                           int sub_stream, const char *play_session_id,
+                           PfPlaybackSource *out, char *err, size_t errcap);
 /* Audio-only PlaybackInfo: asks for an MP3 stream the PSP can decode, and
  * falls back to a direct MP3 file when the server already has one. */
 PfResult api_audio_playback_info(ApiCtx *ctx, const Item *item,
