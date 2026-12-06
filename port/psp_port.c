@@ -1181,13 +1181,18 @@ PfResult port_net_ensure(int timeout_ms)
  * afterwards can mean "closed", and keep a watchdog for a dialog that never
  * appears. */
 static uint32_t g_netconf_opened_ms;
-static int g_netconf_seen;
+static int g_netconf_shown;
+static int g_netconf_last_status;
 
 int port_netconf_open(void)
 {
     static pspUtilityNetconfData data;
+    static struct pspUtilityNetconfAdhoc adhocparam;
     int lang = 0;
     memset(&data, 0, sizeof(data));
+    /* The SDK sample and pkgi-psp both pass a zeroed adhoc block even for
+     * infrastructure mode; the utility does not accept a NULL pointer. */
+    memset(&adhocparam, 0, sizeof(adhocparam));
     data.base.size = sizeof(data);
     sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &lang);
     data.base.language = lang;
@@ -1199,8 +1204,10 @@ int port_netconf_open(void)
     data.action = PSP_NETCONF_ACTION_CONNECTAP;
     data.hotspot = 0;
     data.wifisp = 0;
+    data.adhocparam = &adhocparam;
     if (sceUtilityNetconfInitStart(&data) < 0) return PF_E_UNSUPPORTED;
-    g_netconf_seen = 0;
+    g_netconf_shown = 0;
+    g_netconf_last_status = -1;
     g_netconf_opened_ms = port_now_ms();
     return PF_OK;
 }
@@ -1208,14 +1215,26 @@ int port_netconf_open(void)
 int port_netconf_poll(void)
 {
     int status = sceUtilityNetconfGetStatus();
-    if (status != PSP_UTILITY_DIALOG_NONE) g_netconf_seen = 1;
+    if (status != g_netconf_last_status) {
+        pf_logf("netconf: status %d", status);
+        pf_log_flush();
+        g_netconf_last_status = status;
+    }
+    /* Only a dialog that actually reached the screen counts as shown; an
+     * immediately aborted INIT or FINISHED must not turn into "updated". */
+    if (status == PSP_UTILITY_DIALOG_VISIBLE ||
+        status == PSP_UTILITY_DIALOG_QUIT)
+        g_netconf_shown = 1;
     switch (status) {
     case PSP_UTILITY_DIALOG_NONE:
         /* The SDK sample ends only on FINISHED.  Before the dialog is seen,
          * NONE is the asynchronous start, not a completed run. */
-        if (g_netconf_seen) return 1;
-        return (uint32_t)(port_now_ms() - g_netconf_opened_ms) >= 5000u
-                   ? 1 : 0;
+        if (g_netconf_shown) return 1;
+        if ((uint32_t)(port_now_ms() - g_netconf_opened_ms) >= 5000u) {
+            pf_logf("netconf: dialog never appeared");
+            return -1;
+        }
+        return 0;
     case PSP_UTILITY_DIALOG_INIT:
         return 0;
     case PSP_UTILITY_DIALOG_VISIBLE:
