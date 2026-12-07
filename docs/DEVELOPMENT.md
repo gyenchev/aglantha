@@ -122,8 +122,8 @@ export PATH="$PSPDEV/bin:$PATH"
 make psp      # psp/EBOOT.PBP + build/aglantha-psp.zip
 ```
 
-Install by extracting `build/aglantha-psp.zip` at the root of the memory stick;
-the zip includes `PSP/GAME/AGLANTHA/EBOOT.PBP` and the `fonts/` folder.
+Install by extracting `build/aglantha-psp.zip` inside
+`PSP/GAME/AGLANTHA/`; the zip is rooted there (`EBOOT.PBP` and `fonts/`).
 PPSSPP on macOS uses `~/.config/ppsspp/PSP` as the memory stick.
 
 ## Real PSP test through PSPLINK
@@ -273,7 +273,7 @@ export PATH="$HOME/pspdev/bin:$PATH"
 make psp          # EBOOT + build/aglantha-psp.zip
 ```
 
-Extract the zip at the root of the memory stick. `tools/deploy_psp.sh` copies
+Extract the zip inside `PSP/GAME/AGLANTHA/`. `tools/deploy_psp.sh` copies
 the EBOOT and the fonts to a mounted card.
 
 ```sh

@@ -320,6 +320,8 @@ PfResult pf_zip_extract(const char *zip_path, const char *dest_dir,
         }
 
         rel = name;
+        /* Current zips are rooted at the game folder, so their names are used
+         * as-is; older zips carry the install prefix and are stripped. */
         if (prefix_len && strncmp(rel, prefix, prefix_len) == 0)
             rel += prefix_len;
         else if (strncmp(rel, "PSP/", 4) == 0)
