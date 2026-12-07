@@ -11,8 +11,13 @@ void     vpn_init(void);
 void     vpn_stop(void);
 void     vpn_cancel(void);
 void     vpn_maintenance(void);
-void     vpn_pump_start(void);
+/* The pump owns the tunnel lifecycle.  manage() runs under the VPN lock
+ * before each service pass, so the model can start/stop the tunnel without
+ * putting that work on a request lane. */
+typedef void (*VpnPumpHook)(void *ud);
+void     vpn_pump_start(VpnPumpHook manage, void *ud);
 void     vpn_pump_stop(void);
+int      vpn_pump_running(void);
 int      vpn_started(void);
 int      vpn_up(void);
 const char *vpn_state(void);

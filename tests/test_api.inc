@@ -1066,3 +1066,139 @@ static void test_worker(void)
     CHECK_INT(port_decode_calls(), 0);
     fake_stop();
 }
+
+static int vpn_wait_enabled(NetWorker *w, int want, int timeout_ms)
+{
+    NwStats st;
+    int waited = 0;
+    while (waited < timeout_ms) {
+        nw_get_stats(w, &st);
+        if (st.vpn_enabled == want) return 1;
+        port_sleep_ms(20);
+        waited += 20;
+    }
+    nw_get_stats(w, &st);
+    return st.vpn_enabled == want;
+}
+
+static int vpn_wait_error(NetWorker *w, int timeout_ms)
+{
+    NwStats st;
+    int waited = 0;
+    while (waited < timeout_ms) {
+        nw_get_stats(w, &st);
+        if (st.vpn_enabled && st.vpn_error[0]) return 1;
+        port_sleep_ms(20);
+        waited += 20;
+    }
+    return 0;
+}
+
+/* A VPN toggle must be visible and actionable immediately, even while the API
+ * lane is inside a slow Jellyfin request.  GitHub must run on its own lane so
+ * it neither waits for Jellyfin nor for the tunnel. */
+TEST(test_vpn_decouple)
+{
+    static Settings s;
+    static uint16_t posters[NW_POSTER_SLOTS * NW_POSTER_W * NW_POSTER_TEX_H];
+    static uint16_t backdrop[NW_BACKDROP_TEX_W * NW_BACKDROP_H];
+    static const char cfg_text[] =
+        "[Interface]\n"
+        "PrivateKey = dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=\n"
+        "Address = 10.8.0.2/24\n"
+        "[Peer]\n"
+        "PublicKey = 3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=\n"
+        "Endpoint = 127.0.0.1:51999\n"
+        "AllowedIPs = 0.0.0.0/0\n";
+    NetWorker *w;
+    NwStats st;
+    NwUpdateListEvent le;
+    HomeData home;
+    int hreq = 0;
+    char cfg[400], api[300];
+    int req = 9000;
+    int port = fake_port() + 11;
+
+    if (fake_start(port, "normal") != 0) { CHECK(0); return; }
+    pf_strlcpy(cfg, test_path("decouple-wg.conf"), sizeof(cfg));
+    CHECK_INT(port_fs_write_file_atomic(cfg, cfg_text, strlen(cfg_text)), PF_OK);
+    snprintf(api, sizeof(api), "http://127.0.0.1:%d/api/github/releases", port);
+    setenv(PF_UPDATE_API_ENV, api, 1);
+
+    settings_defaults(&s);
+    s.vpn_enabled = 0;
+    pf_strlcpy(s.vpn_config_path, cfg, sizeof(s.vpn_config_path));
+    fake_conn(&s.conn, port);
+    w = nw_start(&s, posters, backdrop);
+    CHECK(w != NULL);
+    if (!w) { fake_stop(); return; }
+
+    /* Hold the API lane with a slow home request, then toggle the VPN. */
+    fake_set_delay(600);
+    nw_request_home(w, ++req, API_HOME_LIBS | API_HOME_RESUME |
+                    API_HOME_NEXTUP | API_HOME_LATEST);
+    port_sleep_ms(100);
+    s.vpn_enabled = 1;
+    nw_set_config(w, &s, 0);
+    CHECK_INT(vpn_wait_enabled(w, 1, 300), 1);
+
+    /* The pump, not the API lane, must start the engine. */
+    {
+        int waited = 0, started = 0;
+        while (waited < 1500) {
+            nw_get_stats(w, &st);
+            if (st.vpn.endpoint_host[0]) { started = 1; break; }
+            port_sleep_ms(20);
+            waited += 20;
+        }
+        CHECK_INT(started, 1);
+    }
+
+    s.vpn_enabled = 0;
+    nw_set_config(w, &s, 0);
+    CHECK_INT(vpn_wait_enabled(w, 0, 300), 1);
+    fake_set_delay(0);
+    {
+        int waited = 0;
+        while (waited < 5000 && !nw_take_home(w, &hreq, &home)) {
+            port_sleep_ms(20);
+            waited += 20;
+        }
+    }
+
+    /* GitHub on the public lane while the API lane waits for the tunnel. */
+    s.vpn_enabled = 1;
+    nw_set_config(w, &s, 0);
+    port_sleep_ms(200);
+    nw_request_home(w, ++req, API_HOME_LIBS);
+    port_sleep_ms(100);
+    nw_request_update_list(w, ++req);
+    memset(&le, 0, sizeof(le));
+    {
+        int waited = 0, got = 0;
+        while (waited < 2000) {
+            if (nw_take_update_list(w, &le)) { got = 1; break; }
+            port_sleep_ms(20);
+            waited += 20;
+        }
+        CHECK_INT(got, 1);
+        CHECK_INT(le.ok, 1);
+    }
+
+    /* A missing config must surface as an error and back off, not spin. */
+    s.vpn_enabled = 0;
+    nw_set_config(w, &s, 0);
+    (void)vpn_wait_enabled(w, 0, 300);
+    pf_strlcpy(s.vpn_config_path, test_path("missing-wg.conf"),
+               sizeof(s.vpn_config_path));
+    s.vpn_enabled = 1;
+    nw_set_config(w, &s, 0);
+    CHECK_INT(vpn_wait_error(w, 1500), 1);
+    s.vpn_enabled = 0;
+    nw_set_config(w, &s, 0);
+    (void)vpn_wait_enabled(w, 0, 300);
+
+    nw_stop(w);
+    unsetenv(PF_UPDATE_API_ENV);
+    fake_stop();
+}

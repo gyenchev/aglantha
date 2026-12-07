@@ -1323,6 +1323,14 @@ int port_tcp_connect(const char *host, int portnum, int timeout_ms,
         if (err) pf_strlcpy(err, "Could not open a socket", errcap);
         return PF_E_NET;
     }
+    /* Connect must not block: the PSP TCP stack can sit on an unanswered
+     * SYN for a minute or more, and this call runs on the network worker.
+     * A stalled connect there also stalls a VPN toggle queued behind it.
+     * Non-blocking connect returns EINPROGRESS, so the wait below bounds it. */
+    {
+        int one = 1;
+        sceNetInetSetsockopt(fd, SOL_SOCKET, SO_NONBLOCK, &one, sizeof(one));
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_port = htons((uint16_t)portnum);

@@ -101,6 +101,7 @@ static TestCase g_tests[] = {
     { "secret", test_secret },
     { "http", test_http },
     { "api", test_api },
+    { "vpn-decouple", test_vpn_decouple },
     { "music", test_music_api },
     { "profile", test_profile },
     { "cache", test_cache },

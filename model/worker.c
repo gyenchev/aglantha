@@ -258,9 +258,6 @@ static void worker_main(void *arg)
              * blocking request is using the current configuration. */
             nw_lock(w);
             configure_api(w, &config, clear_auth);
-            w->vpn_enabled = config.vpn_enabled;
-            pf_strlcpy(w->vpn_config_path, config.vpn_config_path,
-                       sizeof(w->vpn_config_path));
             nw_unlock(w);
         }
         if (have) {
@@ -300,11 +297,11 @@ static void worker_main(void *arg)
 NetWorker *nw_start(const Settings *settings,
                     uint16_t *poster_bank, uint16_t *backdrop_bank)
 {
-    static const int lane_caps[NW_LANE_COUNT] = { 32, 32, 2, 8 };
+    static const int lane_caps[NW_LANE_COUNT] = { 32, 32, 2, 8, 4 };
     static const char *lane_names[NW_LANE_COUNT] = {
-        "api", "img", "stream", "ctl"
+        "api", "img", "stream", "ctl", "public"
     };
-    static const int lane_stack[NW_LANE_COUNT] = { 192, 192, 192, 192 };
+    static const int lane_stack[NW_LANE_COUNT] = { 192, 192, 192, 192, 128 };
     NetWorker *w;
     int i, started = 0;
     if (!settings || !poster_bank || !backdrop_bank) return NULL;
@@ -357,7 +354,7 @@ NetWorker *nw_start(const Settings *settings,
     pf_net_lock_init();
     pf_tls_lock_init();
     vpn_init();
-    vpn_pump_start();
+    vpn_pump_start(nw_vpn_manage, w);
     for (i = 0; i < NW_LANE_COUNT; i++) {
         NwLane *lane = &w->lanes[i];
         if (port_thread_start(&lane->thread, lane_names[i], worker_main, lane,
