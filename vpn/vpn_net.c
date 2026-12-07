@@ -517,8 +517,9 @@ static void vpn_set_error(const char *msg)
     pf_logf("vpn: %s", msg);
 }
 
-/* Earlier builds persisted a TAI64N ceiling in these files.  Timestamps are
- * now the wall clock, like the official clients. */
+/* Earlier builds persisted a TAI64N ceiling in these files.  The live
+ * timestamp is now in `vpn.ts` (managed by wg.c), which must survive restarts;
+ * only these legacy files are dropped. */
 static void vpn_drop_legacy_timestamp_state(void)
 {
     char path[320];
