@@ -203,7 +203,8 @@ endif
 
 check: strict test test-asan format-check
 
-# The zip is the install artifact: EBOOT plus the bundled TTF faces.
+# The zip is the install artifact: EBOOT plus the bundled TTF faces, rooted at
+# the game folder so it is extracted inside PSP/GAME/AGLANTHA/.
 psp: psp-eboot dist
 
 psp-eboot:
@@ -211,12 +212,12 @@ psp-eboot:
 
 dist: psp-eboot | build
 	rm -rf $(DIST_DIR)
-	mkdir -p $(DIST_DIR)/PSP/GAME/AGLANTHA/fonts
-	cp psp/EBOOT.PBP $(DIST_DIR)/PSP/GAME/AGLANTHA/
-	cp third_party/fonts/*.ttf $(DIST_DIR)/PSP/GAME/AGLANTHA/fonts/
-	cat third_party/fonts/*LICENSE.txt > $(DIST_DIR)/PSP/GAME/AGLANTHA/fonts/FONT-LICENSES.txt
+	mkdir -p $(DIST_DIR)/fonts
+	cp psp/EBOOT.PBP $(DIST_DIR)/
+	cp third_party/fonts/*.ttf $(DIST_DIR)/fonts/
+	cat third_party/fonts/*LICENSE.txt > $(DIST_DIR)/fonts/FONT-LICENSES.txt
 	rm -f $(DIST_ZIP)
-	cd $(DIST_DIR) && zip -qr ../aglantha-psp.zip PSP
+	cd $(DIST_DIR) && zip -qr ../aglantha-psp.zip EBOOT.PBP fonts
 
 icons:
 	$(PYTHON) tools/bake_icons.py

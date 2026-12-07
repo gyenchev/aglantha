@@ -41,9 +41,8 @@ uses, so video playback needs real hardware.
 
 1. Download `aglantha-psp.zip` from a release, or build it yourself (below).
 2. Connect the PSP over USB (Settings → USB Connection) or use a card reader.
-3. Extract the zip at the root of the memory stick. It contains
-   `PSP/GAME/AGLANTHA/EBOOT.PBP` and the `fonts/` folder the text renderer
-   needs; keep them together.
+3. Extract the zip inside `PSP/GAME/AGLANTHA/`. It contains `EBOOT.PBP` and
+   the `fonts/` folder the text renderer needs; keep them together.
 4. On the PSP: **Game → Memory Stick → Aglantha**.
 5. On first run, enter the server address, user and password and press Square
    to sign in — or drop a `jellyfin.txt` next to the EBOOT first (see

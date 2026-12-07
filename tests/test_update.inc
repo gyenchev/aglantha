@@ -427,6 +427,11 @@ static void test_update_worker(void)
         CHECK(strstr(de.staged, "staging/pkg/EBOOT.PBP") != NULL);
         CHECK(port_fs_exists(de.staged));
 
+        /* The current zip is rooted at the game folder: fonts/ sits beside
+         * EBOOT.PBP in the package and is applied before the swap. */
+        pf_path_join(path, sizeof(path), dir, "staging/pkg/fonts/Test.ttf");
+        CHECK(port_fs_exists(path));
+
         pf_path_join(path, sizeof(path), dir, "EBOOT.PBP.tmp");
         CHECK(port_fs_exists(path));
         CHECK_INT(port_fs_read_file(de.staged, head, sizeof(head), &len),
@@ -448,6 +453,23 @@ static void test_update_worker(void)
             CHECK_INT(port_fs_stat(de.staged, &staged_size, NULL), PF_OK);
             CHECK_INT((long long)pending.size, (long long)staged_size);
         }
+    }
+
+    /* Older releases still carry the PSP/GAME/AGLANTHA/ prefix; the same
+     * extractor must stage them too, or an old install cannot update. */
+    if (le.list.count > 1 &&
+        strstr(le.list.releases[1].url, "legacy-psp.zip") != NULL) {
+        nw_request_update_download(w, ++req, le.list.releases[1].url,
+                                   le.list.releases[1].size,
+                                   le.list.releases[1].version,
+                                   le.list.releases[1].package);
+        memset(&de, 0, sizeof(de));
+        CHECK(update_wait_download(w, &de, 20000));
+        CHECK_INT(de.ok, 1);
+        CHECK(strstr(de.staged, "staging/pkg/EBOOT.PBP") != NULL);
+        CHECK(port_fs_exists(de.staged));
+        pf_path_join(path, sizeof(path), dir, "staging/pkg/fonts/Test.ttf");
+        CHECK(port_fs_exists(path));
     }
 
     /* GitHub is public: an enabled VPN must not block or tunnel the check. */

@@ -60,6 +60,12 @@ entries, CRC checked, paths confined to the app folder). The extracted EBOOT
 is copied to `<data>/EBOOT.PBP.tmp`; the rest of the tree (fonts and any future
 files) stays in the package.
 
+Release zips are rooted at the game folder (`EBOOT.PBP` and `fonts/`), the same
+files a user extracts inside `PSP/GAME/AGLANTHA/`. Zips from older releases
+carry a `PSP/GAME/AGLANTHA/` prefix instead; both layouts strip to the same
+tree, so an older build can install a new release and a new build can still
+install an older one.
+
 ```
 <data>/staging/pkg/EBOOT.PBP   staged build launched by the CFW loader
 <data>/staging/pkg/fonts/...   loose files applied before font_init

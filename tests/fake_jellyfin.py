@@ -33,15 +33,17 @@ FALLBACK_BLOB = bytes(range(256)) * 4096  # 1 MiB
 # A small but valid PBP for the GitHub update fixtures.  The magic and size
 # are what the client validates before staging it for the self-commit.
 UPDATE_PBP = b"\x00PBP" + b"AGLANTHA-TEST-EBOOT\n" + bytes(range(256)) * 6000
-def make_update_zip():
-    """The same layout the release job produces: EBOOT plus the font folder."""
+def make_update_zip(prefix=""):
+    """Release layouts: current zips are rooted at the game folder (EBOOT.PBP
+    and fonts/), older ones carry the PSP/GAME/AGLANTHA/ prefix."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("PSP/GAME/AGLANTHA/EBOOT.PBP", UPDATE_PBP)
-        z.writestr("PSP/GAME/AGLANTHA/fonts/Test.ttf", b"font data\n" * 100)
+        z.writestr(prefix + "EBOOT.PBP", UPDATE_PBP)
+        z.writestr(prefix + "fonts/Test.ttf", b"font data\n" * 100)
     return buf.getvalue()
 
 UPDATE_ZIP = make_update_zip()
+LEGACY_UPDATE_ZIP = make_update_zip("PSP/GAME/AGLANTHA/")
 AUDIO = (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" +
          bytes(32768))
 
@@ -386,12 +388,14 @@ def github_releases(port):
     base = "http://127.0.0.1:%d" % port
 
     def release(tag, name, date, body, draft=False, prerelease=False,
-                with_asset=True):
+                with_asset=True, legacy_zip=False):
         assets = []
         if with_asset:
+            zip_name = "legacy-psp.zip" if legacy_zip else "aglantha-psp.zip"
+            zip_data = LEGACY_UPDATE_ZIP if legacy_zip else UPDATE_ZIP
             assets = [
-                {"name": "aglantha-psp.zip", "size": len(UPDATE_ZIP),
-                 "browser_download_url": base + "/aglantha/aglantha-psp.zip"},
+                {"name": "aglantha-psp.zip", "size": len(zip_data),
+                 "browser_download_url": base + "/aglantha/" + zip_name},
                 {"name": "EBOOT.PBP", "size": len(UPDATE_PBP),
                  "browser_download_url": base + "/aglantha/EBOOT.PBP"},
             ]
@@ -412,7 +416,7 @@ def github_releases(port):
                 "Adds the in-app software update with staged EBOOT install.\n\n"
                 "Network lanes keep browsing and playback independent."),
         release("v1.4.1", "Aglantha 1.4.1", "2025-12-20",
-                "Small playback and network fixes."),
+                "Small playback and network fixes.", legacy_zip=True),
         release("v1.4.0", "Aglantha 1.4.0", "2025-12-10",
                 "TLS transport for HTTPS endpoints."),
         release("v1.3.0", "Aglantha 1.3.0", "2025-11-28",
@@ -617,6 +621,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/aglantha/aglantha-psp.zip":
             self.send_bytes(UPDATE_ZIP, "application/zip")
+            return
+        if path == "/aglantha/legacy-psp.zip":
+            self.send_bytes(LEGACY_UPDATE_ZIP, "application/zip")
             return
 
         if not path.startswith("/Items/") or "/Images/" not in path:

@@ -2,7 +2,9 @@
 /* Minimal ZIP extractor for release packages.
  *
  * The release asset is the same `aglantha-psp.zip` users install by hand, so
- * the updater can ship fonts and future files along with the EBOOT.  Only the
+ * the updater can ship fonts and future files along with the EBOOT.  Current
+ * zips are rooted at the game folder (`EBOOT.PBP`, `fonts/`); zips from older
+ * releases carry a `PSP/GAME/AGLANTHA/` prefix and still extract.  Only the
  * two methods the release job produces are supported: stored and raw deflate
  * (zlib is already linked).  Extraction is streamed; the archive is never
  * held in RAM. */
