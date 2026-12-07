@@ -301,7 +301,10 @@ NetWorker *nw_start(const Settings *settings,
     static const char *lane_names[NW_LANE_COUNT] = {
         "api", "img", "stream", "ctl", "public"
     };
-    static const int lane_stack[NW_LANE_COUNT] = { 192, 192, 192, 192, 128 };
+    /* The public lane runs the same GitHub HTTPS path the API lane used to
+     * own (TLS handshake plus the 8-release list), so it needs the same
+     * headroom; 128 KB overflowed the PSP stack during an update check. */
+    static const int lane_stack[NW_LANE_COUNT] = { 192, 192, 192, 192, 192 };
     NetWorker *w;
     int i, started = 0;
     if (!settings || !poster_bank || !backdrop_bank) return NULL;
