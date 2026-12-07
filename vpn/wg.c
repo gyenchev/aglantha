@@ -191,6 +191,41 @@ uint64_t wg_next_timestamp(uint64_t last, uint64_t wall)
     return last ? last + 1 : 1;
 }
 
+/* The server rejects an initiation whose TAI64N timestamp is not strictly
+ * newer than the last one it accepted (anti-replay).  The PSP RTC is not a
+ * reliable wall clock, so persist the highest timestamp we have sent and seed
+ * each new tunnel from it: wg_next_timestamp() then stays monotonic across a
+ * toggle-off/toggle-on or an app restart even when the clock reads 0 or has
+ * fallen behind the peer. */
+static uint64_t g_ts_sent;
+
+static uint64_t ts_load(void)
+{
+    char path[320], buf[64];
+    size_t len = 0;
+    unsigned long long v = 0;
+    snprintf(path, sizeof(path), "%s/vpn.ts", port_data_dir());
+    if (port_fs_read_file(path, buf, sizeof(buf) - 1, &len) == PF_OK) {
+        buf[len] = 0;
+        if (sscanf(buf, "%llu", &v) == 1 && (uint64_t)v > g_ts_sent)
+            g_ts_sent = (uint64_t)v;
+    }
+    return g_ts_sent;
+}
+
+static void ts_save(uint64_t sec)
+{
+    char path[320], buf[64];
+    int n;
+    if (sec <= g_ts_sent) return;
+    g_ts_sent = sec;
+    snprintf(path, sizeof(path), "%s/vpn.ts", port_data_dir());
+    n = snprintf(buf, sizeof(buf), "%llu\n", (unsigned long long)sec);
+    if (port_fs_write_file_atomic(path, buf, (size_t)n) != PF_OK)
+        pf_logf("wg: timestamp %llu was not persisted",
+                (unsigned long long)sec);
+}
+
 static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12])
 {
     uint64_t wall = port_wall_seconds();
@@ -200,6 +235,7 @@ static uint64_t make_timestamp(WgTunnel *t, uint8_t out[12])
         pf_logf("diag: ts wall=%llu -> %llu",
                 (unsigned long long)wall, (unsigned long long)sec);
     t->last_timestamp = sec;
+    ts_save(sec);
     pf_wr_be64(out, sec + 0x400000000000000aULL);
     out[8] = (uint8_t)(nsec >> 24);
     out[9] = (uint8_t)(nsec >> 16);
@@ -1009,6 +1045,9 @@ WgTunnel *wg_open(const WgConfig *cfg, char *err, size_t errcap)
     }
     t->cfg = *cfg;
     t->udp_fd = -1;
+    /* Seed the in-process guard from the last persisted timestamp so a fresh
+     * tunnel never reuses a value the peer already accepted. */
+    t->last_timestamp = ts_load();
     for (i = 0; i < t->cfg.peer_count; i++) {
         WgPeer *p = &t->peers[i];
         p->cfg = &t->cfg.peers[i];
