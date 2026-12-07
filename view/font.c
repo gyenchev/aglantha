@@ -320,7 +320,9 @@ typedef struct PickCtx {
 static void pick_cb(const char *name, void *ctx)
 {
     PickCtx *p = (PickCtx *)ctx;
-    if (p->name[0] || !has_ext(name)) return;
+    /* macOS leaves AppleDouble metadata beside extracted files; names such as
+     * ._DejaVuSans.ttf pass the extension check but are not fonts. */
+    if (p->name[0] || name[0] == '.' || !has_ext(name)) return;
     pf_strlcpy(p->name, name, sizeof(p->name));
 }
 
