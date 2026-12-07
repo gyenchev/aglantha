@@ -210,6 +210,8 @@ static int font_file_name(const char *name)
 static void font_pick_cb(const char *name, void *ctx)
 {
     (void)ctx;
+    /* macOS AppleDouble files (._Foo.ttf) are metadata, not faces. */
+    if (name[0] == '.') return;
     /* The default face has its own row; listing the same file twice is noise. */
     if (!strcmp(name, font_default_name())) return;
     if (g_font_files_count >= FONT_PICK_MAX || !font_file_name(name)) return;

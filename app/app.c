@@ -189,7 +189,13 @@ PfResult app_init(App *a, const char *data_dir)
         }
     }
     font_init();
-    if (a->cfg.ui_font[0]) font_select(a->cfg.ui_font);
+    if (a->cfg.ui_font[0] && font_select(a->cfg.ui_font) != 0) {
+        /* A removed or macOS metadata face must not leave the UI with a
+         * selected name it can no longer render. */
+        pf_logf("font: selected face unavailable; using the default");
+        a->cfg.ui_font[0] = 0;
+        a->cfg.dirty = 1;
+    }
     ui_icons_init();
     a->startup_wifi_pending = port_on_psp() && a->cfg.network_profile == 0;
     a->startup_wifi_waiting = a->startup_wifi_pending;
