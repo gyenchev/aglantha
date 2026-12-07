@@ -47,16 +47,27 @@ keypair keeps carrying traffic until the new handshake completes, so a
 momentary blip does not reset the status to handshaking or drop the UI back to
 a loading state.
 
+## Lifecycle and lanes
+
+The VPN pump thread owns start/stop and the handshake timers. The API lane only
+observes the tunnel, so a toggle updates the desired state immediately and is
+applied on the next pump pass (about 20 ms) even while a Jellyfin request is in
+flight. The request path yields the tunnel lock around its waits, so a request
+cannot starve the lifecycle. GitHub update checks, downloads and issue reports
+run on their own lane with `no_vpn`, so they never queue behind Jellyfin and
+never enter the tunnel.
+
 ## Handshake timestamps
 
 The initiation carries the TAI64N form of the wall clock, like the official
 clients. The peer keeps the greatest timestamp it has seen and rejects anything
 not greater, so the PSP clock must be roughly correct: a clock reset to 2000 is
-refused until it is set (or the server peer is recreated). Nothing is persisted
-across restarts; within one run the client never repeats a value. Responders
-accept future timestamps, so a clock that is simply ahead is not a rejection
-cause by itself. The `vpn.state.a`/`vpn.state.b` ceiling used by earlier builds
-is ignored and removed on startup.
+refused until it is set (or the server peer is recreated). The highest
+timestamp sent is persisted in `vpn.ts` and seeds the next tunnel, so a toggle
+or restart cannot reuse a value the peer already accepted. Responders accept
+future timestamps, so a clock that is simply ahead is not a rejection cause by
+itself. The `vpn.state.a`/`vpn.state.b` ceiling used by earlier builds is
+ignored and removed on startup.
 
 ## Troubleshooting a silent handshake
 

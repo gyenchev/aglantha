@@ -38,19 +38,22 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
 - **UI thread** — input, page logic, drawing, texture uploads (at most three per
   frame: two posters and the backdrop). Never blocks on sockets, files or JPEG.
   Uses fixed storage.
-- **Network lanes** — four independent worker threads: **API** (auth,
+- **Network lanes** — five independent worker threads: **API** (auth,
   catalogue, marks, preload list pages, trickplay), **image** (poster/backdrop
-  fetch and JPEG decode), **stream** (HLS playlist/segment download) and
-  **control** (playback reports and subtitles). Each lane has its own queue,
-  semaphore and `ApiCtx`, so a blocked request only stalls that lane. The API
-  lane owns the shared JSON scratch; poster preload dispatches its image
+  fetch and JPEG decode), **stream** (HLS playlist/segment download),
+  **control** (playback reports and subtitles) and **public** (GitHub update
+  checks, downloads and issue reports, always with `no_vpn`). Each lane has its
+  own queue, semaphore and `ApiCtx`, so a blocked request only stalls that lane.
+  The API lane owns the shared JSON scratch; poster preload dispatches its image
   fetches to the image lane. Navigation jobs keep FIFO order ahead of image and
   preload work. A link loss aborts an in-flight socket after 500 ms instead of
-  waiting for the request timeout. A dedicated **WireGuard pump** thread services
-  handshakes, keepalives and rekeys, so the tunnel keeps ticking while a lane is
-  busy. WireGuard remains single-owner and its transport calls are serialised
-  with the pump, but the tunnel lock is released around wait points while plain
-  HTTP lanes run independently.
+  waiting for the request timeout. A dedicated **WireGuard pump** thread owns the
+  tunnel lifecycle as well as handshakes, keepalives and rekeys: a toggle
+  publishes the desired state immediately and the pump starts/stops the tunnel
+  on its next pass, so it never waits for a Jellyfin request. WireGuard remains
+  single-owner and its transport calls are serialised with the pump, but the
+  tunnel lock is released around wait points while plain HTTP lanes run
+  independently.
 - **System dialogs** — the PSP utility handles OSK/netconf rendering; the app
   polls once per frame and does not open a GU frame while they are visible.
 - **Video thread** — owns the Media Engine: consumes the AVC sample ring, calls

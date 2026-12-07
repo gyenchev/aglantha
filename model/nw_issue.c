@@ -88,8 +88,12 @@ void nw_job_issue(NetWorker *w, NetJob *j)
              st.cache_entries, (unsigned)(st.cache_bytes / 1024),
              log_len ? "this run and earlier runs" : "this run only");
 
+    /* The public lane runs beside the API lane, which may replace w->conn
+     * when the user edits the server settings. */
+    nw_lock(w);
     pf_strlcpy(host, w->conn.host, sizeof(host));
     pf_strlcpy(user, w->conn.user, sizeof(user));
+    nw_unlock(w);
     r = pf_report_body(j->report_id, meta, log, host, user, body,
                        PF_REPORT_BODY_MAX);
     if (r != PF_OK) {

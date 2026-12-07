@@ -108,6 +108,7 @@ enum {
     NW_LANE_IMAGE,
     NW_LANE_STREAM,
     NW_LANE_CONTROL,
+    NW_LANE_PUBLIC,     /* GitHub: public internet, never the tunnel */
     NW_LANE_COUNT
 };
 
@@ -262,6 +263,7 @@ struct NetWorker {
     int vpn_enabled;
     int vpn_active;
     int vpn_retry;
+    uint32_t vpn_start_retry_at;   /* backoff after a failed start */
     char vpn_config_path[200];
     char vpn_last_path[200];
     char vpn_state[24];
@@ -371,7 +373,7 @@ void nw_drain_reports(NetWorker *w);
 /* nw_vpn.c */
 void nw_job_vpn_test(NetWorker *w, NetJob *j);
 int  nw_vpn_sync(NetWorker *w, char *err, size_t errcap);
-void nw_vpn_maintain(void);
+void nw_vpn_manage(void *ud);
 void nw_vpn_refresh_stats(NetWorker *w);
 
 static inline void nw_lock(NetWorker *w) { port_mutex_lock(w->lock); }

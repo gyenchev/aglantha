@@ -19,6 +19,9 @@ static int lane_for_kind(int kind)
     case NJ_IMAGE: return NW_LANE_IMAGE;
     case NJ_STREAM: return NW_LANE_STREAM;
     case NJ_SUBTITLE: return NW_LANE_CONTROL;
+    case NJ_UPDATE_LIST:
+    case NJ_UPDATE_DOWNLOAD:
+    case NJ_ISSUE: return NW_LANE_PUBLIC;
     default: return NW_LANE_API;
     }
 }
@@ -133,6 +136,11 @@ void nw_set_config(NetWorker *w, const Settings *s, int clear_auth)
     w->pending_clear_auth = w->config_pending
         ? w->pending_clear_auth || clear_auth : clear_auth;
     w->config_pending = 1;
+    /* Publish the VPN desire immediately.  The pump owns start/stop, so a
+     * toggle no longer waits for the API lane to finish a request. */
+    w->vpn_enabled = s->vpn_enabled;
+    pf_strlcpy(w->vpn_config_path, s->vpn_config_path,
+               sizeof(w->vpn_config_path));
     nw_unlock(w);
     port_sema_post(w->lanes[NW_LANE_API].wake);
     pf_logf("worker: config updated (%s:%d%s, vpn %s)", s->conn.host, s->conn.port,

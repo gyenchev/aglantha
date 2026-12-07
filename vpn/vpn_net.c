@@ -293,27 +293,41 @@ void vpn_maintenance(void)
  * a lane owns the tunnel for a long request. */
 static PortThread *g_pump;
 static volatile int g_pump_run;
+static VpnPumpHook g_pump_manage;
+static void *g_pump_ud;
 
 static void vpn_pump_main(void *arg)
 {
     (void)arg;
     while (pf_atomic_load(&g_pump_run)) {
         pf_net_vpn_lock();
+        if (g_pump_manage) g_pump_manage(g_pump_ud);
         vpn_service();
         pf_net_vpn_unlock();
         port_sleep_ms(20);
     }
 }
 
-void vpn_pump_start(void)
+void vpn_pump_start(VpnPumpHook manage, void *ud)
 {
     if (g_pump) return;
+    g_pump_manage = manage;
+    g_pump_ud = ud;
     g_pump_run = 1;
-    if (port_thread_start(&g_pump, "vpn", vpn_pump_main, NULL, 64) != PF_OK) {
+    /* The hook can run vpn_start(), which parses the config and initialises
+     * lwIP; give it the same headroom as a worker lane. */
+    if (port_thread_start(&g_pump, "vpn", vpn_pump_main, NULL, 96) != PF_OK) {
         pf_logf("vpn: could not start the pump thread");
         g_pump = NULL;
         g_pump_run = 0;
+        g_pump_manage = NULL;
+        g_pump_ud = NULL;
     }
+}
+
+int vpn_pump_running(void)
+{
+    return g_pump != NULL;
 }
 
 void vpn_pump_stop(void)
@@ -323,6 +337,8 @@ void vpn_pump_stop(void)
     if (port_thread_join(g_pump, 2000) == PF_OK) {
         port_thread_destroy(g_pump);
         g_pump = NULL;
+        g_pump_manage = NULL;
+        g_pump_ud = NULL;
     } else {
         pf_logf("vpn: pump thread did not stop in 2s; leaving it");
     }
@@ -386,8 +402,11 @@ static int vpn_resolve(const char *host, ip_addr_t *out, int timeout_ms)
         if (wait->done) break;
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms)
             return PF_E_TIMEOUT;   /* slot stays in_use until dns_cb() runs */
+        /* Let the pump run while this request waits for the resolver. */
+        pf_net_vpn_unlock();
         port_sleep_ms(2);
         port_wait_hook();
+        pf_net_vpn_lock();
     }
     if (!wait->ok) return PF_E_NET;
     *out = wait->addr;
@@ -668,7 +687,12 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
     if (port_net_state() != PORT_NET_CONNECTED)
         pf_logf("vpn TCP: waiting for Wi-Fi before handshake");
     {
-        PfResult nr = port_net_ensure(timeout_ms);
+        PfResult nr;
+        /* Wi-Fi association can take seconds; do not hold the VPN lock while
+         * waiting, or the pump cannot start/stop the tunnel. */
+        pf_net_vpn_unlock();
+        nr = port_net_ensure(timeout_ms);
+        pf_net_vpn_lock();
         if (nr != PF_OK) {
             const char *msg = nr == PF_E_TIMEOUT
                 ? "Wi-Fi connection timed out"
@@ -678,6 +702,10 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
             vpn_refresh_stats();
             if (err) pf_strlcpy(err, msg, errcap);
             return nr;
+        }
+        if (!g_started) {
+            if (err) pf_strlcpy(err, "VPN is not started", errcap);
+            return PF_E_NET;
         }
     }
     if (g_last_net_state != PORT_NET_CONNECTED) {
@@ -697,8 +725,13 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
         while (!wg_is_up(g_wg) &&
                (uint32_t)(port_now_ms() - hs_start) < (uint32_t)wait_ms) {
             vpn_service();
+            if (wg_is_up(g_wg)) break;
+            /* Yield the lock so the pump can manage the tunnel too. */
+            pf_net_vpn_unlock();
             port_sleep_ms(10);
             port_wait_hook();
+            pf_net_vpn_lock();
+            if (!g_started) break;
         }
         vpn_refresh_stats();
         pf_strlcpy(g_state, wg_state(g_wg), sizeof(g_state));
@@ -716,6 +749,10 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
     if (vpn_resolve(host, &ip, 5000) != PF_OK) {
         pf_logf("vpn TCP: resolve failed");
         if (err) snprintf(err, errcap, "VPN DNS could not resolve %s", host);
+        return PF_E_NET;
+    }
+    if (!g_started) {
+        if (err) pf_strlcpy(err, "VPN is not started", errcap);
         return PF_E_NET;
     }
     pf_logf("vpn TCP: resolved %s:%d", host, port);
@@ -762,8 +799,15 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
             pf_logf("vpn TCP: connect timed out");
             return PF_E_TIMEOUT;
         }
+        pf_net_vpn_unlock();
         port_sleep_ms(2);
         port_wait_hook();
+        pf_net_vpn_lock();
+        /* A stop/restart by the pump tears the connection slot down. */
+        if (!c->used || !c->pcb) {
+            if (err) pf_strlcpy(err, "VPN is restarting", errcap);
+            return PF_E_NET;
+        }
     }
     if (c->failed) {
         if (c->pcb) { tcp_abort(c->pcb); c->pcb = NULL; }

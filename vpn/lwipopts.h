@@ -8,7 +8,13 @@
 #define LWIP_NETCONN                0
 #define LWIP_NETIF_API              0
 #define SYS_LIGHTWEIGHT_PROT        0
+/* The PSP is 32-bit, but the host test build is 64-bit and its pointer-sized
+ * memp links need 8-byte alignment (UBSan flags the 4-byte pool). */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ >= 8
+#define MEM_ALIGNMENT               8
+#else
 #define MEM_ALIGNMENT               4
+#endif
 
 #define MEM_LIBC_MALLOC             0
 #define MEMP_MEM_MALLOC             0
