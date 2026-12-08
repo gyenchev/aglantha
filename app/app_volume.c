@@ -89,6 +89,10 @@ void app_volume_tick(App *a)
     }
     a->vol_ratchet.boost_db = pf_volume_poll(&a->vol_ratchet, volume, now,
                                              &set_volume, &boost_changed);
+    if (!a->vol_ratchet.ok) {
+        pf_logf("volume: firmware did not accept the volume write; boost keys off");
+        return;
+    }
     if (set_volume >= 0) port_volume_set(set_volume);
 
     if (a->vol_ratchet.boost_db != a->cfg.audio_boost_db) {
