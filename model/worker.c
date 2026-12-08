@@ -138,6 +138,11 @@ static int job_is_public_internet(int kind)
            kind == NJ_ISSUE;
 }
 
+int nw_error_is_offline(const char *msg)
+{
+    return msg && !strcmp(msg, NW_ERR_OFFLINE);
+}
+
 static void process(NetWorker *w, NetJob *j, int lane)
 {
     if (lane == NW_LANE_API && j->kind != NJ_CLEAR_CACHE &&
@@ -169,9 +174,7 @@ static void process(NetWorker *w, NetJob *j, int lane)
         }
         if (j->kind != NJ_VPN && j->kind != NJ_BROWSE &&
             j->kind != NJ_VPN_TEST) {
-            nw_post_error(w, j->req, j->kind,
-                          "Network is offline. It will retry when the "
-                          "connection returns.");
+            nw_post_error(w, j->req, j->kind, NW_ERR_OFFLINE);
             return;
         }
     }

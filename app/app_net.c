@@ -6,6 +6,9 @@
 
 #define NET_POLL_MS 2000
 #define KEEPALIVE_MS 10000
+/* Nothing is on screen while the app waits for the link, so sample it often
+ * enough that the reconnect screen turns into content within a frame or two. */
+#define NET_WAIT_POLL_MS 250
 /* A single APCTL sample can be a scan or a DHCP blip.  Reconnecting on one
  * restarts the association, and with it the VPN session, so wait for a real
  * outage before touching the link. */
@@ -50,6 +53,30 @@ void app_suspend_check(App *a)
     if (port_suspend_resumed()) app_suspend_resume(a);
 }
 
+/* Enter the reconnect screen: the next request is a link problem, not a
+ * server one, and app_net_poll retries it when APCTL comes up. */
+void app_net_wait_start(App *a)
+{
+    uint32_t now;
+
+    if (!a || a->net_waiting) return;
+    now = port_now_ms();
+    a->net_waiting = 1;
+    a->net_wait_since = now;
+    a->net_wait_at = now - NET_WAIT_POLL_MS;  /* sample on the next frame */
+    a->last_net_retry = now - 2000u;          /* kick APCTL at once */
+    pf_logf("net: waiting for the Wi-Fi link");
+}
+
+void app_net_wait_retry(App *a)
+{
+    if (!a || !a->net_waiting) return;
+    pf_logf("net: retry requested while waiting");
+    a->net_wait_since = port_now_ms();   /* give the 15 s help another chance */
+    a->net_wait_at = a->net_wait_since - NET_WAIT_POLL_MS;
+    a->last_net_retry = a->net_wait_since - 2000u;
+}
+
 void app_net_poll(App *a)
 {
     uint32_t now = port_now_ms();
@@ -64,6 +91,28 @@ void app_net_poll(App *a)
         port_net_state() == PORT_NET_CONNECTED) {
         a->netconf_save_profile = 0;
         app_save_connected_profile(a);
+    }
+    if (a->net_waiting) {
+        /* Sample fast and start APCTL without the outage grace: at boot the
+         * first frame is what brings the saved profile up. */
+        if (!pf_deadline_reached(a->net_wait_at, now, NET_WAIT_POLL_MS)) return;
+        a->net_wait_at = now;
+        ns = port_net_state();
+        if (ns == PORT_NET_DOWN && port_wlan_switch_on() &&
+            pf_deadline_reached(a->last_net_retry, now, 2000)) {
+            a->last_net_retry = now;
+            port_net_ensure(0);
+        }
+        if (ns == PORT_NET_CONNECTED) {
+            a->net_waiting = 0;
+            a->net_down = 0;
+            a->net_loss_at = 0;
+            a->last_net_poll = now;
+            pf_logf("net: link is up; reloading");
+            if (!app_playback_active(a)) app_toast(a, "Wi-Fi connected", 0);
+            app_retry_current(a);
+        }
+        return;
     }
     if (!pf_deadline_reached(a->last_net_poll, now, NET_POLL_MS)) return;
     a->last_net_poll = now;

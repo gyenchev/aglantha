@@ -113,6 +113,11 @@ void app_pop(App *a)
         ui_page_enter();
         pf_logf("nav: back to %s", app_page_name(app_page(a)->id));
         app_resume_detail(a, app_page(a));
+        /* A wait may have ended while Settings was open; app_pop does not run
+         * the page's enter hook, so load Home here instead of showing an
+         * empty screen. */
+        if (app_page(a)->id == PAGE_HOME && a->home_state == LOAD_IDLE)
+            app_load_home(a);
     }
 }
 

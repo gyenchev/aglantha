@@ -13,13 +13,16 @@ void app_suspend_resume(App *a)
     /* Sockets and NAT mappings do not survive suspend.  Reset the tunnel and
      * let the worker rebuild it without blocking the UI. */
     if (a->worker && a->cfg.vpn_enabled) nw_request_vpn_retry(a->worker);
-    /* The worker reconnects Wi-Fi before the next request; never block the UI. */
+    /* The worker reconnects Wi-Fi before the next request; never block the UI.
+     * A failed first request while APCTL is still coming up lands in the
+     * reconnect screen instead of an error (app_handle_error). */
     app_retry_current(a);
 }
 
 void app_sign_in(App *a)
 {
-    if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
+    if (a->startup_wifi_pending || a->startup_wifi_waiting || a->net_waiting)
+        return;
     if (!a->cfg.conn.host[0]) {
         app_toast(a, "Enter a server address first", 1);
         return;

@@ -312,7 +312,10 @@ static int  g_fake_port;
 
 PfResult port_net_init(void) { return PF_OK; }
 void port_net_shutdown(void) {}
-PortNetState port_net_state(void) { return PORT_NET_CONNECTED; }
+/* Simulator: scripts can pull the link down to exercise the reconnect screen. */
+static PortNetState g_net_state = PORT_NET_CONNECTED;
+void host_net_set(int state) { g_net_state = (PortNetState)state; }
+PortNetState port_net_state(void) { return g_net_state; }
 uint32_t port_net_generation(void) { return 0; }
 static PortWaitHook g_wait_hook;
 static void *g_wait_ctx;

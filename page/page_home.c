@@ -144,6 +144,49 @@ static void home_header(App *a, const Theme *t)
     port_rect(UI_MARGIN - 4, 10, 3, 10, t->accent);
 }
 
+/* How long the reconnect screen stays quiet before it explains itself. */
+#define NET_WAIT_HELP_MS 15000
+
+/* No Wi-Fi link yet: this is not a Jellyfin failure.  Show the reconnect, then
+ * the steps that fix it, while app_net_poll keeps trying in the background. */
+static void home_net_wait(App *a, const Theme *t, int y, int h)
+{
+    int x = UI_MARGIN;
+    int w = PORT_SCREEN_W - UI_MARGIN * 2;
+    int wlan_off = port_on_psp() && !port_wlan_switch_on();
+    int help = wlan_off ||
+               pf_elapsed_ms(a->net_wait_since, port_now_ms()) >= NET_WAIT_HELP_MS;
+
+    a->loading_shown = 1;
+    if (!help) {
+        ui_loading(t, x, y, w, h, "Connecting to Wi-Fi...", (int)a->frame_no);
+        text_draw_center(x, y + h - 22, w,
+                         "Your saved network reconnects automatically.", 1,
+                         t->text_dim);
+        ui_footer2(t, UI_BTN_CROSS " Wi-Fi", UI_BTN_SELECT " Settings");
+        return;
+    }
+    ui_panel(t, x, y, w, h, t->bg_alt, t->warn);
+    text_draw_center(x, y + 14, w,
+                     wlan_off ? "Wi-Fi is off" : "No Wi-Fi connection", 2, t->warn);
+    text_draw_center(x, y + 44, w, "The PSP keeps trying to reconnect.", 1,
+                     t->text);
+    text_draw(x + 14, y + 72,
+              wlan_off ? "Turn on the WLAN switch on the left side."
+                       : "If it stays off:", 1, t->text);
+    if (!wlan_off)
+        text_draw(x + 14, y + 90, "- Check the WLAN switch on the left side.",
+                  1, t->text);
+    text_draw(x + 14, y + (wlan_off ? 90 : 106),
+              "- Press X to choose a Wi-Fi network.", 1, t->text);
+    text_draw(x + 14, y + (wlan_off ? 106 : 122),
+              "- Keep the PSP on the same network as Jellyfin.", 1, t->text);
+    text_draw_center(x, y + h - 22, w,
+                     UI_BTN_CROSS " Wi-Fi   " UI_BTN_SQUARE " Retry   "
+                     UI_BTN_SELECT " Settings", 1, t->text_dim);
+    ui_footer2(t, UI_BTN_CROSS " Wi-Fi", UI_BTN_SQUARE " Retry");
+}
+
 void page_home_draw(App *a)
 {
     const Theme *t = app_theme(a);
@@ -157,6 +200,10 @@ void page_home_draw(App *a)
     home_header(a, t);
     if (!p) return;
 
+    if (a->net_waiting) {
+        home_net_wait(a, t, body_y, body_h);
+        return;
+    }
     if (a->auth_state == LOADING || (a->home_state == LOADING && !a->home.library_count &&
                                       !a->home.resume_count && !a->home.nextup_count &&
                                       !a->home.latest_count)) {
@@ -172,8 +219,12 @@ void page_home_draw(App *a)
         pf_strlcpy(msg, p->err[0] ? p->err : a->auth_err, sizeof(msg));
         ui_error(t, UI_MARGIN, body_y, PORT_SCREEN_W - UI_MARGIN * 2, body_h,
                  "Cannot reach Jellyfin", msg,
-                 UI_BTN_CROSS " Retry   " UI_BTN_CIRCLE " Back");
-        ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_CIRCLE " Back");
+                 UI_BTN_CROSS " Retry   " UI_BTN_SELECT " Settings");
+        text_draw_center(UI_MARGIN, body_y + body_h - 44,
+                         PORT_SCREEN_W - UI_MARGIN * 2,
+                         "Check the server address in Settings > Network.",
+                         1, t->text_dim);
+        ui_footer2(t, UI_BTN_CROSS " Retry", UI_BTN_SELECT " Settings");
         return;
     }
 
@@ -305,6 +356,11 @@ void page_home_input(App *a, PfKey key)
     HomeSec secs[4];
     int n;
     if (!p) return;
+    if (a->net_waiting) {
+        if (key == PFK_CROSS) app_open_netconf(a);
+        else if (key == PFK_SQUARE) app_net_wait_retry(a);
+        return;
+    }
     if (a->home_state == ERROR) {
         if (key == PFK_CROSS) { a->home_state = LOAD_IDLE; app_load_home(a); }
         return;

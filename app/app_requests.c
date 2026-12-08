@@ -25,7 +25,8 @@ int app_next_req(App *a)
 void app_load_home(App *a)
 {
     Page *p = app_page(a);
-    if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
+    if (a->startup_wifi_pending || a->startup_wifi_waiting || a->net_waiting)
+        return;
     if (!a->cfg.conn.host[0]) { app_go_connect(a, "Set up your Jellyfin server to begin."); return; }
     if (a->home_state == LOADING) return;
     if (!a->cfg.token[0]) {
@@ -386,12 +387,32 @@ void app_take_bandwidth(App *a)
     }
 }
 
+/* Browsing jobs that app_retry_current() can restart once the link returns. */
+static int job_is_browse(int kind)
+{
+    return kind == NW_JOB_HOME || kind == NW_JOB_LIST || kind == NW_JOB_SEARCH ||
+           kind == NW_JOB_DETAIL || kind == NW_JOB_MUSIC;
+}
+
 void app_handle_error(App *a, const NwError *e)
 {
     Page *p = app_page(a);
     pf_logf("worker error (%d) req %d: %s", e->kind, e->req, e->msg);
     if (strstr(e->msg, "Session expired") || strstr(e->msg, "Not signed in")) {
         app_go_connect(a, e->msg);
+        return;
+    }
+    /* A dead link is not a Jellyfin failure: keep the page on its loader and
+     * let app_net_poll reload it when APCTL comes up.  The worker's exact
+     * offline text is enough: if the link just returned, the retry is one
+     * frame away. */
+    if (job_is_browse(e->kind) && nw_error_is_offline(e->msg)) {
+        app_net_wait_start(a);
+        if (e->kind == NW_JOB_HOME && e->req == a->home_req) {
+            a->home_state = LOAD_IDLE;
+            if (p && p->id == PAGE_HOME) p->load = LOAD_IDLE;
+        }
+        pf_logf("worker: link is down; waiting instead of an error");
         return;
     }
     switch (e->kind) {
