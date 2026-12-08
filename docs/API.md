@@ -226,12 +226,13 @@ GET /Playback/BitrateTest?Size=524288
 ```
 
 Jellyfin's `MediaInfoController` returns that many random bytes
-(`application/octet-stream`, 1..100,000,000). The worker runs three samples on
-the network thread, ignores the UI thread, and reports the rate, a quality band
-and a bitrate from the Playback choices. If a server does not expose the
-endpoint (404/405), the test falls back to a bounded download of a playable
-item (`GET /Items/{id}/Download`) and explicitly labels the result as a
-fallback. It refuses to run while a stream is starting or playing.
+(`application/octet-stream`, 1..100,000,000). The worker streams the body and
+counts it without keeping it in memory, runs three samples on the network
+thread, ignores the UI thread, and reports the rate, a quality band and a
+bitrate from the Playback choices. If a server does not expose the endpoint
+(404/405), the test falls back to a bounded download of a playable item
+(`GET /Items/{id}/Download`) and explicitly labels the result as a fallback. It
+refuses to run while a stream is starting or playing.
 
 ## Direct play
 

@@ -1470,37 +1470,90 @@ PfResult api_fetch_path(ApiCtx *ctx, const char *path, uint8_t *out, size_t cap,
     return fetch_path(ctx, path, out, cap, out_len, 0, NULL, err, errcap);
 }
 
+typedef struct {
+    uint32_t bytes;
+    uint32_t limit;
+} BwSink;
+
+/* The test never keeps the body: count bytes as they arrive so a sample
+ * cannot run the PSP out of memory, then stop once `limit` is reached so a
+ * fallback item download stays finite. */
+static int bw_sink_count(void *ctx, const uint8_t *data, size_t len)
+{
+    BwSink *s = (BwSink *)ctx;
+    (void)data;
+    if (len > s->limit - s->bytes) len = s->limit - s->bytes;
+    s->bytes += (uint32_t)len;
+    return s->bytes < s->limit;
+}
+
+static PfResult bw_stream(ApiCtx *ctx, const char *path, uint32_t limit,
+                          uint32_t *got, char *err, size_t errcap)
+{
+    char hdr[800];
+    char hdr2[900];
+    PfHttpResult hr;
+    BwSink sink;
+    PfResult r;
+
+    auth_header(ctx, 1, hdr, sizeof(hdr));
+    snprintf(hdr2, sizeof(hdr2), "%sAccept: */*\r\n", hdr);
+    memset(&sink, 0, sizeof(sink));
+    sink.limit = limit;
+    memset(&hr, 0, sizeof(hr));
+    r = pf_http_get_stream_timeout(&ctx->conn, ctx->io_timeout_ms, path, hdr2,
+                                   bw_sink_count, &sink, &hr, err, errcap);
+    ctx->last_http = hr.status;
+    *got = sink.bytes;
+    return r;
+}
+
 PfResult api_bandwidth_test(ApiCtx *ctx, const char *fallback_item_id,
-                            int size, uint8_t *out, size_t cap,
-                            size_t *out_len, int *fallback_used,
+                            int size, size_t *out_len, int *fallback_used,
                             char *err, size_t errcap)
 {
     char api_path[300], path[600];
-    size_t len = 0;
+    char aerr[API_ERR_MAX];
+    uint32_t len = 0;
     PfResult r;
-    int status;
+    int status, reauth_done = 0;
 
     if (fallback_used) *fallback_used = 0;
-    if (!ctx || !out || size <= 0 || (size_t)size > cap || !err) return PF_E_ARG;
+    if (!ctx || size <= 0 || !err) return PF_E_ARG;
     if (out_len) *out_len = 0;
+    if (errcap) err[0] = 0;
 
     /* Jellyfin's MediaInfoController: GET Playback/BitrateTest?size=N returns
      * N random bytes.  The documented default is 102400 and the server caps a
      * request at 100,000,000 bytes. */
     snprintf(api_path, sizeof(api_path), "/Playback/BitrateTest?Size=%d", size);
     pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
-    r = api_request(ctx, "GET", path, NULL, NULL, 0, 1, 1,
-                    out, cap, &len, err, errcap);
+    r = bw_stream(ctx, path, (uint32_t)size, &len, err, errcap);
     status = ctx->last_http;
     if (r == PF_OK) {
         if (out_len) *out_len = len;
         return PF_OK;
     }
+    if ((status == 401 || status == 403) && !reauth_done &&
+        ctx->conn.user[0]) {
+        /* Match the JSON requests: one transparent re-auth when the token
+         * expired while the test was queued. */
+        reauth_done = 1;
+        aerr[0] = 0;
+        if (api_authenticate(ctx, aerr, sizeof(aerr)) == PF_OK) {
+            r = bw_stream(ctx, path, (uint32_t)size, &len, err, errcap);
+            status = ctx->last_http;
+            if (r == PF_OK) {
+                if (out_len) *out_len = len;
+                return PF_OK;
+            }
+        }
+    }
 
     if (status == 404 || status == 405) {
         /* Servers without the endpoint still expose a bounded item download.
-         * Only the first `cap` bytes are read, so even a remux is a finite
-         * sample rather than a full download. */
+         * Only `size` bytes are read, so even a remux is a finite sample
+         * rather than a full download. */
         if (!fallback_item_id || !fallback_item_id[0]) {
             snprintf(err, errcap,
                      "Server has no bandwidth test endpoint (HTTP %d)", status);
@@ -1509,8 +1562,7 @@ PfResult api_bandwidth_test(ApiCtx *ctx, const char *fallback_item_id,
         snprintf(api_path, sizeof(api_path), "/Items/%s/Download",
                  fallback_item_id);
         pf_conn_path(&ctx->conn, api_path, path, sizeof(path));
-        len = 0;
-        r = fetch_path(ctx, path, out, cap, &len, 1, NULL, err, errcap);
+        r = bw_stream(ctx, path, (uint32_t)size, &len, err, errcap);
         status = ctx->last_http;
         if (r == PF_OK) {
             if (fallback_used) *fallback_used = 1;
@@ -1536,8 +1588,6 @@ PfResult api_bandwidth_test(ApiCtx *ctx, const char *fallback_item_id,
     } else if (r == PF_E_NET) {
         snprintf(err, errcap,
                  "Network error during the bandwidth test. Check Wi-Fi or the VPN.");
-    } else if (r == PF_E_MEM) {
-        snprintf(err, errcap, "Bandwidth test response was too large");
     } else if (!err[0]) {
         snprintf(err, errcap, "%s", pf_result_str(r));
     }

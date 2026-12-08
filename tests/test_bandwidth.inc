@@ -50,13 +50,14 @@ static void bw_api_auth(ApiCtx *ctx, Settings *s, int port)
 
 static void test_bandwidth(void)
 {
-    static uint8_t buf[32 * 1024];
     Settings s;
     ApiCtx ctx;
     char err[API_ERR_MAX];
+    PfMemStats before_mem, after_mem;
     size_t len = 0;
     int fallback = 0;
     int before, port = fake_port() + 3;
+    const int sample = 32 * 1024;
 
     test_bandwidth_math();
 
@@ -65,17 +66,19 @@ static void test_bandwidth(void)
 
     before = fake_stat("bw_requests", 0);
     err[0] = 0;
-    CHECK_INT(api_bandwidth_test(&ctx, "m1", (int)sizeof(buf), buf, sizeof(buf),
-                                 &len, &fallback, err, sizeof(err)), PF_OK);
-    CHECK_INT((long long)len, (long long)sizeof(buf));
+    /* The sample is streamed and counted, never buffered: no heap block for
+     * the payload on a console with little free RAM. */
+    before_mem = pf_mem_stats();
+    CHECK_INT(api_bandwidth_test(&ctx, "m1", sample, &len, &fallback, err,
+                                 sizeof(err)), PF_OK);
+    after_mem = pf_mem_stats();
+    CHECK_INT((long long)len, sample);
     CHECK_INT(fallback, 0);
-    CHECK_INT(buf[0], '0');
-    CHECK_INT(buf[sizeof(buf) - 1], 'f');
+    CHECK_INT(after_mem.allocs, before_mem.allocs);
     CHECK(fake_stat("bw_requests", 0) > before);
 
-    /* The caller must provide room for the requested sample. */
-    CHECK_INT(api_bandwidth_test(&ctx, "m1", (int)sizeof(buf), buf, 1024,
-                                 &len, &fallback, err, sizeof(err)), PF_E_ARG);
+    CHECK_INT(api_bandwidth_test(&ctx, "m1", 0, &len, &fallback, err,
+                                 sizeof(err)), PF_E_ARG);
     fake_stop();
 
     /* A server without the endpoint falls back to a bounded item download. */
@@ -84,16 +87,16 @@ static void test_bandwidth(void)
     len = 0;
     fallback = 0;
     err[0] = 0;
-    CHECK_INT(api_bandwidth_test(&ctx, "m1", (int)sizeof(buf), buf, sizeof(buf),
-                                 &len, &fallback, err, sizeof(err)), PF_OK);
+    CHECK_INT(api_bandwidth_test(&ctx, "m1", sample, &len, &fallback, err,
+                                 sizeof(err)), PF_OK);
     CHECK_INT(fallback, 1);
-    CHECK_INT((long long)len, (long long)sizeof(buf));
+    CHECK_INT((long long)len, sample);
     CHECK(fake_stat("downloads", 0) >= 1);
 
     /* No test endpoint and no usable item: say so instead of a generic error. */
     err[0] = 0;
-    CHECK_INT(api_bandwidth_test(&ctx, "", (int)sizeof(buf), buf, sizeof(buf),
-                                 &len, &fallback, err, sizeof(err)),
+    CHECK_INT(api_bandwidth_test(&ctx, "", sample, &len, &fallback, err,
+                                 sizeof(err)),
               PF_E_UNSUPPORTED);
     CHECK(strstr(err, "no bandwidth test endpoint") != NULL);
     fake_stop();
