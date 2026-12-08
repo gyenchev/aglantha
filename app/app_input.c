@@ -90,8 +90,7 @@ void app_input(App *a, const PortInput *in)
                 a->analog_at = now + ANALOG_RATE_MS;
                 dispatch_key(a, p, dir);
             }
-        } else if ((p->id != PAGE_PLAYER || a->video_osd) &&
-                   a->cfg.button_repeat_ms > 0 &&
+        } else if (a->cfg.button_repeat_ms > 0 &&
                    (int32_t)(now - a->repeat_at) >= 0) {
             a->repeat_at = now + a->cfg.button_repeat_ms;
             dispatch_key(a, p, dir);

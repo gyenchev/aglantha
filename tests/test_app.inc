@@ -641,6 +641,26 @@ static void test_input_repeat(void)
     app_input(&a, &in);
     CHECK_INT(p->detail_focus, 2);
 
+    /* The player's Up/Down volume steps repeat too, even with the deck
+     * closed (only the volume overlay is on screen). */
+    host_volume_enable(20);
+    memset(&a.vol_ratchet, 0, sizeof(a.vol_ratchet));
+    a.vol_ratchet.ok = 1;
+    a.vol_ratchet.last = 20;
+    a.vol_seen = 20;
+    a.video_state = 2;
+    a.video_osd = 0;
+    p->id = PAGE_PLAYER;
+    a.held_dir = PFK_DOWN;
+    a.repeat_at = port_now_ms() - 1;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_DOWN);
+    app_input(&a, &in);
+    CHECK_INT(port_volume_get(), 19);
+    host_volume_enable(-1);
+    a.video_state = 0;
+    p->id = PAGE_SETTINGS;
+
     /* Off stops both repeats; a fresh press still acts. */
     a.cfg.button_repeat_ms = 0;
     a.aux_repeat_at = port_now_ms() - 1;

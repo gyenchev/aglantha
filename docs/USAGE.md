@@ -102,9 +102,9 @@ reloads it, so watched marks, resume points and new items appear without
 restarting the app.
 
 The analog nub works with a dead zone and repeat. **Settings → System → Button
-press repeat** also controls held seeking in the player. **Debug overlay**
-shows FPS, frame time, RAM, cache use, network rates and CPU clock on every
-screen.
+press repeat** also controls held seeking and volume changes in the player.
+**Debug overlay** shows FPS, frame time, RAM, cache use, network rates and CPU
+clock on every screen.
 
 ## Video
 
