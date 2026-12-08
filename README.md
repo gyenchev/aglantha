@@ -55,8 +55,10 @@ device_name=Living Room PSP
 
 The address field takes a bare host or a full `http://`/`https://` URL with an
 optional path prefix; the port has its own row. `jellyfin.txt` also accepts
-`host:port`. HTTPS needs a publicly trusted certificate; a self-signed server
-should use plain HTTP on the LAN. See
+`host:port`. HTTPS is only accepted when the server certificate chains to one
+of the roots bundled for the updater (Let's Encrypt, Sectigo, DigiCert G2);
+self-signed certificates and other CAs are rejected. Use plain HTTP on the LAN,
+or a reverse proxy with a covered certificate. See
 [`docs/USAGE.md`](docs/USAGE.md) for more examples.
 
 For remote access, add an optional `wireguard.conf` in the same folder and turn
@@ -94,9 +96,11 @@ release in place. Settings, cache and credentials are preserved
 
 ## Known limitations
 
-- HTTPS uses a small bundled root set and works with publicly trusted
-  certificates. Self-signed Jellyfin certificates are rejected; use the HTTP
-  port or a reverse proxy with a trusted certificate.
+- HTTPS trust is limited to the small root set bundled for GitHub updates
+  (ISRG/Let's Encrypt, USERTrust/Sectigo and DigiCert G2). A Jellyfin server
+  works over HTTPS only when its certificate chains to one of those; self-signed
+  and other private-CA certificates are rejected. Use HTTP on the LAN or a
+  reverse proxy with a covered certificate.
 - The WireGuard VPN is app-local: it carries Aglantha's traffic, not the PSP's.
 - The player asks for H.264 baseline at ≤480×272 with AAC stereo, so the server
   must transcode other sources. H.264/AAC MP4/MOV files are attempted as direct

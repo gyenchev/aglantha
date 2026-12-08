@@ -5,7 +5,9 @@
 # connect screen, or by the host integration tests.
 #
 # The host may be a bare address, host:port, or a full http:// or https:// URL
-# with an optional path prefix.  HTTPS needs a publicly trusted certificate.
+# with an optional path prefix.  HTTPS only works when the certificate chains
+# to one of the roots bundled for the updater (Let's Encrypt, Sectigo,
+# DigiCert G2); self-signed certificates are rejected.
 #
 # host=192.168.1.10
 # port=8096

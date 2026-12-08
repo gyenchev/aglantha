@@ -26,10 +26,12 @@ Path prefix:       https://example.com/jellyfin
 Open server:       user and password left empty
 ```
 
-HTTPS uses a bundled set of public root certificates. A self-signed Jellyfin
-certificate is rejected; use plain HTTP on the LAN or a proxy with a trusted
-certificate. When the PSP clock is unset, certificate expiry is ignored, but
-the hostname and chain are still checked.
+HTTPS is only accepted when the server certificate chains to one of the roots
+bundled for the updater: ISRG Root X1 (Let's Encrypt), USERTrust ECC/RSA
+(Sectigo) or DigiCert Global Root G2. Self-signed certificates and certificates
+from other CAs are rejected. For a home server use plain HTTP on the LAN, or a
+reverse proxy with a covered certificate. When the PSP clock is unset,
+certificate expiry is ignored, but the hostname and chain are still checked.
 
 ## Connection file
 
