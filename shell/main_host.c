@@ -79,6 +79,9 @@ static int load_script(const char *path)
         } else if (!strcmp(c->op, "mute")) {
             if (sscanf(line, "%*s %15s", c->key) != 1) continue;
             c->n = !strcmp(c->key, "on") ? 1 : 0;
+        } else if (!strcmp(c->op, "net")) {
+            if (sscanf(line, "%*s %15s", c->key) != 1) continue;
+            c->n = !strcmp(c->key, "up") ? PORT_NET_CONNECTED : PORT_NET_DOWN;
         } else if (!strcmp(c->op, "quit")) {
             /* handled in the runner */
         } else {
@@ -266,6 +269,9 @@ static int run_script(const char *fallback_shot, int fallback_frames)
             pump_frames(1);
             port_sleep_ms(80);
             pump_frames(2);
+        } else if (!strcmp(c->op, "net")) {
+            host_net_set(c->n);
+            pump_frames(2);
         } else if (!strcmp(c->op, "osk")) {
             setenv("AGLANTHA_OSK_TEXT", c->text, 1);
         } else if (!strcmp(c->op, "shot")) {
@@ -293,6 +299,7 @@ int main(int argc, char **argv)
     const char *script = NULL;
     const char *shot = NULL;
     const char *page = NULL;
+    const char *mock_net = NULL;
     int frames = 30;
     int i;
 
@@ -306,11 +313,16 @@ int main(int argc, char **argv)
             g_mock_player = argv[++i];
         else if (!strcmp(argv[i], "--mock-volume") && i + 1 < argc)
             host_volume_enable(atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--mock-net") && i + 1 < argc)
+            mock_net = argv[++i];
         else if (!strcmp(argv[i], "--help")) {
             printf("usage: %s [--data DIR] [--script FILE] [--shot FILE.ppm] [--frames N]\n", argv[0]);
             return 0;
         }
     }
+    if (mock_net && !strcmp(mock_net, "down")) host_net_set(PORT_NET_DOWN);
+    else if (mock_net && !strcmp(mock_net, "connecting"))
+        host_net_set(PORT_NET_CONNECTING);
     setenv("AGLANTHA_DATA", data, 1);
     if (port_init() != PF_OK) {
         fprintf(stderr, "port init failed\n");

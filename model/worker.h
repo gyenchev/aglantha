@@ -249,6 +249,12 @@ typedef struct NwError {
     char msg[API_ERR_MAX];
 } NwError;
 
+/* A job skipped because APCTL was not connected.  Shared so the UI can tell a
+ * dead link from a server failure without matching loose words like "network". */
+#define NW_ERR_OFFLINE \
+    "Network is offline. It will retry when the connection returns."
+int nw_error_is_offline(const char *msg);
+
 #define NW_VPN_RATE_SAMPLES 60
 
 /* Snapshot of the worker and tunnel state handed to the UI.  The tunnel and

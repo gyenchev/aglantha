@@ -46,6 +46,7 @@ static int app_wait(App *a, int (*pred)(App *), int timeout_ms)
 
 static int pred_home_loaded(App *a) { return a->home_state == LOADED; }
 static int pred_home_error(App *a) { return a->home_state == ERROR; }
+static int pred_net_waiting(App *a) { return a->net_waiting; }
 static int pred_list_loaded(App *a)
 {
     Page *p = app_page(a);
@@ -690,6 +691,22 @@ static void test_app(void)
     CHECK_INT(app.home.nextup_count, 1);
     CHECK_INT(app.home.latest_count, 4);
     CHECK(strlen(app.cfg.token) > 0);
+
+    /* A dead link is a reconnect screen, not a Jellyfin failure: the failed
+     * load enters the wait and the page reloads when the link returns. */
+    host_net_set(PORT_NET_DOWN);
+    app.home_state = LOAD_IDLE;
+    app_load_home(&app);
+    CHECK(app_wait(&app, pred_net_waiting, 4000));
+    CHECK_INT(app.home_state != ERROR, 1);
+    host_net_set(PORT_NET_CONNECTED);
+    CHECK(app_wait(&app, pred_home_loaded, 5000));
+    CHECK_INT(app.net_waiting, 0);
+
+    /* Only the worker's exact offline text takes the reconnect path. */
+    CHECK_INT(nw_error_is_offline(NW_ERR_OFFLINE), 1);
+    CHECK_INT(nw_error_is_offline("Cannot reach 127.0.0.1:8096"), 0);
+    CHECK_INT(nw_error_is_offline(NULL), 0);
 
     /* Poster preload pages through the server's items and fills the pack.
      * It runs in batches behind browsing work, so pump the frame loop while

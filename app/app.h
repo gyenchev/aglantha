@@ -386,6 +386,11 @@ typedef struct App {
     uint32_t last_ping_ms;
     int  net_down;
     int  had_network;
+    /* No Wi-Fi link yet: show a reconnect screen instead of a server error
+     * and retry the page when APCTL comes up. */
+    int  net_waiting;
+    uint32_t net_wait_since;   /* start of the wait; 15 s then show the help */
+    uint32_t net_wait_at;      /* last fast APCTL sample while waiting */
     int  vpn_enabled;
     int  vpn_up;
     int  vpn_error;
@@ -608,6 +613,8 @@ int     app_backdrop_slot(App *a, const ItemDetail *d, int frame);
 void    app_upload_textures(App *a);
 void    app_handle_error(App *a, const NwError *e);
 void    app_signal_network_ok(App *a);
+void    app_net_wait_start(App *a);
+void    app_net_wait_retry(App *a);
 void    app_suspend_resume(App *a);
 const char *app_page_name(PageId id);
 

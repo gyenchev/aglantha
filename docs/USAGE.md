@@ -8,6 +8,29 @@ to Home. Servers with sign-in disabled are handled by discovering a public user
 and signing in with an empty password; if the server hides `/Users/Public`, a
 username is required and the app says so.
 
+## Startup and Wi-Fi
+
+The console does not connect to Wi-Fi by itself, so on a cold start the app
+waits for the saved network instead of asking Jellyfin too early. A splash says
+**Connecting to Wi-Fi...** and the home screen loads as soon as the link is up;
+the first launch with no saved network opens the PSP network dialog as before.
+
+If the link is still down after 15 seconds (or the WLAN switch is off), the wait
+screen lists the steps: turn on the WLAN switch on the left side, press **X** to
+choose a network, and keep the console on the same network as the server. It
+keeps trying in the background:
+
+- **X** opens the PSP Wi-Fi settings (disconnects first, so confirm).
+- **Square** retries immediately and restarts the 15-second countdown.
+- **Select** opens Settings.
+
+A server that cannot be reached while Wi-Fi is up is still a Jellyfin error
+(wrong address, server off, certificate): that screen names the server and
+points to Settings > Network. A load that fails while the link is down never
+shows a server error; the page keeps its spinner and reloads when the link
+returns. Watching a film is unchanged: a dropped link shows the small Wi-Fi
+mark and playback keeps its own retry.
+
 Everything the app writes lives in `ms0:/PSP/GAME/AGLANTHA/`:
 
 ```

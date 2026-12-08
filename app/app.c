@@ -259,9 +259,16 @@ PfResult app_init(App *a, const char *data_dir)
         a->connect_focus = 0;
         app_enter_page(a, p);
     } else {
-        Page *p = app_push(a, PAGE_HOME, "Home");
+        Page *p;
+        /* A booting console is not on Wi-Fi yet.  Do not ask Jellyfin and then
+         * show its failure: wait for the link and start the first request from
+         * app_net_poll, which also kicks APCTL on the first frame. */
+        if (!a->startup_wifi_pending &&
+            port_net_state() != PORT_NET_CONNECTED)
+            app_net_wait_start(a);
+        p = app_push(a, PAGE_HOME, "Home");
         app_enter_page(a, p);
-        if (!a->startup_wifi_pending) {
+        if (!a->startup_wifi_pending && !a->net_waiting) {
             if (a->cfg.token[0]) app_load_home(a);
             else app_sign_in(a);
         }
