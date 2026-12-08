@@ -14,5 +14,6 @@
 #include "port/port_sync.h"
 #include "port/port_gfx.h"
 #include "port/port_sys.h"
+#include "port/port_volume.h"
 
 #endif

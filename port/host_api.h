@@ -20,4 +20,8 @@ void host_gfx_set_capture_every(int frame_interval, const char *dir);
 /* Network listen address for the in-process fake server, for logs. */
 void host_set_fake_server(const char *host, int port);
 
+/* Simulated console volume for the screenshot scripts.  -1 disables it. */
+void host_volume_enable(int value);
+void host_volume_press(int delta);
+
 #endif

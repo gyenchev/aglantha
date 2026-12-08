@@ -71,6 +71,7 @@ static void check_int_impl(long long a, long long b, const char *file, int line)
 #include "test_bandwidth.inc"
 #include "test_update.inc"
 #include "test_report.inc"
+#include "test_volume.inc"
 #include "test_wg.inc"
 
 typedef struct { const char *name; void (*fn)(void); } TestCase;
@@ -117,6 +118,7 @@ static TestCase g_tests[] = {
     { "bandwidthui", test_bandwidth_ui },
     { "update", test_update },
     { "report", test_report },
+    { "volume", test_volume_ratchet },
     { "app", test_app },
     { "musicplay", test_music_app },
     { "integration", test_integration },
