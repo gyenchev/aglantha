@@ -16,7 +16,10 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 
 ## Network
 
-- [ ] Startup opens PSP network selection when WLAN switch is on
+- [ ] First boot with no saved Wi-Fi profile opens PSP network selection
+- [ ] Cold boot with a saved profile shows “Connecting to Wi-Fi...” and reaches
+      Home without a “Cannot reach Jellyfin” error
+- [ ] WLAN switch off shows the instructions immediately, not after 15 s
 - [ ] A network picked in the startup dialog is remembered: the log shows
       `net: saved Wi-Fi profile N` and the next boot skips the dialog
 - [ ] WLAN switch off shows a prompt and makes no background connection attempt
@@ -24,8 +27,8 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] WEP/TKIP access point works on stock firmware
 - [ ] Sign-in with correct and wrong password
 - [ ] Sign-in with an empty username/password on a no-sign-in server
-- [ ] Kill Wi-Fi mid-browse → visible "Wi-Fi disconnected" bar; the page retries
-      automatically when the link is back
+- [ ] Kill Wi-Fi mid-browse → the page keeps its loader and reloads when the
+      link returns; no server error
 - [ ] Suspend/resume → home refreshes, no crash, no false watched mark
 - [ ] IP-literal host and DNS host both reach the server
 - [ ] HTTP base path behind a reverse proxy works
@@ -48,8 +51,8 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] Suspend/resume → tunnel resets and reconnects without a stale session
 - [ ] PSP clock set back after a handshake → handshake is refused until the
       clock is corrected or the server peer is recreated (official behaviour)
-- [ ] Kill/exit the app without a clean VPN close → next launch reconnects
-      (no persisted handshake timestamp)
+- [ ] Kill/exit the app without a clean VPN close → next launch reconnects;
+      `vpn.ts` keeps the next handshake timestamp ahead
 - [ ] Private key/PSK never appear in logs; config survives restart
 - [ ] Playback still starts and runs while the VPN is up
 - [ ] Drop the VPN mid-playback → corner link glyph, playback resumes after the
@@ -115,7 +118,7 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [x] Home poster titles wrap to two lines, then clip cleanly
 - [x] Rail labels sit close to their cards and are separated from the row above
 - [ ] Detail buttons and track popups stay aligned at every UI size
-- [ ] Cache size can be set to 64/128/256/512 MB and survives restart
+- [ ] Cache size can be set to 4/8/16/24/32/64/128/256/512 MB and survives restart
 - [ ] Restart reuses cached posters (no re-download for unchanged tags)
 - [ ] Preload posters fills the pack for the whole library and can be stopped
 - [ ] Browsing stays responsive and image jobs still run during a preload
@@ -161,7 +164,7 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [x] Audio defaults to the server-synced track; a language sends its index
 - [x] Media deck: title, clock, buffered seek rail, rewind/play/forward glyphs
 - [x] Cross pauses/resumes; Triangle/Start/Select opens the deck; Left/Right
-      selects, Cross confirms, Circle hides; Up/Down changes volume boost
+      selects, Cross confirms, Circle hides; Up/Down moves the console volume
 - [x] Deck hidden: Left/Right seeks 10 s, L/R seeks 30 s
 - [x] Seek keeps the player page and the last frame, with a "Seeking…" panel
 - [ ] Deck auto-hides after 4 s while playing, stays while paused/panel open
@@ -171,8 +174,9 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 - [ ] Video panel stages quality/audio/buffer; closing the panel applies
       automatically and resumes at the same position, keeping pause
 - [ ] Square in a player settings panel discards pending changes
-- [ ] Volume boost changes loudness live with Up/Down (up to +18 dB); the deck
-      shows the level; Settings → Playback keeps the value after a restart
+- [ ] Up/Down and the console keys change volume live; above 100% they add
+      +3 dB steps (up to +18 dB) and the overlay shows the level; the boost
+      survives a restart only from 29/30
 - [ ] Playback starts with extra memory off (PSP-1000 / 32 MB profile)
 - [ ] Player frees image buffers; posters still load after returning
 - [ ] Playback info shows stream, audio, subtitles, buffer, network and player

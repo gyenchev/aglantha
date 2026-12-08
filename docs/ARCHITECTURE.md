@@ -8,8 +8,8 @@ host simulator, host tests and the PSP build.
 
 `port/port.h` is the platform seam umbrella. It includes the domain headers
 `port_time.h`, `port_fs.h`, `port_net.h`, `port_sync.h`, `port_gfx.h`,
-`port_sys.h` and `port_video.h`, so existing core code keeps one include while
-a translation unit can depend on only one area. The seam covers:
+`port_sys.h`, `port_video.h` and `port_volume.h`, so existing core code keeps one
+include while a translation unit can depend on only one area. The seam covers:
 
 - input, graphics (rects and textured quads), text and a separate button-icon
   atlas drawn as textures (Cross/Circle/Square/Triangle/L/R/Select/Start/D-pad)
@@ -23,6 +23,8 @@ a translation unit can depend on only one area. The seam covers:
 - memory diagnostics and the development framebuffer dump
 - playback: a PSMF/AVC decode thread (`sceMpeg`), an AAC thread
   (`sceAudiocodec`/`sceAudio`) and the audio gain applied to decoded PCM
+- the console volume keys and mute state, used to extend the volume past the
+  firmware's top step
 
 Pure format helpers used by the ports live in the portable core so they can be
 tested on the host: `base/utf8.c` (the OSK's UTF-8/UTF-16 conversion),
@@ -43,7 +45,9 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   fetch and JPEG decode), **stream** (HLS playlist/segment download),
   **control** (playback reports and subtitles) and **public** (GitHub update
   checks, downloads and issue reports, always with `no_vpn`). Each lane has its
-  own queue, semaphore and `ApiCtx`, so a blocked request only stalls that lane.
+  own queue and semaphore; the API, image, stream and control lanes have their
+  own `ApiCtx`, while the public lane reuses the control context. A blocked
+  request only stalls that lane.
   The API lane owns the shared JSON scratch; poster preload dispatches its image
   fetches to the image lane. Navigation jobs keep FIFO order ahead of image and
   preload work. A link loss aborts an in-flight socket after 500 ms instead of
@@ -128,6 +132,9 @@ settings.txt.secrets
   the session in RAM, and simply asks for the password next boot.
 - `settings_load` migrates a `password=`/`token=` pair found in an older
   `settings.txt` into the sealed file and rewrites the text file without them.
+- `settings.txt.report.secrets` uses the same container for the optional GitHub
+  report token; `report.txt` is only the first-run import source and is deleted
+  after sealing.
 
 Threat model, stated plainly: this stops a Memory Stick being read in a PC or
 copied between consoles from revealing the password, and detects tampering. It
@@ -192,20 +199,24 @@ countdown when an episode finishes. The Video panel adds a Chapters panel with
 Previous/Next and the full chapter list.
 
 Subtitles opens a panel over the running film. Text tracks are fetched as cues
-and switched live; Off and another text track do not reload the stream. Size,
-position, outline, background and 100 ms delay steps are live. Server burn-in
-and bitmap tracks need a restart because the subtitles are part of the video.
+and switched live; Off and another text track do not reload the stream. Size
+and delay are stored per language; position, outline and background are global,
+and all apply live. Server burn-in and bitmap tracks need a restart because the
+subtitles are part of the video.
 
 Video & audio stages stream quality (the transcode bitrate), audio track,
 RAM/SD buffering and cache size. Pending changes are applied when the panel is
-closed, or immediately from the **Apply & restart** row; Square discards them.
-The restart stores the displayed position and pause state, asks PlaybackInfo
-again and resumes at the same point. Button press repeat and **Volume boost**
-(digital gain on the decoded PCM, Off..+18 dB) apply live; Up/Down change the
-boost by 3 dB while playing and the deck shows the level. Playback info shows
-stream mode, resolution, bitrate, buffer-ahead, audio and subtitle mode,
-FPS/frame count and Wi-Fi/VPN state. Square toggles text subtitles directly;
-when the active track is server burn-in it performs the restart instead.
+closed; Square discards them. The restart stores the displayed position and
+pause state, asks PlaybackInfo again and resumes at the same point. Button press
+repeat applies live.
+Up/Down and the console volume keys share one volume control: at the top of the
+console scale each press adds 3 dB of digital gain (up to +18 dB) and drops the
+console back to 29/30, so the next press is visible. The Settings → Playback
+**Volume boost** row is the manual pre-amp; the player has no separate boost
+row. Playback info shows stream mode, resolution, bitrate, buffer-ahead, audio
+and subtitle mode, FPS/frame count and Wi-Fi/VPN state. Square toggles text
+subtitles directly; when the active track is server burn-in it performs the
+restart instead.
 
 Seasons and episodes are fetched as child lists with
 `SortBy=ParentIndexNumber,IndexNumber` (`API_SORT_INDEX`) so they keep Jellyfin's
@@ -245,9 +256,10 @@ right-hand text and from the title ellipsis budget.
 ## Data flow
 
 ```
-input -> app pages -> request ids -> lane queues (API / image / stream / control)
+input -> app pages -> request ids -> lane queues (API / image / stream / control
+                         |             / public)
                          |                 |
-                         |          Jellyfin HTTP / JPEG / pack
+                         |          Jellyfin HTTP / JPEG / pack / GitHub
                          |                 |
                          +<--- bounded results + image events
 texture upload <- ready image slots (128×256 poster, 512×256 backdrop)
@@ -347,6 +359,23 @@ marks without follow-up calls. L/R replace the window with the next
 queries are five fixed slots in `settings.txt`. The screen uses the same fixed
 arrays and request-id rules as the library list; it never allocates.
 
+## Startup and Wi-Fi
+
+A cold boot starts with APCTL disconnected. With a saved profile
+(`network_profile > 0`) the app does not send the first Jellyfin request
+immediately: it enters `net_waiting`, shows the reconnect screen and samples
+APCTL every 250 ms (`NET_WAIT_POLL_MS`), starting `port_net_ensure()` on the
+first frame. When the link comes up it clears the wait and retries the current
+page. After 15 seconds, or immediately when the WLAN switch is off, the screen
+adds the instructions and the X (Wi-Fi dialog), Square (retry) and Select
+(Settings) actions.
+
+With no saved profile (`network_profile == 0`) the app opens the PSP network
+selection dialog on startup and saves the slot it connected. A browse request
+that fails while the link is down keeps the page's loader instead of showing a
+server error; "Cannot reach Jellyfin" is reserved for a reachable link with a
+wrong or down server.
+
 ## Navigation and state
 
 A fixed page stack owns navigation. Each page has bounded lists (`HomeData` 4×16
@@ -397,8 +426,9 @@ uses a larger TCP window and pbuf pool for Jellyfin streaming. The PSP UDP
 socket requests larger receive/send buffers and is kept for the tunnel's
 lifetime, like the official clients; an APCTL generation counter resets it when
 the Wi-Fi link changes. The handshake timestamp is the TAI64N wall clock, like
-the official clients, with an in-process monotonic guard; nothing is persisted
-across restarts. A PSP RTC reset to 2000 is refused until the clock is set (or
+the official clients. The highest timestamp sent is persisted in `vpn.ts` and
+seeds the next tunnel, so a toggle or restart stays ahead even when the clock is
+wrong. A PSP RTC reset to 2000 is refused until the clock is set (or
 the server peer is recreated). Builds before this change stored a ceiling in
 `vpn.state.a`/`vpn.state.b`; those files are removed on startup.
 

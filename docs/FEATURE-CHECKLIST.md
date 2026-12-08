@@ -23,11 +23,11 @@ individual variants only when you want part of a feature. Add notes inline.
 | PR | Branch | Scope | Status |
 |---|---|---|---|
 | Music | `feature/music` | MUS-1 … MUS-10 | ✅ ([#41](https://github.com/gyenchev/aglantha/pull/41)) |
-| Playback | `feature/playback` | PLY-1 … PLY-6, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
+| Playback | `feature/playback` | PLY-1 … PLY-5, PLY-11 … PLY-14, PLY-16, PLY-19, PLY-20 | ✅ ([#42](https://github.com/gyenchev/aglantha/pull/42)) |
 | Global search | `feature/global-search` | DIS-1 | ✅ ([#40](https://github.com/gyenchev/aglantha/pull/40)) |
 | Bandwidth test | `feature/bandwidth-test` | ACC-13 | ✅ ([#38](https://github.com/gyenchev/aglantha/pull/38)) |
-| Software update | `feature/self-update` | UI-7 | 🚧 ([#45](https://github.com/gyenchev/aglantha/pull/45)) |
-| UI tools | `feature/ui-tools` | UI-15 | 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
+| Software update | `feature/self-update` | UI-7 | ✅ ([#45](https://github.com/gyenchev/aglantha/pull/45)) |
+| UI tools | `feature/ui-tools` | UI-15 | ❌ closed, not merged ([#39](https://github.com/gyenchev/aglantha/pull/39)) |
 
 **Excluded as not feasible on a PSP** (see the bottom of this file for why):
 IPv6, 4K/HDR/HEVC/VP9/AV1 direct play, 5.1/AC3/DTS passthrough, Chromecast/DLNA,
@@ -235,7 +235,7 @@ video playback inside PPSSPP.
 - [ ] **UI-4 Screensaver / backdrop slideshow** — Idle screen with artwork and clock. `M`, Low
 - [ ] **UI-5 Clock/date overlay** — Optional in the header or player OSD. `S`, Low
 - [ ] **UI-6 In-app notifications** — Toasts for server events, downloads, errors (partly exists). `S`, Low
-- [X] **UI-7 Auto-update** — Check GitHub releases and install a new EBOOT from the app. `L`, Low — 🚧 ([#45](https://github.com/gyenchev/aglantha/pull/45))
+- [X] **UI-7 Auto-update** — Check GitHub releases and install a new EBOOT from the app. `L`, Low — ✅ ([#45](https://github.com/gyenchev/aglantha/pull/45))
   - [X] Latest stable release, notes and a scrollable version list
   - [X] Download the release's `EBOOT.PBP` over HTTPS with progress
   - [X] Staged self-commit: launch the staged build, then swap the EBOOT
@@ -247,7 +247,7 @@ video playback inside PPSSPP.
 - [ ] **UI-12 Sleep timer** — App-wide timer. `S`, Low (overlaps PLY-15)
 - [ ] **UI-13 Parental/app lock** — PIN required to open the app or a profile. `S`, Low
 - [ ] **UI-14 Guest mode** — Browse-only or restricted mode. `M`, Low
-- [X] **UI-15 Diagnostics export** — Save a support bundle to the Memory Stick. `S`, Low — 🚧 ([#39](https://github.com/gyenchev/aglantha/pull/39))
+- [X] **UI-15 Diagnostics export** — Save a support bundle to the Memory Stick. `S`, Low — ❌ closed, not merged ([#39](https://github.com/gyenchev/aglantha/pull/39))
 
 ## 9. Administration
 

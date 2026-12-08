@@ -1,269 +1,99 @@
 # Playback
 
-Status: **implemented and validated on a PSP-3000.** Video decodes on the Media
-Engine through `sceMpeg`; audio decodes with `sceAudiocodec` and plays through
-`sceAudio`.
+Video plays on the PSP's Media Engine: H.264 baseline at up to 480×272 with AAC
+stereo. Jellyfin transcodes anything else.
 
-## Pipeline
+## Starting and resuming
 
-```
-PlaybackInfo -> HLS transcode URL
-      |
-network worker: playlist, init segment, media segments (fMP4)
-      |-- jelly/mp4.c      box parser: trex/trun sample lists, codec config
-      |-- jelly/psmf.c     muxes AVC samples into a PSMF decode window
-      |-- jelly/videostream.c   bounded sample ring -> video thread
-      '-- jelly/audiostream.c   bounded AAC ring -> audio thread
-                              |
-              port/psp_media.c video thread: sceMpegGetAvcNalAu + sceMpegAvcDecode
-                              audio thread: sceAudiocodec + sceAudio
-              jelly/avclock.c   master clock, PTS pacing and seek targets
-```
+A movie or episode opens with **Play** or **Resume MM:SS**. Selecting it shows
+**Resume from MM:SS** or **Start over**; with no saved position it starts
+immediately. Series and seasons open with **Play Next** (or **Resume Next
+MM:SS** when the next episode is partly watched).
 
-The decoder runs on its own thread and publishes finished frames; the UI keeps
-drawing at 60 FPS while the Media Engine decodes at the stream frame rate.
-Seeking restarts the decoder at the nearest keyframe and the worker continues
-from the network.
+Settings → Playback → **Autoplay next episode** keeps a series running. When an
+episode ends, a *Next episode in N* panel counts down for eight seconds. Cross
+starts it at once, Circle cancels. The next episode comes from the series
+episode list, not from the watched state.
 
-## Audio-only playback
+## Controls
 
-Music does not enter the video path. `api_audio_playback_info()` posts to
-`/Items/{id}/PlaybackInfo` with an MP3-only audio profile, the worker downloads
-the returned MP3 (direct or transcoded) into a bounded 6 MB buffer, and
-`port_audio_play_file()` starts the port's audio thread. On the PSP the thread
-feeds `sceMp3` and outputs with `sceAudio`; the host simulator runs a clock.
-The queue, now-playing page and reporting live in `app/app_music.c`; see
-`docs/MUSIC.md`.
-
-## Stream setup and reporting
-
-- `api_playback_info()` posts to `/Items/{id}/PlaybackInfo` with the PSP device
-  profile (`jelly/playback.c`): H.264 baseline, max 480×272, AAC stereo 44.1 kHz,
-  the bitrate from Settings → Playback, and the current resume position.
-- The response's `TranscodingUrl` or a `static=true` direct-stream URL,
-  `PlaySessionId` and `MediaSources[0].Id` reach the player through a worker job
-  (`NW_JOB_PLAYBACK`).
-- The player reports start, progress (every 10 s, and on pause/unpause and
-  seek) and stop to `Sessions/Playing*`. Reports use the `PlaySessionId` and
-  `MediaSourceId` from the latest `PlaybackInfo` response, so Jellyfin shows the
-  item in “Now Playing”, updates the resume point, marks finished items played
-  and stops the transcode job. Reporting is best-effort and skipped while the
-  network is down.
-- Quitting while a film runs sends the stop before the PSP exit callback can
-  end the process (`port_exit_saved()`), and suspending reports a stop from the
-  power callback before the WLAN goes down. Resuming sends a progress report,
-  which restores Now Playing without counting another play.
-
-## Buffers
-
-| Buffer | Size |
+| Key | Action |
 |---|---|
-| PSMF decode window | 2.5 MB when free RAM is under 13 MB, 3 MB under 20 MB, 4 MB above |
-| HLS playlist scratch | 512 KB |
-| Segment download | 1 MB |
-| Subtitle fetch | 256 KB |
-| SD playback cache | 128 MB – 2 GB setting |
+| Triangle / Start / Select | Show or hide the transport deck |
+| Cross | Pause / resume |
+| Left / Right | Seek −10 s / +10 s when the deck is down; select a control when it is up |
+| L / R | Seek −30 s / +30 s |
+| Up / Down | Console volume; +3 dB steps in the digital boost above 100% |
+| Square | Skip the intro/credits chip when shown, otherwise subtitles on/off |
+| Circle | Close the panel, then the deck, then leave the player |
 
-The player frees the worker's image scratch buffers while it is open and
-reallocates them when browsing resumes, so a 32 MB console can hold the video
-window.
-
-## Player OSD
-
-Triangle, Start or Select raises a bottom transport deck. It shows the item
-title, current/total time, the seek rail with the buffered range, −30/−10/play/
-+10/+30, and two settings buttons. The deck hides after four seconds while the
-film plays; pausing, seeking or an open panel keeps it visible. Left/Right seek
-10 s when the deck is down and move focus when it is up; L/R always seek 30 s.
-
-**Subtitles** lists Off and every subtitle track in the active media source.
-Track changes stay staged while the panel is open; closing it fetches and
-switches a text track live, while Off and another text track do not restart
-the stream. **Render**, size, position, outline, background and delay apply
-live, except switching between local render and server burn-in, which
-restarts. The player delay row uses 100 ms steps instead
-of the Settings page's 500 ms steps. Square toggles text subtitles directly.
-
-**Video & audio** stages stream quality (the transcode bitrate), audio track,
-RAM/SD buffer and SD cache size. Changed restart rows turn amber; closing the
-panel (Circle, Triangle, Start or Select) applies them automatically at the
-current position, preserving pause. Square inside the panel discards pending
-changes; the **Apply & restart at MM:SS** row applies without closing. Seek
-repeat applies live. Playback info shows stream mode, resolution, bitrate,
-the RAM ring and SD buffer (time ahead and card usage), audio/subtitle mode,
-FPS/frame count and Wi-Fi/VPN state.
-
-**Volume boost** (Off, +3, +6, +9, +12, +15, +18 dB) is the one audio change
-that can be made without touching the stream: the PSP output already runs at
-`PSP_AUDIO_VOLUME_MAX`, so a quiet track is lifted by scaling the decoded 16-bit
-PCM in the port before it reaches the audio channel. While a film is playing,
-**Up/Down** change it by 3 dB and the deck shows `Volume +N dB` for a moment,
-raising the deck if it was hidden. The same setting lives in Settings → Playback
-and persists; the player row is the live control. At high settings loud material
-can clip (the port counts and logs clipped samples at the end of the stream), so
-use the smallest boost that is enough.
-
-## Autoplay, skip ranges and chapters
-
-**Settings -> Playback -> Autoplay next episode** keeps a series running. When
-an episode finishes the player asks the worker for the next episode after the
-current one (from the series episode list, not from the watched state) and shows
-a **"Next episode in N"** panel. Cross plays immediately, Circle cancels, and an
-eight-second countdown starts it automatically. The countdown and the skip chip
-sit above the deck and follow the same fade rules.
-
-Jellyfin **MediaSegments** (`GET /MediaSegments/{itemId}`) provide `Intro`,
-`Outro`, `Recap`, `Preview` and `Commercial` ranges. While an intro, recap or
-credits range is on screen the player draws a **Skip** chip and Square seeks to
-the end of that range. Skipping the credits finishes the item, so the autoplay
-countdown follows when enabled. Segment failures are non-fatal: the film plays
-without skip buttons.
-
-Chapters (`Fields=Chapters` on the detail request, and a small extras fetch when
-the player is opened from a rail) are drawn as notches on the seek rail and
-listed under **Video -> Chapters**. That panel has Previous/Next rows and the
-chapter list; Cross jumps to the selected chapter.
-
-The extras request is one worker job per item. Old servers without
-`/MediaSegments` answer 404, which simply means no skip chip.
-
-## Seek previews (trickplay)
-
-When the server has trickplay images, PlaybackInfo carries a `Trickplay` object
-with a width, tile grid and interval. A seek asks the worker for the tile that
-contains the target position; the worker fetches
-`/Videos/{id}/Trickplay/{width}/{index}.jpg`, decodes the JPEG, crops the one
-still and scales it to a 160x90 preview drawn above the deck. Previews are
-cached in `cache/posters.pak` under a `tp:` key, so a second seek over the same
-region is local.
-
-The PSP JPEG decoder accepts at most 512x384, while Jellyfin's default tile grid
-(10x10 at 320 px) is much larger. On a PSP the preview therefore only appears
-when the server's trickplay resolution and tile grid keep one tile within that
-limit; otherwise the request fails quietly after a few tries and playback is
-unaffected. The host simulator has no such limit and shows the preview.
-
-## Adaptive quality and retry
-
-If the decoder is starved for six seconds after playback started, the player
-lowers the stream quality one step (never below the lowest setting, at most
-three steps per playback, 45 s apart) and restarts at the same position. It
-never raises the quality on its own.
-
-Transient failures are retried before the UI shows an error: GET requests retry
-once, PlaybackInfo retries once, and segment/playlist fetches keep retrying
-while the network is down or the server answers 5xx/408/429. A playlist 404
-still refreshes the playlist as before.
-
-## Playback buffer
-
-Settings → System exposes **Button press repeat** (Off, 100–500 ms), the
-interval at which a held navigation button repeats: the D-pad, L/R, and a held
-seek button adding another 10/30 s step. The stream still waits for release
-plus a short delay before repositioning.
-
-Settings → Playback exposes a **Playback buffer** choice:
-
-- **RAM** (default): the decode window and the normal Jellyfin seek path.
-- **SD card**: the worker downloads ahead into `cache/playback.pak` and feeds
-  the decoder's 30 s ring from the card, so the network can keep filling the
-  buffer instead of stopping at 30 s. The file grows to the **Buffer size**
-  setting; when it is full the oldest already-played segments are dropped, so
-  it becomes a rolling window. A seek inside that window replays the cached
-  segments locally, restarts the decoder at the nearest segment keyframe and
-  fast-forwards to the requested position. A seek outside the window falls
-  back to a fresh `PlaybackInfo` request.
-
-The cache belongs to the current playback session and is removed when the
-stream ends or the next title starts. It does not backfill content from before
-the initial `PlaybackInfo` position. SD writes are opt-in because of card wear
-and latency; the default RAM mode is unchanged.
-
-A cached seek still sends a progress report and keeps the same Jellyfin
-`PlaySessionId`; only the stream job and decoder are repositioned.
+The deck hides after four seconds of inactivity while the film plays; pausing,
+seeking or an open panel keeps it visible. It shows the title, the seek rail
+with buffered range and chapter notches, and the −30/−10/play/+10/+30 buttons.
 
 ## Subtitles
 
-Jellyfin can only **burn** a subtitle track into the transcode. Its burn-in uses
-the subtitle file's own styles and server fonts; there is no client option for
-font, size or position. Aglantha therefore supports two modes in Settings →
-Playback → **Subtitle render**:
+The Subtitles panel lists **Auto (server)**, **Off** and every subtitle track;
+image tracks are marked `(image)`. Track changes and style changes apply live;
+switching between local rendering and server burn-in restarts the stream at the
+same position.
 
-- **Server burn-in** (default): the selected track is sent as
-  `SubtitleStreamIndex`, and Jellyfin renders it into the picture. Appearance is
-  whatever the server produces.
-- **Local render**: text tracks (SRT/ASS/WebVTT/mov_text) are fetched as SRT
-  from `/Videos/{item}/{mediaSourceId}/Subtitles/{index}/Stream.srt` and drawn
-  as an overlay. The server transcode is asked for `SubtitleStreamIndex=-1` so
-  the same text is not shown twice. Reports still name the real track.
+- **Render** chooses server burn-in or local rendering.
+- **Size** and **delay** are stored per language; position, outline and
+  background are global. All apply immediately.
+- **Reset subtitle style** restores the defaults.
+- **Square** toggles text subtitles directly.
+- Bitmap subtitles (PGS/VobSub) use server burn-in because the PSP cannot decode
+  them.
 
-Local appearance is configurable: **size** (Small/Medium/Large/Huge),
-**position** (Bottom/Middle/Top), **outline**, **background** and **delay**
-(-2.0 s to +2.0 s in 0.5 s steps in Settings, 100 ms steps in the player OSD).
-Delay is applied when choosing the active cue, so it also corrects track timing
-without a server request.
+## Video panel
 
-Aglantha renders all text from a TrueType face loaded at runtime. The zip ships
-DejaVu Sans, Noto Sans, Roboto and Open Sans in `fonts/`; Settings → System →
-**Font** switches between them. DejaVu Sans is always the fallback, so missing
-glyphs in another face still draw. The covered scripts are whatever the face
-provides: DejaVu covers Latin, Greek, Cyrillic, Armenian, Hebrew and most text
-symbols (♪ ♫ ☺ ☻ ♥ ✓, arrows, math, box drawing, dingbats). CJK works if a
-subset CJK TTF is dropped into `fonts/`. Arabic, Indic and Thai need shaping and
-bidi, which the renderer does not do.
+The Video panel holds stream quality (bitrate), audio track, chapters, RAM/SD
+buffer, SD cache size and playback info. Quality, audio, buffer and cache are
+staged: closing the panel with Circle applies them at the current position and
+keeps pause. Square inside the panel discards pending changes; there is no
+separate apply row.
 
-`Stream.srt` is UTF-8 on current Jellyfin; if a server returns an older
-Windows-1251 SRT, the parser detects the invalid UTF-8 and transcodes it.
-Inline colors are read from ASS `{\c&HBBGGRR&}` / `{\1c...}` tags and SRT
-`<font color="#RRGGBB">`, because Jellyfin keeps both in its SRT output.
-ASS `\b`, `\i`, `\u` and `\anN` (and the matching HTML `<b>/<i>/<u>` tags)
-are applied too: bold is a one-pixel second pass, italic draws three slightly
-offset slices of the glyph, underline is a rule under the word, and `\an7..9`
-overrides the user's subtitle position for that cue. The parser stores the
-attributes in the same per-byte style map as colours (`base/textstyle.h`).
+With the RAM buffer, the app keeps a short lead in RAM. With the SD buffer, the
+worker fills `cache/playback.pak` up to the selected 128 MB–2 GB and seeks inside
+it stay local. A full cache rolls forward while playback continues. Seeking
+outside the cached range asks Jellyfin again.
 
-Subtitle delay and size are remembered **per language**: changing them while a
-track is active stores them under the track's language (or `und`), and the
-values are restored when a track in that language is opened or selected. Up to
-eight languages fit in `settings.txt` (`sub_profile0..7`).
-Colors defined only in an ASS style table are not in that output, so those
-lines use the normal subtitle color. Bitmap formats and complex scripts stay
-on the server burn-in path when the local face cannot draw them.
+**Playback info** shows stream mode, resolution, bitrate, buffer ahead, audio
+and subtitle mode, FPS/frame count and Wi-Fi/VPN state.
 
-Local rendering needs a concrete track. Choose a subtitle language on the detail
-page (or set Preferred subtitles to that language); *Off* sends no subtitles, and
-*Default* stays on the server path because the server's choice is not known to
-the client. Bitmap formats (PGS, VobSub, DVBSub) and tracks that cannot be
-converted to SRT also stay on the server burn-in path. If the preferred language
-is missing from the file, the server default is left alone so subtitles still
-appear.
+## Link problems
 
-Local rendering uses the track chosen on the item's detail page. Starting an
-episode from “Play next” without opening its detail page first begins on the
-server path, but the player OSD lists the tracks from PlaybackInfo and can pick
-a text track once the stream is running. Bitmap tracks stay on the server.
+When the link stalls for six seconds, the player drops the stream quality one
+step (down to the lowest setting, at most three times per playback, with a
+45-second cooldown) and restarts at the same position. Requests and segments are
+retried before an error is shown. If the link drops completely, a small Wi-Fi
+mark appears in the corner and playback keeps its own retry; returning to the
+app or reconnecting resumes without a false “finished” mark.
 
-## What the real server returns (verified against Jellyfin 12.4.0)
+## Intro, credits and chapters
 
-Requesting a movie with the PSP profile produced:
+Jellyfin **MediaSegments** provide intro, recap, credits and commercial ranges.
+While one is on screen a **Skip** chip appears and **Square** jumps past it. Skipping the
+credits finishes the episode, so the autoplay countdown follows when enabled.
+Chapters appear as notches on the seek rail and as a list in Video → Chapters.
 
-```
-/videos/<id>/stream.mp4?DeviceId=…&VideoCodec=h264&AudioCodec=aac
-  &AudioStreamIndex=…&VideoBitrate=1200000&…
-```
+## Volume
 
-- `Content-Type: video/mp4`, chunked, `Accept-Ranges: none`, ~2 MB/s.
-- The body is **fragmented MP4**: `ftyp` (isom/iso6/avc1), a small `moov`,
-  then repeated `moof`+`mdat` fragments.
-- Sources are HEVC in MKV/MP4, so transcoding is required for the PSP; the
-  server picks the H.264/AAC output from our profile.
+The console volume keys and Up/Down in the player are one control. At the top of
+the console scale, further presses apply digital gain to the decoded PCM in
++3 dB steps up to +18 dB, setting the console to 29/30 so the next press is
+seen. Down removes the boost before lowering the console volume. The overlay
+shows `100% +N dB`, and `Muted` when the console is muted. High boost can clip
+loud material; use the smallest value that is enough. Settings → Playback keeps
+the boost for the next start only while the console is at 29/30.
 
-The profile asks for 0.3–3.5 Mbps depending on the Playback bitrate setting
-(default 2.8 Mbps); the Wi-Fi link and the server decide what is practical.
+## Limitations
 
-## Not supported
-
-- PPSSPP cannot run the Media Engine path, so video playback is hardware-only.
-- Bitmap subtitle formats require the server burn-in path.
-- No HDR, HEVC or 5.1 output: the profile keeps the server on H.264 baseline
-  and AAC stereo.
+- No playback speed control: the PSP decoder has no rate control.
+- Trickplay seek previews need a tile within the PSP JPEG decoder's 512×384
+  limit. Jellyfin's default 10×10 grid at 320 px is too large, so previews may
+  only appear with smaller tiles.
+- HEVC, VP9, AV1, 5.1 audio and bitmap subtitles are handled by server
+  transcoding/burn-in, not local decoding.
+- A user-mode EBOOT cannot turn the screen off during audio playback.

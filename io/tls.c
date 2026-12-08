@@ -8,8 +8,8 @@
  *
  * Certificate expiry is ignored only when the console clock is clearly unset
  * (a PSP without a configured date reports 2000-01-01).  Hostname and chain
- * verification always run.  Update payloads are additionally signed with
- * Ed25519, so TLS is not the only integrity boundary.
+ * verification always run.  The update path relies on this TLS link plus the
+ * asset size and PBP magic; it has no signed manifest yet.
  */
 #include "io/tls.h"
 #include "io/net.h"
