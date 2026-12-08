@@ -371,7 +371,6 @@ void nw_job_mark(NetWorker *w, NetJob *j)
 void nw_job_bandwidth(NetWorker *w, NetJob *j)
 {
     NwBandwidthEvent ev;
-    uint8_t *buf;
     uint32_t total_bytes = 0, total_ms = 0;
     char err[API_ERR_MAX] = "";
     int i, r = PF_OK;
@@ -386,13 +385,6 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
     w->bw_progress = 0;
     nw_unlock(w);
 
-    buf = (uint8_t *)pf_mem_alloc(NW_BW_SAMPLE_BYTES);
-    if (!buf) {
-        snprintf(ev.err, sizeof(ev.err), "No memory for the bandwidth test");
-        nw_post_bandwidth(w, &ev);
-        return;
-    }
-
     /* A dead or very slow sample must not sit on the worker for the normal
      * 45 s HTTP budget; the test reports a timeout and leaves the link alone. */
     w->api.io_timeout_ms = NW_BW_TIMEOUT_MS;
@@ -402,9 +394,8 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
         size_t len = 0;
         int fallback = 0;
 
-        r = api_bandwidth_test(&w->api, j->id, NW_BW_SAMPLE_BYTES, buf,
-                               NW_BW_SAMPLE_BYTES, &len, &fallback, err,
-                               sizeof(err));
+        r = api_bandwidth_test(&w->api, j->id, NW_BW_SAMPLE_BYTES, &len,
+                               &fallback, err, sizeof(err));
         elapsed = pf_elapsed_us(started, port_now_us()) / 1000u;
         if (elapsed == 0) elapsed = 1;
         if (r != PF_OK) break;
@@ -422,7 +413,6 @@ void nw_job_bandwidth(NetWorker *w, NetJob *j)
         nw_unlock(w);
     }
     w->api.io_timeout_ms = 0;
-    pf_mem_free(buf);
 
     if (r == PF_OK) {
         ev.ok = 1;
