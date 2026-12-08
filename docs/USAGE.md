@@ -96,9 +96,10 @@ retry.
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
 On **Home**, **Library**, **Search** and **Detail**, hold **L + R** to reload
-the page from Jellyfin; the current item and scroll position stay put. Going
-back to any of these pages also reloads it, so watched marks, resume points and
-new items appear without restarting the app.
+the page from Jellyfin; the current item and scroll position stay put. The
+footer shows **L+R Refresh** on these pages. Going back to any of them also
+reloads it, so watched marks, resume points and new items appear without
+restarting the app.
 
 The analog nub works with a dead zone and repeat. **Settings → System → Button
 press repeat** also controls held seeking in the player. **Debug overlay**

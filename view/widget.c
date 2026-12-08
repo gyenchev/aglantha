@@ -287,17 +287,21 @@ void ui_footer(const Theme *t, const char *hints)
 void ui_footer2(const Theme *t, const char *left, const char *right)
 {
     int y = PORT_SCREEN_H - UI_FOOTER_H;
+    int lw = 0;
     ui_gradient_v(0, y, PORT_SCREEN_W, UI_FOOTER_H, t->bg_alt, t->bg);
     port_rect(0, y, PORT_SCREEN_W, 1, ui_mix(t->panel_hi, t->accent, 1, 8));
     if (left && left[0]) {
         char buf[220];
         text_ellipsize(buf, sizeof(buf), left, 230, 1);
+        lw = text_width(buf, 1);
         text_draw(UI_MARGIN, y + (UI_FOOTER_H - text_line_height(1)) / 2, buf, 1, t->accent);
     }
     if (right && right[0]) {
         char buf[200];
-        int w;
-        text_ellipsize(buf, sizeof(buf), right, (left && left[0]) ? 220 : 460, 1);
+        int w, max_w = PORT_SCREEN_W - UI_MARGIN * 2;
+        if (left && left[0]) max_w -= lw + 12;
+        if (max_w < 120) max_w = 120;
+        text_ellipsize(buf, sizeof(buf), right, max_w, 1);
         w = text_width(buf, 1);
         text_draw(PORT_SCREEN_W - UI_MARGIN - w,
                   y + (UI_FOOTER_H - text_line_height(1)) / 2, buf, 1,

@@ -635,7 +635,8 @@ void page_library_draw(App *a)
                                     ? "Press " UI_BTN_TRIANGLE " to change the filter."
                                     : "This library is empty."));
         ui_footer2(t, UI_BTN_TRIANGLE " Filter",
-                   UI_BTN_START " Search  " UI_BTN_SELECT " Settings");
+                   UI_BTN_START " Search  L+R Refresh  "
+                   UI_BTN_SELECT " Settings");
         return;
     }
 
@@ -659,14 +660,17 @@ void page_library_draw(App *a)
     if (lib_playlist_detail(p)) {
         ui_footer2(t, "Playlist",
                    UI_BTN_CROSS " Play  " UI_BTN_SQUARE " Add  "
-                   UI_BTN_TRIANGLE " Remove  " UI_BTN_START " Rename");
+                   UI_BTN_TRIANGLE " Remove  " UI_BTN_START " Rename  "
+                   "L+R Refresh");
     } else if (lib_is_music(p)) {
         ui_footer2(t, music_tab_name(p->music_tab),
                    p->music_tab == MUSIC_TAB_PLAYLISTS
                        ? UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
-                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " New"
+                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " New  "
+                         "L+R Refresh"
                        : UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
-                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " Search");
+                         UI_BTN_TRIANGLE " Tabs  " UI_BTN_START " Search  "
+                         "L+R Refresh");
     } else if (p->focus >= p->start && p->focus < p->start + a->list.count) {
         char line[200];
         char sub[80];
@@ -674,10 +678,10 @@ void page_library_draw(App *a)
         item_subtitle(sel, sub, sizeof(sub));
         snprintf(line, sizeof(line), "%s%s%s", sel->name, sub[0] ? " · " : "", sub);
         ui_footer2(t, line, UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
-                                UI_BTN_START " Search all");
+                                UI_BTN_START " Search all  L+R Refresh");
     } else {
         ui_footer2(t, "", UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Sort  "
-                            UI_BTN_START " Search all");
+                            UI_BTN_START " Search all  L+R Refresh");
     }
     if (p->menu) draw_menu(a, t, p);
 }

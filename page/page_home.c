@@ -240,7 +240,8 @@ void page_home_draw(App *a)
                      "Add media in Jellyfin, or press " UI_BTN_SQUARE " to refresh, "
                      UI_BTN_START " to search.");
         }
-        ui_footer(t, UI_BTN_START " Search  " UI_BTN_SELECT " Settings");
+        ui_footer(t, UI_BTN_START " Search  L+R Refresh  "
+                     UI_BTN_SELECT " Settings");
         return;
     }
     if (p->section >= n) p->section = n - 1;
@@ -347,7 +348,7 @@ void page_home_draw(App *a)
                  body_h);
 
     ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_START " Search  "
-                 UI_BTN_SELECT " Settings");
+                 "L+R Refresh  " UI_BTN_SELECT " Settings");
 }
 
 void page_home_input(App *a, PfKey key)

@@ -383,7 +383,7 @@ static void search_draw_results(App *a, const Theme *t, Page *p)
         ui_empty(t, UI_MARGIN, m->body_y, PORT_SCREEN_W - 20, m->body_h,
                  "No matches", sub);
         ui_footer2(t, UI_BTN_SQUARE " Edit",
-                   UI_BTN_TRIANGLE " Scope  " UI_BTN_CIRCLE " Back");
+                   UI_BTN_TRIANGLE " Scope  L+R Refresh  " UI_BTN_CIRCLE " Back");
         return;
     }
 
@@ -433,10 +433,10 @@ static void search_draw_results(App *a, const Theme *t, Page *p)
         if (p->total > PF_SEARCH_ITEMS)
             ui_footer2(t, line,
                        UI_BTN_CROSS " Open  " UI_BTN_L "/" UI_BTN_R " Page  "
-                       UI_BTN_SQUARE " Edit");
+                       UI_BTN_SQUARE " Edit  L+R Refresh");
         else
             ui_footer2(t, line, UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Edit  "
-                                UI_BTN_CIRCLE " Back");
+                                "L+R Refresh  " UI_BTN_CIRCLE " Back");
     }
 }
 
