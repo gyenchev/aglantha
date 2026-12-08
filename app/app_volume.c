@@ -21,10 +21,10 @@
 static int vol_percent(int volume)
 {
     if (volume < 0) volume = 0;
-    if (volume >= PF_VOLUME_TOP) return 100;
-    /* The anchor is "one below 100%", which is 99 on this scale even though
-     * the firmware counts 30 steps. */
-    return (volume * 99 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
+    if (volume >= PF_VOLUME_ANCHOR) return 100;
+    /* The anchor is the top of the plain scale; the 30th step exists only so
+     * a further "+" can be seen and spent on the boost. */
+    return (volume * 100 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
 }
 
 void app_volume_init(App *a)
@@ -150,7 +150,8 @@ void app_volume_draw(App *a, const Theme *t)
     bar_x = x + 10;
     bar_w = VOL_OSD_W - 20;
     bar_h = 7;
-    filled = (a->vol_osd_vol * 30 + PF_VOLUME_TOP / 2) / PF_VOLUME_TOP;
+    filled = (a->vol_osd_vol * 30 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
+    if (filled > 30) filled = 30;
     fill = a->vol_osd_boost > 0 ? t->accent : t->text_dim;
     for (i = 0; i < 30; i++) {
         int x0 = bar_x + bar_w * i / 30;
