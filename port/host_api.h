@@ -23,5 +23,6 @@ void host_set_fake_server(const char *host, int port);
 /* Simulated console volume for the screenshot scripts.  -1 disables it. */
 void host_volume_enable(int value);
 void host_volume_press(int delta);
+void host_volume_mute(int on);
 
 #endif

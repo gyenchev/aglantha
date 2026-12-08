@@ -38,7 +38,6 @@ enum {
     VROW_QUALITY = 0,
     VROW_AUDIO,
     VROW_CHAPTERS,
-    VROW_BOOST,
     VROW_BUFFER,
     VROW_CACHE,
     VROW_INFO,
@@ -205,15 +204,6 @@ static int choice_pos(const int *values, int count, int value)
     for (i = 0; i < count; i++)
         if (values[i] == value) return i;
     return -1;
-}
-
-static int cycle_value(int value, const int *values, int count, int dir)
-{
-    int pos = choice_pos(values, count, value);
-    if (count <= 0) return value;
-    if (pos < 0) pos = 0;
-    else pos = (pos + dir + count) % count;
-    return values[pos];
 }
 
 static void cycle_index(int *value, int count, int dir)
@@ -666,10 +656,6 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
         pf_strlcpy(label, "Chapters", lcap);
         snprintf(value, vcap, "%d", a->chapter_count);
         *kind = 1;
-        break;
-    case VROW_BOOST:
-        pf_strlcpy(label, "Volume boost", lcap);
-        pf_strlcpy(value, settings_boost_name(a->cfg.audio_boost_db), vcap);
         break;
     case VROW_BUFFER:
         pf_strlcpy(label, "Buffer", lcap);
@@ -1129,13 +1115,6 @@ static void panel_change(App *a, int row, int dir)
     }
     case VROW_CHAPTERS:
         break;
-    case VROW_BOOST:
-        a->cfg.audio_boost_db = cycle_value(a->cfg.audio_boost_db,
-                                            pf_audio_boost_steps,
-                                            PF_AUDIO_BOOST_COUNT, dir);
-        a->cfg.dirty = 1;
-        port_audio_set_boost_db(a->cfg.audio_boost_db);
-        break;
     case VROW_BUFFER:
         cycle_index(&a->cfg.video_buffer, PF_BUFFER_COUNT, dir);
         a->cfg.dirty = 1;
@@ -1557,9 +1536,8 @@ void page_player_draw(App *a)
         ui_footer2(t, UI_BTN_CIRCLE " Back", UI_BTN_SELECT " Settings");
 }
 
-/* Up/Down act as a quick volume control while a film plays.  The deck is
- * raised so the new level is visible, and the label line shows it for a
- * moment instead of the focused button's action. */
+/* Fallback for firmware without the console volume API: Up/Down adjust the
+ * PCM boost and raise the deck so the level is visible. */
 static void player_adjust_boost(App *a, int dir)
 {
     int db = a->cfg.audio_boost_db + (dir > 0 ? 3 : -3);
@@ -1601,7 +1579,12 @@ void page_player_input(App *a, PfKey key)
             app_player_skip_segment(a))
             return;
         if (key == PFK_UP || key == PFK_DOWN) {
-            player_adjust_boost(a, key == PFK_UP ? 1 : -1);
+            /* The console volume is the same control as the hardware keys;
+             * the old boost-only path remains for firmware without it. */
+            if (a->vol_ratchet.ok)
+                app_volume_step(a, key == PFK_UP ? 1 : -1);
+            else
+                player_adjust_boost(a, key == PFK_UP ? 1 : -1);
             return;
         }
         if (key == PFK_TRIANGLE) {

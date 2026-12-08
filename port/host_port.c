@@ -1135,12 +1135,15 @@ void port_audio_set_boost_db(int db) { (void)db; }
  * The screenshot script enables it, and `vol up|down` in a script behaves like
  * the PSP's own volume keys. */
 static int g_volume = -1;
+static int g_volume_mute;
 
 void host_volume_enable(int value)
 {
     if (value < 0) g_volume = -1;
     else g_volume = value > 30 ? 30 : value;
 }
+
+void host_volume_mute(int on) { g_volume_mute = on ? 1 : 0; }
 
 void host_volume_press(int delta)
 {
@@ -1151,6 +1154,11 @@ void host_volume_press(int delta)
 }
 
 int port_volume_get(void) { return g_volume; }
+
+int port_volume_get_mute(void)
+{
+    return g_volume < 0 ? -1 : g_volume_mute;
+}
 
 int port_volume_set(int value)
 {

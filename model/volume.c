@@ -126,3 +126,40 @@ int pf_volume_poll(PfVolumeRatchet *r, int volume, uint32_t now,
     r->last = volume;
     return r->boost_db;
 }
+
+int pf_volume_key(PfVolumeRatchet *r, int dir, uint32_t now,
+                  int *set_volume, int *boost_changed)
+{
+    if (set_volume) *set_volume = -1;
+    if (boost_changed) *boost_changed = 0;
+    if (!r || !r->ok || dir == 0) return r ? r->boost_db : 0;
+
+    if (dir > 0) {
+        if (r->last < PF_VOLUME_ANCHOR) {
+            r->target = r->last + 1;
+        } else {
+            if (r->boost_db < PF_BOOST_MAX) {
+                r->boost_db += PF_VOLUME_STEP_DB;
+                if (r->boost_db > PF_BOOST_MAX) r->boost_db = PF_BOOST_MAX;
+                if (boost_changed) *boost_changed = 1;
+            }
+            r->target = PF_VOLUME_ANCHOR;
+        }
+    } else if (r->boost_db > 0 && r->last >= PF_VOLUME_ANCHOR) {
+        r->boost_db -= PF_VOLUME_STEP_DB;
+        if (r->boost_db < 0) r->boost_db = 0;
+        if (boost_changed) *boost_changed = 1;
+        r->target = PF_VOLUME_ANCHOR;
+    } else if (r->last > 0) {
+        r->target = r->last - 1;
+    } else {
+        return r->boost_db;
+    }
+
+    if (set_volume) *set_volume = r->target;
+    r->pending = 1;
+    r->retries = 0;
+    r->deadline = now + PF_VOLUME_SETTLE_MS;
+    r->last = r->target;
+    return r->boost_db;
+}
