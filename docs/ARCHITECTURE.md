@@ -227,9 +227,11 @@ season shows the first 64 episodes.
 `a->detail` and `a->list` are shared one-deep caches, so a view that asks for a
 different item drops the old data first (`app_load_detail` compares the page id,
 `app_open_library` clears the grid) and the page shows its loading panel until
-the matching response arrives. `app_pop` reloads a detail page when its item is
-no longer the loaded one (show -> season -> back) and re-requests the matching
-child list. Selecting the
+the matching response arrives. `app_pop` reloads the page it returns to
+(Home, Library, Search or Detail) without moving its selection; a detail page
+whose item is no longer the loaded one (show -> season -> back) also drops its
+zone/description focus and re-requests the matching child list. **L + R**
+calls the same refresh path on the current browsing page. Selecting the
 description unfocuses the action buttons, and Circle clears that focus (or
 closes the popup) before it leaves the page.
 

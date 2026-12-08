@@ -662,6 +662,90 @@ static void test_input_repeat(void)
     CHECK_INT(a.settings_tab, 3);
 }
 
+static void test_refresh(void)
+{
+    static App a;
+    Page *p;
+    PortInput in;
+
+    /* L+R reloads a browsing page and leaves the selection alone. */
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 1;
+    p = &a.pages[0];
+    p->id = PAGE_LIBRARY;
+    p->load = LOADED;
+    p->start = 24;
+    p->scroll = 30;
+    p->focus = 31;
+    a.list_state = LOADED;
+
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_L) | PFK_BIT(PFK_R);
+    in.pressed = in.held;
+    app_input(&a, &in);
+    CHECK_INT(p->load, LOADING);
+    CHECK_INT(p->focus, 31);
+    CHECK_INT(p->scroll, 30);
+    CHECK_INT(a.refresh_latch, 1);
+
+    /* Keeping the chord held does not start a second request. */
+    p->load = LOADED;
+    a.list_state = LOADED;
+    memset(&in, 0, sizeof(in));
+    in.held = PFK_BIT(PFK_L) | PFK_BIT(PFK_R);
+    app_input(&a, &in);
+    CHECK_INT(p->load, LOADED);
+
+    /* Releasing both shoulders re-arms it. */
+    memset(&in, 0, sizeof(in));
+    app_input(&a, &in);
+    CHECK_INT(a.refresh_latch, 0);
+
+    /* Going back reloads the page underneath in place. */
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 2;
+    p = &a.pages[0];
+    p->id = PAGE_LIBRARY;
+    p->load = LOADED;
+    p->start = 12;
+    p->scroll = 12;
+    p->focus = 12;
+    a.list_state = LOADED;
+    a.pages[1].id = PAGE_SEARCH;
+    a.pages[1].load = LOADED;
+    app_pop(&a);
+    CHECK_INT(a.depth, 1);
+    CHECK_INT(p->load, LOADING);
+    CHECK_INT(p->focus, 12);
+    CHECK_INT(p->scroll, 12);
+
+    /* Home and detail refresh through the same helper. */
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    pf_strlcpy(a.cfg.conn.host, "127.0.0.1", sizeof(a.cfg.conn.host));
+    pf_strlcpy(a.cfg.token, "token", sizeof(a.cfg.token));
+    a.depth = 1;
+    a.pages[0].id = PAGE_HOME;
+    a.pages[0].load = LOADING;
+    a.home_state = ERROR;
+    app_refresh_page(&a);
+    CHECK_INT(a.home_state, LOADING);
+
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 1;
+    p = &a.pages[0];
+    p->id = PAGE_DETAIL;
+    p->load = LOADED;
+    p->detail_type = PF_ITEM_MOVIE;
+    pf_strlcpy(p->parent_id, "movie-1", sizeof(p->parent_id));
+    app_refresh_page(&a);
+    CHECK_INT(p->load, LOADING);
+    CHECK_INT(a.detail_state, LOADING);
+}
+
 static void test_app(void)
 {
     static App app;

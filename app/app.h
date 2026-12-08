@@ -466,6 +466,7 @@ typedef struct App {
 
     int  held_dir;
     int  held_aux;              /* held shoulder key (PFK_L/PFK_R) */
+    int  refresh_latch;         /* L+R refresh already fired for this hold */
     uint32_t repeat_at;
     uint32_t aux_repeat_at;
     uint32_t analog_at;
@@ -535,6 +536,8 @@ void     app_sign_in(App *a);
 void     app_mark(App *a, const Item *item, int favorite, int value);
 void     app_go_connect(App *a, const char *msg);
 void     app_retry_current(App *a);
+/* Reloads the current browsing page in place, keeping its selection. */
+void     app_refresh_page(App *a);
 void     app_settings_changed(App *a);
 /* Settings -> Network bandwidth test; refuses while a stream is running. */
 void     app_start_bandwidth(App *a);

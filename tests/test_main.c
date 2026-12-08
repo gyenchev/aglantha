@@ -113,6 +113,7 @@ static TestCase g_tests[] = {
     { "playerosd", test_player_osd },
     { "nettoast", test_network_toast },
     { "inputrepeat", test_input_repeat },
+    { "refresh", test_refresh },
     { "bandwidth", test_bandwidth },
     { "bandwidthworker", test_bandwidth_worker },
     { "bandwidthui", test_bandwidth_ui },

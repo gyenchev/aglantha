@@ -10,7 +10,7 @@ Latest pass: 2026-12-08 (host tests); hardware measurements from 2026-11-29.
 ## Host tests
 
 ```
-46 test groups, 3854 checks, 0 failures
+47 test groups, 3867 checks, 0 failures
 ```
 
 Covered:
@@ -27,6 +27,7 @@ Covered:
 - auth, wrong password, 401 transparent re-auth, non-Jellyfin HTML, empty
   credentials, real-server read-only integration
 - home/list/detail parsing, sorting, filters, pagination, marks
+- L+R refresh and return-to-page reloads keep the focused item and scroll
 - global search across libraries, type grouping, bounded pages, scope and
   recent-search persistence
 - poster pack persistence, corruption preservation, explicit clear, compaction

@@ -12,6 +12,8 @@ built-in WireGuard client.
 - Movie, series, season and episode pages, with watched/favourite marks and
   resume points
 - Library grid or list, sorting, filters and global search across every library
+- **L + R** reloads Home, Library, Search or Detail in place; returning to a
+  browsing page also refreshes it
 - A video player with a transport deck, seek previews, chapters, skip
   intro/credits, autoplay, live subtitles and console volume with a digital
   boost past 100%
@@ -71,7 +73,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the Media Engine path
 the player uses, so video playback needs real hardware.
 
-`make test` reports **46 groups, 3854 checks, 0 failures**.
+`make test` reports **47 groups, 3867 checks, 0 failures**.
 
 ## Updating
 

@@ -95,6 +95,11 @@ retry.
 | Settings | Up/down: row. Left/right: change a value. L/R: switch tabs. Cross: change/open. Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
 
+On **Home**, **Library**, **Search** and **Detail**, hold **L + R** to reload
+the page from Jellyfin; the current item and scroll position stay put. Going
+back to any of these pages also reloads it, so watched marks, resume points and
+new items appear without restarting the app.
+
 The analog nub works with a dead zone and repeat. **Settings → System → Button
 press repeat** also controls held seeking in the player. **Debug overlay**
 shows FPS, frame time, RAM, cache use, network rates and CPU clock on every

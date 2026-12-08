@@ -74,17 +74,20 @@ Page *app_push(App *a, PageId id, const char *title)
     return p;
 }
 
-/* a->detail is shared by every detail page.  Returning to a page whose item
- * is no longer loaded (series -> season -> back) has to fetch it again,
- * otherwise the page would draw the item we just came from. */
-static void app_resume_detail(App *a, Page *p)
+/* a->detail is shared by every detail page.  A page whose item is no longer
+ * loaded (series -> season -> back) has to fetch it again, otherwise it would
+ * draw the item we just came from. */
+static void app_refresh_detail(App *a, Page *p)
 {
+    int changed;
     if (!p || p->id != PAGE_DETAIL) return;
-    if (a->detail.item.id[0] && !strcmp(a->detail.item.id, p->parent_id)) return;
+    changed = !a->detail.item.id[0] || strcmp(a->detail.item.id, p->parent_id);
+    if (changed) {
+        p->detail_zone = 0;
+        p->desc_focus = 0;
+        p->desc_open = 0;
+    }
     p->load = LOAD_IDLE;
-    p->detail_zone = 0;
-    p->desc_focus = 0;
-    p->desc_open = 0;
     if (p->detail_type == PF_ITEM_SERIES) {
         app_load_seasons(a, p->parent_id);
         app_load_play_next(a, p->parent_id, p->detail_type);
@@ -97,6 +100,35 @@ static void app_resume_detail(App *a, Page *p)
         app_load_music_tracks(a, p->parent_id, 0);
     }
     app_load_detail(a);
+}
+
+void app_refresh_page(App *a)
+{
+    Page *p = app_page(a);
+    if (!a || !p) return;
+    switch (p->id) {
+    case PAGE_HOME:
+        if (a->home_state == LOADING) return;
+        a->home_state = LOAD_IDLE;
+        app_load_home(a);
+        break;
+    case PAGE_LIBRARY:
+        if (p->load == LOADING) return;
+        p->load = LOAD_IDLE;
+        app_load_list(a);
+        break;
+    case PAGE_SEARCH:
+        if (p->load == LOADING || !p->query[0]) return;
+        p->load = LOAD_IDLE;
+        app_load_search(a);
+        break;
+    case PAGE_DETAIL:
+        if (p->load == LOADING) return;
+        app_refresh_detail(a, p);
+        break;
+    default:
+        break;
+    }
 }
 
 void app_pop(App *a)
@@ -112,12 +144,7 @@ void app_pop(App *a)
         a->page_anim_at = port_now_ms();
         ui_page_enter();
         pf_logf("nav: back to %s", app_page_name(app_page(a)->id));
-        app_resume_detail(a, app_page(a));
-        /* A wait may have ended while Settings was open; app_pop does not run
-         * the page's enter hook, so load Home here instead of showing an
-         * empty screen. */
-        if (app_page(a)->id == PAGE_HOME && a->home_state == LOAD_IDLE)
-            app_load_home(a);
+        app_refresh_page(a);
     }
 }
 
