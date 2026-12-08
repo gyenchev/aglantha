@@ -143,6 +143,44 @@ static void test_volume_manual_boost(void)
     CHECK_INT(set, 29);
 }
 
+static void test_volume_keys(void)
+{
+    PfVolumeRatchet r;
+    int set = -1;
+    int changed = 0;
+
+    pf_volume_start(&r, 0, 29, 0, &set);
+    CHECK_INT(pf_volume_key(&r, 1, 100, &set, &changed), 3);
+    CHECK_INT(set, 29);
+    CHECK_INT(changed, 1);
+    CHECK_INT(ratchet_set(&r, 29, 110), -1);
+
+    CHECK_INT(pf_volume_key(&r, 1, 200, &set, &changed), 6);
+    CHECK_INT(set, 29);
+    CHECK_INT(ratchet_set(&r, 29, 210), -1);
+
+    CHECK_INT(pf_volume_key(&r, -1, 300, &set, &changed), 3);
+    CHECK_INT(set, 29);
+    CHECK_INT(ratchet_set(&r, 29, 310), -1);
+
+    CHECK_INT(pf_volume_key(&r, -1, 400, &set, &changed), 0);
+    CHECK_INT(set, 29);
+    CHECK_INT(ratchet_set(&r, 29, 410), -1);
+
+    /* Boost is gone: the next key is a normal console step. */
+    CHECK_INT(pf_volume_key(&r, -1, 500, &set, &changed), 0);
+    CHECK_INT(set, 28);
+    CHECK_INT(ratchet_set(&r, 28, 510), -1);
+
+    /* Below the top the keys only move the console volume. */
+    pf_volume_start(&r, 0, 20, 0, &set);
+    CHECK_INT(pf_volume_key(&r, 1, 600, &set, &changed), 0);
+    CHECK_INT(set, 21);
+    CHECK_INT(ratchet_set(&r, 21, 610), -1);
+    CHECK_INT(pf_volume_key(&r, -1, 700, &set, &changed), 0);
+    CHECK_INT(set, 20);
+}
+
 static void test_volume_ratchet(void)
 {
     test_volume_startup();
@@ -151,4 +189,5 @@ static void test_volume_ratchet(void)
     test_volume_cap();
     test_volume_setter_failure();
     test_volume_manual_boost();
+    test_volume_keys();
 }

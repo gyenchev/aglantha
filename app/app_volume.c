@@ -42,9 +42,14 @@ void app_volume_init(App *a)
     a->vol_seen = set_volume >= 0 ? set_volume : volume;
     a->vol_poll_at = port_now_ms();
     a->vol_osd_until = 0;
+    a->vol_muted = 0;
     if (volume < 0) {
         pf_logf("volume: hardware volume unavailable; boost stays manual");
         return;
+    }
+    {
+        int muted = port_volume_get_mute();
+        if (muted >= 0) a->vol_muted = muted;
     }
     if (a->cfg.audio_boost_db != saved) {
         a->cfg.dirty = 1;
@@ -63,25 +68,31 @@ void app_volume_init(App *a)
     port_audio_set_boost_db(a->cfg.audio_boost_db);
 }
 
-void app_volume_tick(App *a)
+static void vol_show(App *a, int display, int boost, uint32_t now)
 {
-    uint32_t now;
+    a->vol_osd_vol = display;
+    a->vol_osd_boost = boost;
+    a->vol_osd_until = now + VOL_OSD_MS;
+}
+
+static void vol_poll(App *a, uint32_t now)
+{
     int volume;
+    int mute;
     int set_volume = -1;
     int boost_changed = 0;
+    int mute_changed = 0;
     int shown;
     int display;
 
     if (!a || !a->vol_ratchet.ok) return;
-    now = port_now_ms();
-    if ((uint32_t)(now - a->vol_poll_at) < VOL_POLL_MS) return;
     a->vol_poll_at = now;
-
     shown = a->vol_seen;
     /* The settings page and the player keys write the same field; keep the
      * ratchet in step so a manual change is not spent on the next volume key. */
     if (a->cfg.audio_boost_db != a->vol_ratchet.boost_db)
         a->vol_ratchet.boost_db = a->cfg.audio_boost_db;
+
     volume = port_volume_get();
     if (volume < 0) {
         a->vol_ratchet.ok = 0;
@@ -102,18 +113,60 @@ void app_volume_tick(App *a)
         boost_changed = 1;
     }
 
-    if (volume == shown && !boost_changed) return;
-    pf_logf("volume: key read %d, write %d, boost %+d dB", volume, set_volume,
-            a->vol_ratchet.boost_db);
+    mute = port_volume_get_mute();
+    if (mute >= 0 && mute != a->vol_muted) {
+        a->vol_muted = mute;
+        mute_changed = 1;
+        pf_logf("volume: %s", mute ? "muted" : "unmuted");
+    }
+
+    if (volume == shown && !boost_changed && !mute_changed) return;
+    if (volume != shown && !boost_changed && !mute_changed)
+        pf_logf("volume: key read %d, write %d, boost %+d dB", volume,
+                set_volume, a->vol_ratchet.boost_db);
     /* The ratchet spends the press before the level is drawn, so the overlay
      * always shows the state the user is about to hear. */
     display = a->vol_ratchet.boost_db > 0 ? PF_VOLUME_TOP
                                           : (set_volume >= 0 ? set_volume
                                                              : volume);
     a->vol_seen = set_volume >= 0 ? set_volume : volume;
-    a->vol_osd_vol = display;
-    a->vol_osd_boost = a->vol_ratchet.boost_db;
-    a->vol_osd_until = now + VOL_OSD_MS;
+    vol_show(a, display, a->vol_ratchet.boost_db, now);
+}
+
+void app_volume_tick(App *a)
+{
+    uint32_t now;
+    if (!a || !a->vol_ratchet.ok) return;
+    now = port_now_ms();
+    if ((uint32_t)(now - a->vol_poll_at) < VOL_POLL_MS) return;
+    vol_poll(a, now);
+}
+
+/* Player Up/Down: the same control as the console volume keys. */
+void app_volume_step(App *a, int dir)
+{
+    int set_volume = -1;
+    uint32_t now;
+    int display;
+
+    if (!a || !a->vol_ratchet.ok) return;
+    now = port_now_ms();
+    vol_poll(a, now);            /* absorb any key still in flight */
+    if (!a->vol_ratchet.ok) return;
+
+    a->vol_ratchet.boost_db = pf_volume_key(&a->vol_ratchet, dir, now,
+                                            &set_volume, NULL);
+    if (set_volume >= 0) port_volume_set(set_volume);
+    if (a->vol_ratchet.boost_db != a->cfg.audio_boost_db) {
+        a->cfg.audio_boost_db = a->vol_ratchet.boost_db;
+        a->cfg.dirty = 1;
+        port_audio_set_boost_db(a->cfg.audio_boost_db);
+    }
+    a->vol_seen = set_volume >= 0 ? set_volume : a->vol_ratchet.last;
+    display = a->vol_ratchet.boost_db > 0 ? PF_VOLUME_TOP : a->vol_seen;
+    vol_show(a, display, a->vol_ratchet.boost_db, now);
+    pf_logf("volume: pad %+d -> %d, boost %+d dB", dir, a->vol_seen,
+            a->vol_ratchet.boost_db);
 }
 
 void app_volume_draw(App *a, const Theme *t)
@@ -129,7 +182,10 @@ void app_volume_draw(App *a, const Theme *t)
 
     if (!a || !t) return;
     now = port_now_ms();
-    if ((int32_t)(now - a->vol_osd_until) >= 0) return;
+    /* 0 means "never shown"; comparing it to a large uptime would otherwise
+     * look like a deadline in the future once the clock passes 2^31 ms. */
+    if (a->vol_osd_until == 0 ||
+        (int32_t)(now - a->vol_osd_until) >= 0) return;
 
     pct = vol_percent(a->vol_osd_vol);
     x = (PORT_SCREEN_W - VOL_OSD_W) / 2;
@@ -139,12 +195,17 @@ void app_volume_draw(App *a, const Theme *t)
              a->vol_osd_boost > 0 ? t->accent : t->accent_dim);
 
     text_draw(x + 10, y + 6, "Volume", 1, t->text_dim);
-    snprintf(level, sizeof(level), "%d%%", pct);
-    i = x + VOL_OSD_W - 10 - text_width(level, 1);
-    text_draw(i, y + 6, level, 1, t->text);
-    if (a->vol_osd_boost > 0) {
-        snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
-        text_draw(i - 8 - text_width(boost, 1), y + 6, boost, 1, t->accent);
+    if (a->vol_muted) {
+        i = x + VOL_OSD_W - 10 - text_width("Muted", 1);
+        text_draw(i, y + 6, "Muted", 1, t->warn);
+    } else {
+        snprintf(level, sizeof(level), "%d%%", pct);
+        i = x + VOL_OSD_W - 10 - text_width(level, 1);
+        text_draw(i, y + 6, level, 1, t->text);
+        if (a->vol_osd_boost > 0) {
+            snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
+            text_draw(i - 8 - text_width(boost, 1), y + 6, boost, 1, t->accent);
+        }
     }
 
     bar_x = x + 10;
@@ -152,7 +213,10 @@ void app_volume_draw(App *a, const Theme *t)
     bar_h = 7;
     filled = (a->vol_osd_vol * 30 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
     if (filled > 30) filled = 30;
-    fill = a->vol_osd_boost > 0 ? t->accent : t->text_dim;
+    if (a->vol_muted)
+        fill = t->warn;
+    else
+        fill = a->vol_osd_boost > 0 ? t->accent : t->text_dim;
     for (i = 0; i < 30; i++) {
         int x0 = bar_x + bar_w * i / 30;
         int x1 = bar_x + bar_w * (i + 1) / 30;

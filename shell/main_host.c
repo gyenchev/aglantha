@@ -76,6 +76,9 @@ static int load_script(const char *path)
         } else if (!strcmp(c->op, "vol")) {
             if (sscanf(line, "%*s %15s", c->key) != 1) continue;
             c->n = !strcmp(c->key, "down") ? -1 : 1;
+        } else if (!strcmp(c->op, "mute")) {
+            if (sscanf(line, "%*s %15s", c->key) != 1) continue;
+            c->n = !strcmp(c->key, "on") ? 1 : 0;
         } else if (!strcmp(c->op, "quit")) {
             /* handled in the runner */
         } else {
@@ -255,6 +258,11 @@ static int run_script(const char *fallback_shot, int fallback_frames)
             host_volume_press(c->n);
             pump_frames(1);
             port_sleep_ms(80);
+            pump_frames(1);
+            port_sleep_ms(80);
+            pump_frames(2);
+        } else if (!strcmp(c->op, "mute")) {
+            host_volume_mute(c->n);
             pump_frames(1);
             port_sleep_ms(80);
             pump_frames(2);

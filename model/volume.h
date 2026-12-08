@@ -33,4 +33,9 @@ int pf_volume_start(PfVolumeRatchet *r, int saved_boost, int volume,
 int pf_volume_poll(PfVolumeRatchet *r, int volume, uint32_t now,
                    int *set_volume, int *boost_changed);
 
+/* An in-app volume key (player Up/Down) acting on the same control.  dir is
+ * +1 or -1.  Returns the new boost. */
+int pf_volume_key(PfVolumeRatchet *r, int dir, uint32_t now,
+                  int *set_volume, int *boost_changed);
+
 #endif

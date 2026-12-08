@@ -119,17 +119,14 @@ step (down to the lowest setting, at most three times per playback) and restarts
 at the same position. A failed request or segment is retried before any error is
 shown.
 
-**Volume boost** is live and persisted: the PSP output already runs at the
-hardware volume ceiling, so this adds digital gain to the decoded PCM (high
-settings can clip loud material). While a film plays, Up/Down change it by 3 dB
-up to +18 dB and the deck shows the new level.
-
-The console's own volume keys keep going past the top. Once the volume reaches
-30/30, each further **+** adds one boost step and drops the console back to
-29/30, so the next press is visible; **−** walks the boost back down before the
-console volume goes lower. While that is active the overlay shows 100% plus the
-boost (e.g. `+6 dB`), and the level is kept across starts only when the console
-volume is at 29/30 — starting lower clears the saved boost.
+**Volume** is one control. The console's own volume keys and Up/Down while a
+film plays both move the console volume; the top of the console scale extends
+into digital gain on the decoded PCM (+3 dB per press, up to +18 dB) and drops
+the console back to 29/30 so the next press is seen. **−** takes the boost back
+down before the console volume goes lower. The overlay shows `100%` plus the
+boost (e.g. `+6 dB`), and `Muted` when the console is muted. High boost values
+can clip loud material. The saved boost is kept across starts only when the
+console volume is at 29/30 — starting lower clears it.
 
 When WireGuard is enabled the header carries a small `VPN` chip: green dot when
 the tunnel is up, amber while connecting or down, red on error. It is hidden

@@ -10,8 +10,8 @@ WireGuard VPN client:
   search across every library with grouped results
 - series, season and episode pages, watched/favourite marks
 - a player with a transport deck, seeking, chapters, skip intro/credits,
-  autoplay, trickplay seek previews, live subtitles and a volume boost the
-  console's own volume keys keep extending past 100%
+  autoplay, trickplay seek previews, live subtitles and a volume control the
+  console's own keys and Up/Down keep extending past 100%
 - **WireGuard VPN support** — a userspace client with lwIP, carrying the app's
   own traffic without a system-wide VPN
 - **in-app software update** — checks GitHub releases, stages a new EBOOT and
@@ -36,7 +36,7 @@ Works on a PSP-3000 (6.61, ARK-5) and in PPSSPP 1.20.4 against Jellyfin 12.4.0.
 PPSSPP can browse and sign in, but it does not implement the AVC path the player
 uses, so video playback needs real hardware.
 
-`make test` reports **46 groups, 3826 checks, 0 failures**.
+`make test` reports **46 groups, 3847 checks, 0 failures**.
 
 ## Install
 

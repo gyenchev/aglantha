@@ -65,6 +65,15 @@ int port_volume_get(void)
     return value;
 }
 
+int port_volume_get_mute(void)
+{
+    int value = -1;
+    impose_resolve();
+    if (g_state < 0) return -1;
+    if (impose_call(g_get, PSP_IMPOSE_MUTE, 0, &value) < 0) return -1;
+    return value ? 1 : 0;
+}
+
 int port_volume_set(int value)
 {
     int result = -1;

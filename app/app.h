@@ -360,6 +360,7 @@ typedef struct App {
     /* Hardware volume keys: the top step extends into the PCM boost. */
     PfVolumeRatchet vol_ratchet;
     int  vol_seen;              /* last volume the OSD was shown for */
+    int  vol_muted;             /* console mute flag */
     uint32_t vol_poll_at;
     uint32_t vol_osd_until;
     int  vol_osd_vol;           /* logical 0..30: 30 while boosted */
@@ -477,6 +478,7 @@ void     app_toast(App *a, const char *msg, int bad);
  * top step into the boost, draw paints the level overlay. */
 void     app_volume_init(App *a);
 void     app_volume_tick(App *a);
+void     app_volume_step(App *a, int dir);
 void     app_volume_draw(App *a, const Theme *t);
 /* Opens the PSP Wi-Fi dialog, asking first when a connection would be dropped. */
 void     app_open_netconf(App *a);
