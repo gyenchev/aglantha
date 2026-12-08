@@ -7,6 +7,12 @@
 #define ANALOG_DELAY_MS 350
 #define ANALOG_RATE_MS 150
 
+static int page_refreshes(PageId id)
+{
+    return id == PAGE_HOME || id == PAGE_LIBRARY ||
+           id == PAGE_DETAIL || id == PAGE_SEARCH;
+}
+
 static void dispatch_key(App *a, Page *p, PfKey key)
 {
     switch (p->id) {
@@ -32,6 +38,7 @@ void app_input(App *a, const PortInput *in)
     PfKey dir = PFK_COUNT;
     Page *p = app_page(a);
     int i;
+    int lr_refresh;
     if (!p) return;
 
     if (a->confirm_active) {
@@ -44,6 +51,18 @@ void app_input(App *a, const PortInput *in)
         a->held_dir = -1;
         a->held_aux = -1;
         return;
+    }
+
+    lr_refresh = page_refreshes(p->id) &&
+                 (in->held & (PFK_BIT(PFK_L) | PFK_BIT(PFK_R))) ==
+                     (PFK_BIT(PFK_L) | PFK_BIT(PFK_R));
+    if (lr_refresh) {
+        if (!a->refresh_latch) {
+            a->refresh_latch = 1;
+            app_refresh_page(a);
+        }
+    } else {
+        a->refresh_latch = 0;
     }
 
     if (in->pressed & PFK_BIT(PFK_UP)) dir = PFK_UP;
@@ -86,6 +105,7 @@ void app_input(App *a, const PortInput *in)
         int is_dir = k == PFK_UP || k == PFK_DOWN || k == PFK_LEFT || k == PFK_RIGHT;
         if (is_dir) continue;
         if (!(in->pressed & PFK_BIT(k))) continue;
+        if (lr_refresh && (k == PFK_L || k == PFK_R)) continue;
         if (k == PFK_SELECT) {
             if (p->id == PAGE_PLAYER) { page_player_input(a, k); continue; }
             if (p->id == PAGE_NOW_PLAYING) { app_pop(a); continue; }
@@ -138,7 +158,7 @@ void app_input(App *a, const PortInput *in)
      * seek has its own repeat. */
     {
         PfKey key = PFK_COUNT;
-        if (p->id != PAGE_PLAYER) {
+        if (p->id != PAGE_PLAYER && !lr_refresh) {
             if (in->held & PFK_BIT(PFK_L)) key = PFK_L;
             else if (in->held & PFK_BIT(PFK_R)) key = PFK_R;
         }

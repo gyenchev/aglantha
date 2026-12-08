@@ -481,13 +481,13 @@ static void detail_draw_series(App *a, const Theme *t, Page *p, ItemDetail *d)
     }
 
     if (p->desc_focus)
-        ui_footer(t, UI_BTN_CROSS " Expand  " UI_BTN_CIRCLE " Back");
+        ui_footer(t, UI_BTN_CROSS " Expand  L+R Refresh  " UI_BTN_CIRCLE " Back");
     else if (zone == 1)
         ui_footer(t, UI_BTN_CROSS " Episodes  " UI_BTN_SQUARE " Watched  "
-                  UI_BTN_TRIANGLE " Fav  " UI_BTN_CIRCLE " Back");
+                  UI_BTN_TRIANGLE " Fav  L+R Refresh");
     else
         ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_SQUARE " Watched  "
-                  UI_BTN_TRIANGLE " Fav  " UI_BTN_CIRCLE " Back");
+                  UI_BTN_TRIANGLE " Fav  L+R Refresh");
 }
 
 static void detail_draw_episode_list(App *a, const Theme *t, Page *p)
@@ -595,13 +595,13 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
     }
 
     if (p->desc_focus)
-        ui_footer(t, UI_BTN_CROSS " Expand  " UI_BTN_CIRCLE " Back");
+        ui_footer(t, UI_BTN_CROSS " Expand  L+R Refresh  " UI_BTN_CIRCLE " Back");
     else if (zone == 1)
         ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Watched  "
-                  UI_BTN_TRIANGLE " Fav  " UI_BTN_CIRCLE " Back");
+                  UI_BTN_TRIANGLE " Fav  L+R Refresh");
     else
         ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_DOWN " Episodes  "
-                  UI_BTN_CIRCLE " Back");
+                  "L+R Refresh");
 }
 
 static int music_track_rows(void)
@@ -734,13 +734,14 @@ static void detail_draw_artist(App *a, const Theme *t, Page *p, ItemDetail *d)
     }
     if (p->detail_zone == 1)
         ui_footer(t, UI_BTN_CROSS " Open  " UI_BTN_DOWN " Tracks  "
-                  UI_BTN_CIRCLE " Back");
+                  "L+R Refresh");
     else if (p->detail_zone == 2)
         ui_footer(t, UI_BTN_CROSS " Play  " UI_BTN_UP " Albums  "
-                  UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav");
+                  UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav  "
+                  "L+R Refresh");
     else
         ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_DOWN " Browse  "
-                  UI_BTN_CIRCLE " Back");
+                  "L+R Refresh");
 }
 
 static void detail_draw_album(App *a, const Theme *t, Page *p, ItemDetail *d)
@@ -775,7 +776,8 @@ static void detail_draw_album(App *a, const Theme *t, Page *p, ItemDetail *d)
         }
     }
     ui_footer(t, UI_BTN_CROSS " Play  " UI_BTN_DOWN " Tracks  "
-              UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav");
+              UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav  "
+              "L+R Refresh");
 }
 
 void page_detail_draw(App *a)
@@ -931,9 +933,9 @@ void page_detail_draw(App *a)
     }
     }
     if (p->desc_focus)
-        ui_footer(t, UI_BTN_CROSS " Expand  " UI_BTN_CIRCLE " Back");
+        ui_footer(t, UI_BTN_CROSS " Expand  L+R Refresh  " UI_BTN_CIRCLE " Back");
     else
-        ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_L " " UI_BTN_R " Track  " UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav  " UI_BTN_CIRCLE " Back");
+        ui_footer(t, UI_BTN_CROSS " Select  " UI_BTN_L " " UI_BTN_R " Track  " UI_BTN_SQUARE " Watched  " UI_BTN_TRIANGLE " Fav  L+R Refresh");
     if (p->menu) draw_track_menu(a, t, p);
     if (p->desc_open) draw_desc_popup(a, t, p);
     if (p->resume_prompt) draw_resume_popup(a, t, p);
