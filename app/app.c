@@ -173,6 +173,7 @@ PfResult app_init(App *a, const char *data_dir)
 
     port_cpu_set(a->cfg.cpu_mhz);
     pf_logf("cpu: %d MHz", port_cpu_mhz());
+    app_volume_init(a);
     /* The release zip may carry fonts or other loose files.  Apply them
      * before FreeType opens the faces, and remember whether the package was
      * complete so the EBOOT swap can be skipped if it was not. */
@@ -464,6 +465,7 @@ void app_frame(App *a, const PortInput *in)
         if (app_page(a) && app_page(a)->id == PAGE_PLAYER)
             page_player_tick(a);
         app_music_tick(a);
+        app_volume_tick(a);
         app_upload_textures(a);
         port_gfx_begin();
         p = app_page(a);
@@ -522,6 +524,7 @@ void app_frame(App *a, const PortInput *in)
         if (a->startup_wifi_pending || a->startup_wifi_waiting)
             app_startup_wifi_draw(a, t);
         app_debug_overlay(a, t);
+        app_volume_draw(a, t);
         port_gfx_end();
     }
 

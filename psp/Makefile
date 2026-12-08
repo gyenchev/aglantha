@@ -24,6 +24,7 @@ CFLAGS = -O2 -G0 \
 LDFLAGS =
 LIBS = -lpspgu -lpsputility -lpspjpeg -lpsppower -lpspaudio -lpspaudiocodec -lpspmp3 -lpsprtc \
        -lpspnet_inet -lpspnet_resolver -lpspwlan -lpspsystemctrl_user \
+       -lpspkubridge \
        -lfreetype -lpng16 -lz -lbz2 \
        -lmbedtls -lmbedx509 -lmbedcrypto -lm
 

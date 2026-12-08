@@ -1,0 +1,161 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The hardware volume keys stop at 30/30.  The app keeps the real volume one
+ * notch lower and spends each "+" press on a 3 dB PCM boost step, so the
+ * top of the scale keeps going.  The same keys walk the boost back down. */
+#include "app/app.h"
+#include "base/log.h"
+#include "port/port.h"
+#include "view/text.h"
+#include "view/widget.h"
+
+#include <stdio.h>
+
+#define VOL_POLL_MS  40
+
+/* Below the header and clear of the player deck at the bottom. */
+#define VOL_OSD_W    236
+#define VOL_OSD_H    46
+#define VOL_OSD_Y    30
+#define VOL_OSD_MS   2000u
+
+static int vol_percent(int volume)
+{
+    if (volume < 0) volume = 0;
+    if (volume >= PF_VOLUME_TOP) return 100;
+    /* The anchor is "one below 100%", which is 99 on this scale even though
+     * the firmware counts 30 steps. */
+    return (volume * 99 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
+}
+
+void app_volume_init(App *a)
+{
+    int set_volume = -1;
+    int saved;
+    int volume;
+
+    if (!a) return;
+    saved = a->cfg.audio_boost_db;
+    volume = port_volume_get();
+    a->cfg.audio_boost_db = pf_volume_start(&a->vol_ratchet, saved, volume,
+                                           port_now_ms(), &set_volume);
+    /* The first poll must not pop the overlay for our own arming write. */
+    a->vol_seen = set_volume >= 0 ? set_volume : volume;
+    a->vol_poll_at = port_now_ms();
+    a->vol_osd_until = 0;
+    if (volume < 0) {
+        pf_logf("volume: hardware volume unavailable; boost stays manual");
+        return;
+    }
+    if (a->cfg.audio_boost_db != saved) {
+        a->cfg.dirty = 1;
+        pf_logf("volume: %d/30 at start; saved boost %+d dB dropped",
+                volume, saved);
+    } else {
+        pf_logf("volume: %d/30 at start; boost %+d dB", volume,
+                a->cfg.audio_boost_db);
+    }
+    if (set_volume >= 0) {
+        if (port_volume_set(set_volume) != 0)
+            pf_logf("volume: cannot arm %d/30 for the boost keys", set_volume);
+        else
+            pf_logf("volume: armed at %d/30 for the boost keys", set_volume);
+    }
+    port_audio_set_boost_db(a->cfg.audio_boost_db);
+}
+
+void app_volume_tick(App *a)
+{
+    uint32_t now;
+    int volume;
+    int set_volume = -1;
+    int boost_changed = 0;
+    int shown;
+    int display;
+
+    if (!a || !a->vol_ratchet.ok) return;
+    now = port_now_ms();
+    if ((uint32_t)(now - a->vol_poll_at) < VOL_POLL_MS) return;
+    a->vol_poll_at = now;
+
+    shown = a->vol_seen;
+    /* The settings page and the player keys write the same field; keep the
+     * ratchet in step so a manual change is not spent on the next volume key. */
+    if (a->cfg.audio_boost_db != a->vol_ratchet.boost_db)
+        a->vol_ratchet.boost_db = a->cfg.audio_boost_db;
+    volume = port_volume_get();
+    if (volume < 0) {
+        a->vol_ratchet.ok = 0;
+        return;
+    }
+    a->vol_ratchet.boost_db = pf_volume_poll(&a->vol_ratchet, volume, now,
+                                             &set_volume, &boost_changed);
+    if (!a->vol_ratchet.ok) {
+        pf_logf("volume: firmware did not accept the volume write; boost keys off");
+        return;
+    }
+    if (set_volume >= 0) port_volume_set(set_volume);
+
+    if (a->vol_ratchet.boost_db != a->cfg.audio_boost_db) {
+        a->cfg.audio_boost_db = a->vol_ratchet.boost_db;
+        a->cfg.dirty = 1;
+        port_audio_set_boost_db(a->cfg.audio_boost_db);
+        boost_changed = 1;
+    }
+
+    if (volume == shown && !boost_changed) return;
+    pf_logf("volume: key read %d, write %d, boost %+d dB", volume, set_volume,
+            a->vol_ratchet.boost_db);
+    /* The ratchet spends the press before the level is drawn, so the overlay
+     * always shows the state the user is about to hear. */
+    display = a->vol_ratchet.boost_db > 0 ? PF_VOLUME_TOP
+                                          : (set_volume >= 0 ? set_volume
+                                                             : volume);
+    a->vol_seen = set_volume >= 0 ? set_volume : volume;
+    a->vol_osd_vol = display;
+    a->vol_osd_boost = a->vol_ratchet.boost_db;
+    a->vol_osd_until = now + VOL_OSD_MS;
+}
+
+void app_volume_draw(App *a, const Theme *t)
+{
+    char level[24];
+    char boost[16];
+    uint32_t now;
+    int pct;
+    int x, y, i;
+    int bar_x, bar_w, bar_h;
+    int filled;
+    uint16_t fill;
+
+    if (!a || !t) return;
+    now = port_now_ms();
+    if ((int32_t)(now - a->vol_osd_until) >= 0) return;
+
+    pct = vol_percent(a->vol_osd_vol);
+    x = (PORT_SCREEN_W - VOL_OSD_W) / 2;
+    y = VOL_OSD_Y;
+    ui_panel(t, x, y, VOL_OSD_W, VOL_OSD_H,
+             ui_mix(t->panel, t->panel_hi, 1, 2),
+             a->vol_osd_boost > 0 ? t->accent : t->accent_dim);
+
+    text_draw(x + 10, y + 6, "Volume", 1, t->text_dim);
+    snprintf(level, sizeof(level), "%d%%", pct);
+    i = x + VOL_OSD_W - 10 - text_width(level, 1);
+    text_draw(i, y + 6, level, 1, t->text);
+    if (a->vol_osd_boost > 0) {
+        snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
+        text_draw(i - 8 - text_width(boost, 1), y + 6, boost, 1, t->accent);
+    }
+
+    bar_x = x + 10;
+    bar_w = VOL_OSD_W - 20;
+    bar_h = 7;
+    filled = (a->vol_osd_vol * 30 + PF_VOLUME_TOP / 2) / PF_VOLUME_TOP;
+    fill = a->vol_osd_boost > 0 ? t->accent : t->text_dim;
+    for (i = 0; i < 30; i++) {
+        int x0 = bar_x + bar_w * i / 30;
+        int x1 = bar_x + bar_w * (i + 1) / 30;
+        port_rect(x0, y + 28, x1 - x0 - 1, bar_h,
+                  i < filled ? fill : t->panel);
+    }
+}

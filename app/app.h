@@ -5,6 +5,7 @@
 #include "model/worker.h"
 #include "port/port.h"
 #include "model/settings.h"
+#include "model/volume.h"
 #include "jelly/subtitle.h"
 #include "jelly/trickplay.h"
 #include "view/theme.h"
@@ -356,6 +357,14 @@ typedef struct App {
     uint32_t toast_until;
     char status[160];
 
+    /* Hardware volume keys: the top step extends into the PCM boost. */
+    PfVolumeRatchet vol_ratchet;
+    int  vol_seen;              /* last volume the OSD was shown for */
+    uint32_t vol_poll_at;
+    uint32_t vol_osd_until;
+    int  vol_osd_vol;           /* logical 0..30: 30 while boosted */
+    int  vol_osd_boost;
+
     uint32_t frame_no;
     uint32_t frame_start_us;
     int  frame_ms;
@@ -464,6 +473,11 @@ void     app_apply_settings(App *a, int clear_auth);
 void     app_apply_ui_scale(App *a);
 void     app_save_settings(App *a);
 void     app_toast(App *a, const char *msg, int bad);
+/* Hardware volume: start applies the persisted-boost rule, tick extends the
+ * top step into the boost, draw paints the level overlay. */
+void     app_volume_init(App *a);
+void     app_volume_tick(App *a);
+void     app_volume_draw(App *a, const Theme *t);
 /* Opens the PSP Wi-Fi dialog, asking first when a connection would be dropped. */
 void     app_open_netconf(App *a);
 void     app_confirm_playlist_delete(App *a, const Item *playlist);

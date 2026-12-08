@@ -24,7 +24,7 @@ PORTABLE_SRC := \
 	jelly/playback_cache.c jelly/mp4.c jelly/hls.c jelly/videostream.c \
 	jelly/audiostream.c jelly/subtitle.c jelly/segments.c jelly/trickplay.c \
 	model/item.c model/settings.c model/poster_cache.c model/bandwidth.c model/update.c model/zip.c model/worker.c \
-	model/nw_queue.c model/nw_jobs.c model/nw_stream.c \
+	model/volume.c model/nw_queue.c model/nw_jobs.c model/nw_stream.c \
 	model/nw_stream_fetch.c model/nw_image.c model/nw_report.c \
 	model/nw_vpn.c model/nw_results.c model/nw_update.c model/nw_issue.c \
 	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
@@ -36,7 +36,7 @@ PORTABLE_SRC := \
 	app/app.c app/app_nav.c app/app_requests.c app/app_music.c app/app_session.c \
 	app/app_settings.c app/app_playback.c app/app_player.c \
 	app/app_images.c app/app_dialogs.c app/app_input.c app/app_net.c \
-	app/app_update.c app/app_issue.c
+	app/app_update.c app/app_issue.c app/app_volume.c
 
 THIRD_PARTY_SRC := \
 	third_party/lwip/src/core/init.c third_party/lwip/src/core/def.c \
@@ -57,4 +57,4 @@ THIRD_PARTY_SRC := \
 TEST_ONLY_SRC := jelly/psmf.c
 
 PLATFORM_SRC_HOST := port/host_port.c
-PLATFORM_SRC_PSP  := port/psp_port.c port/psp_media.c
+PLATFORM_SRC_PSP  := port/psp_port.c port/psp_media.c port/psp_volume.c

@@ -73,6 +73,9 @@ static int load_script(const char *path)
             if (sscanf(line, " %*s %127[^\n]", c->text) != 1) c->text[0] = 0;
         } else if (!strcmp(c->op, "analog")) {
             if (sscanf(line, "%*s %d %d %d", &c->mx, &c->my, &c->n) != 3) continue;
+        } else if (!strcmp(c->op, "vol")) {
+            if (sscanf(line, "%*s %15s", c->key) != 1) continue;
+            c->n = !strcmp(c->key, "down") ? -1 : 1;
         } else if (!strcmp(c->op, "quit")) {
             /* handled in the runner */
         } else {
@@ -245,6 +248,16 @@ static int run_script(const char *fallback_shot, int fallback_frames)
             host_input_analog(c->mx, c->my);
             pump_frames(c->n);
             host_input_analog(0, 0);
+        } else if (!strcmp(c->op, "vol")) {
+            /* Behave like the console's own volume key.  The extra poll after
+             * the write gives the app time to read its anchor back, so a
+             * scripted key repeat matches what a person can press. */
+            host_volume_press(c->n);
+            pump_frames(1);
+            port_sleep_ms(80);
+            pump_frames(1);
+            port_sleep_ms(80);
+            pump_frames(2);
         } else if (!strcmp(c->op, "osk")) {
             setenv("AGLANTHA_OSK_TEXT", c->text, 1);
         } else if (!strcmp(c->op, "shot")) {
@@ -283,6 +296,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--page") && i + 1 < argc) page = argv[++i];
         else if (!strcmp(argv[i], "--mock-player") && i + 1 < argc)
             g_mock_player = argv[++i];
+        else if (!strcmp(argv[i], "--mock-volume") && i + 1 < argc)
+            host_volume_enable(atoi(argv[++i]));
         else if (!strcmp(argv[i], "--help")) {
             printf("usage: %s [--data DIR] [--script FILE] [--shot FILE.ppm] [--frames N]\n", argv[0]);
             return 0;

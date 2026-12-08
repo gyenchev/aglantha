@@ -1130,6 +1130,35 @@ unsigned port_decode_calls(void) { return g_decode_calls; }
 
 void port_audio_set_boost_db(int db) { (void)db; }
 
+/* ------------------------------------------------ simulated system volume */
+/* Off by default: the tests and the plain simulator have no hardware volume.
+ * The screenshot script enables it, and `vol up|down` in a script behaves like
+ * the PSP's own volume keys. */
+static int g_volume = -1;
+
+void host_volume_enable(int value)
+{
+    if (value < 0) g_volume = -1;
+    else g_volume = value > 30 ? 30 : value;
+}
+
+void host_volume_press(int delta)
+{
+    if (g_volume < 0) return;
+    g_volume += delta;
+    if (g_volume < 0) g_volume = 0;
+    if (g_volume > 30) g_volume = 30;
+}
+
+int port_volume_get(void) { return g_volume; }
+
+int port_volume_set(int value)
+{
+    if (g_volume < 0 || value < 0 || value > 30) return -1;
+    g_volume = value;
+    return 0;
+}
+
 /* ------------------------------------------------------- audio-only player */
 static const uint8_t *g_audio_data;
 static int g_audio_active;
