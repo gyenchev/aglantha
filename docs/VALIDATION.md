@@ -1,6 +1,6 @@
 # Validation notes
 
-Latest pass: 2026-11-29.
+Latest pass: 2026-12-08 (host tests); hardware measurements from 2026-11-29.
 
 - macOS 14 arm64, pspdev v20261101 (psp-gcc 15.2.0)
 - PPSSPP 1.20.4 (SDL, macOS arm64)
@@ -10,7 +10,7 @@ Latest pass: 2026-11-29.
 ## Host tests
 
 ```
-41 test groups, 3601 checks, 0 failures
+46 test groups, 3854 checks, 0 failures
 ```
 
 Covered:
@@ -54,13 +54,17 @@ Covered:
   navigation and track popups, theme change + restart, token reuse, OSK seam,
   suspend/resume, slow-server responsiveness, zero steady-state allocations,
   server loss + reconnect + re-auth
+- volume ratchet: anchor/boost steps, read-back verification, mute and the
+  fallback when the firmware rejects the write
+- startup Wi-Fi wait: a link-down load keeps its loader and reloads when the
+  link returns; the offline classifier rejects unrelated errors
 
 Integration against the real server is read-only (auth, home, list, detail).
 Marks are exercised against the fake server.
 
 ## PSP build
 
-- `psp/EBOOT.PBP` ≈ 1.3 MB (pspdev v20261101), firmware target 6.60
+- `psp/EBOOT.PBP` ≈ 2.4 MB (pspdev v20261101), firmware target 6.60
 - no compiler errors or warnings
 - the build caps the heap at 6 MB and the EBOOT boots on hardware
 
@@ -76,9 +80,9 @@ Marks are exercised against the fake server.
   subtitles on the server and local paths
 - WireGuard to the real server: handshake, lwIP TCP, Jellyfin HTTP, home rails;
   VIP chip and the VPN tabs show endpoint, handshake age and counters
-- WireGuard timestamps: the first handshake connects on the wall clock and two
-  rekeys also completed on the first attempt (earlier builds persisted a
-  TAI64N ceiling; the app now matches the official clients)
+- WireGuard timestamps: handshakes completed on the first attempt, including
+  after restarts; the highest timestamp is persisted in `vpn.ts` so a PSP clock
+  reset does not replay a value the peer already accepted
 - Network dialog: opening it while connected asks first, Circle keeps the link,
   Cross reconnects the previous profile when the dialog is cancelled
 - Player link loss: the full-width bar was replaced by a 16×16 corner glyph
@@ -89,7 +93,8 @@ Marks are exercised against the fake server.
 
 Browsing and networking only; PPSSPP does not implement the Media Engine path.
 
-- boot → APCTL connect ~6.1 s → home loaded at ~7.1 s
+- boot → “Connecting to Wi-Fi...” → home loaded at ~2.2 s (v1.10.4; before the
+  startup wait the app showed a server error and loaded home at ~8.2 s)
 - 60 FPS, 15–16 ms per frame, worst frame 66 ms (JPEG decode/upload)
 - free RAM at boot 13,227 KB; heap peak 1,286 KB in the older pass
 - Default shows 12 thumbnails (6×2), Small 16 (8×2), Extra small 27 (9×3) or 24

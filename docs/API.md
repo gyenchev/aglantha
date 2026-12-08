@@ -151,7 +151,7 @@ Episodes use the series primary image for portrait posters. Image requests ask
 Jellyfin for `maxWidth=128&maxHeight=192&quality=85` (posters) or
 `maxWidth=480&maxHeight=256&quality=80` (backdrops), not originals. The decoded
 image is cached at that resolution in RGB565 in `cache/posters.pak` (up to
-2048 entries, keyed by id + tag + kind, CRC
+11264 entries, keyed by id + tag + kind, CRC
 checked). A missing image shows a placeholder and retries after 15 s.
 
 ## Marks
