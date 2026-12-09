@@ -8,16 +8,25 @@
 #include "port/port.h"
 
 /* The transport deck sits on the bottom edge, so the film keeps the rest of
- * the screen.  Subtitles shift above it while it is visible. */
-#define OSD_H       88
-#define OSD_Y       (PORT_SCREEN_H - OSD_H)
+ * the screen.  Subtitles shift above it while it is visible.  Heights follow
+ * the UI size; widths and the small glyph icons keep their size so the
+ * controls stay easy to see over the picture. */
+static int osd_px(const App *a, int v)
+{
+    if (!a || a->cfg.ui_size <= 0) return v;
+    if (a->cfg.ui_size >= 2) return (v * 2 + 1) / 3;
+    return (v * 4 + 2) / 5;
+}
+
+#define OSD_H(a)        osd_px(a, 88)
+#define OSD_Y(a)        (PORT_SCREEN_H - OSD_H(a))
 
 #define PANEL_X     36
-#define PANEL_Y     24
+#define PANEL_Y(a)      osd_px(a, 24)
 #define PANEL_W     (PORT_SCREEN_W - 72)
-#define PANEL_H     224
-#define PANEL_ROW_H 20
-#define PANEL_ROWS_Y (PANEL_Y + 30)
+#define PANEL_H(a)      osd_px(a, 224)
+#define PANEL_ROW_H(a)  osd_px(a, 20)
+#define PANEL_ROWS_Y(a) (PANEL_Y(a) + osd_px(a, 30))
 
 #define OSD_HIDE_MS 4000
 #define BOOST_HINT_MS 2000
@@ -263,7 +272,8 @@ static void draw_seek_rail(const App *a, const Theme *t, long long pos,
                            long long total)
 {
     int rail_x = 12, rail_w = PORT_SCREEN_W - 24;
-    int rail_y = OSD_Y + 20;
+    int rail_y = OSD_Y(a) + osd_px(a, 4) + text_line_height(1) +
+                 osd_px(a, 2);
     int pct = total > 0 ? (int)(pos * 100 / total) : 0;
 
     if (pct < 0) pct = 0;
@@ -370,9 +380,21 @@ static void draw_deck(App *a, const Theme *t)
     long long total = a->player_item.runtime_ticks;
     char title[220], clock[48], cur[24], tot[24], label[96], hints[96];
     int i, time_x, title_max, battery_x;
+    int rail_y = OSD_Y(a) + osd_px(a, 4) + text_line_height(1) +
+                 osd_px(a, 2);
+    int by = rail_y + 4 + osd_px(a, 2);
+    int bh = osd_px(a, 30);
+    int bw = osd_px(a, 36);
+    int gap = osd_px(a, 6);
+    int stride = bw + gap;
+    int divider_x = 12 + PF_OSD_SUBS * stride;
+    int subs_x = divider_x + osd_px(a, 8);
+    int subs_w = osd_px(a, 104);
+    int video_x = subs_x + subs_w + osd_px(a, 8);
+    int label_y = by + bh + osd_px(a, 4);
 
-    port_rect_alpha(0, OSD_Y, PORT_SCREEN_W, OSD_H, t->bg, 222);
-    port_rect(0, OSD_Y, PORT_SCREEN_W, 1,
+    port_rect_alpha(0, OSD_Y(a), PORT_SCREEN_W, OSD_H(a), t->bg, 222);
+    port_rect(0, OSD_Y(a), PORT_SCREEN_W, 1,
               ui_mix(t->accent_dim, t->bg, 1, 3));
 
     player_title(a, title, sizeof(title));
@@ -383,62 +405,88 @@ static void draw_deck(App *a, const Theme *t)
     else
         snprintf(clock, sizeof(clock), "%s", cur);
     time_x = PORT_SCREEN_W - 12 - text_width(clock, 1);
-    battery_x = draw_battery(a, t, time_x - 10, OSD_Y + 4);
+    battery_x = draw_battery(a, t, time_x - 10,
+                             OSD_Y(a) + osd_px(a, 4));
     if (!battery_x) battery_x = time_x;
     title_max = battery_x - 12 - 8;
-    text_draw_max(12, OSD_Y + 4, title, 1, t->text, title_max);
-    text_draw(time_x, OSD_Y + 4, clock, 1, t->text_dim);
+    text_draw_max(12, OSD_Y(a) + osd_px(a, 4), title, 1, t->text, title_max);
+    text_draw(time_x, OSD_Y(a) + osd_px(a, 4), clock, 1, t->text_dim);
 
     draw_seek_rail(a, t, pos, total);
 
     for (i = 0; i < PF_OSD_SUBS; i++) {
-        int bx = 12 + i * 42;
-        int by = OSD_Y + 28;
+        int bx = 12 + i * stride;
+        int uw = osd_px(a, 26);
         int on = i == a->video_osd_sel;
         if (on) {
-            ui_round_rect(bx, by, 36, 30, 3,
+            ui_round_rect(bx, by, bw, bh, 3,
                           ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + 5, by + 28, 26, 2, t->accent);
+            port_rect(bx + (bw - uw) / 2, by + bh - 2, uw, 2, t->accent);
         } else {
-            ui_round_rect(bx, by, 36, 30, 3,
+            ui_round_rect(bx, by, bw, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_transport_icon(i, bx + 18, by + 14, a->video_paused,
-                           on ? t->text : t->text_dim);
+        osd_transport_icon(i, bx + bw / 2, by + osd_px(a, 14),
+                           a->video_paused, on ? t->text : t->text_dim);
     }
 
-    port_rect(222, OSD_Y + 32, 1, 22, ui_mix(t->panel, t->text_faint, 1, 3));
+    port_rect(divider_x, OSD_Y(a) + osd_px(a, 32), 1, osd_px(a, 22),
+              ui_mix(t->panel, t->text_faint, 1, 3));
 
     {
-        int bx = 230, by = OSD_Y + 28;
+        const int icon_w = 16;
+        const char *caption = "Subtitles";
+        int w = subs_w;
+        int bx = subs_x;
+        int uw = osd_px(a, 92);
+        int ty = by + osd_px(a, 11);
+        int gap = osd_px(a, 6);
+        int content_w = icon_w + gap + text_width(caption, 1);
+        int content_x = bx + osd_px(a, 10);
         int on = a->video_osd_sel == PF_OSD_SUBS;
+        if (content_x + content_w > bx + w)
+            content_x = bx + (w - content_w) / 2;
         if (on) {
-            ui_round_rect(bx, by, 104, 30, 3,
+            ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + 6, by + 28, 92, 2, t->accent);
+            port_rect(bx + (w - uw) / 2, by + bh - 2, uw, 2, t->accent);
         } else {
-            ui_round_rect(bx, by, 104, 30, 3,
+            ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_subs_icon(bx + 10, by + 9, on ? t->text : t->text_dim);
-        text_draw(bx + 32, by + 11, "Subtitles", 1,
+        osd_subs_icon(content_x, by + osd_px(a, 9),
+                      on ? t->text : t->text_dim);
+        text_draw(content_x + icon_w + gap, ty, caption, 1,
                   on ? t->text : t->text_dim);
         if (app_player_active_sub(a) != -1)
-            port_rect(bx + 94, by + 5, 4, 4, t->good);
+            port_rect(bx + w - osd_px(a, 10), by + osd_px(a, 5), 4, 4,
+                      t->good);
     }
     {
-        int bx = 342, by = OSD_Y + 28;
+        const int icon_w = 16;
+        const char *caption = "Video";
+        int w = osd_px(a, 96);
+        int bx = video_x;
+        int uw = osd_px(a, 84);
+        int ty = by + osd_px(a, 11);
+        int gap = osd_px(a, 6);
+        int content_w = icon_w + gap + text_width(caption, 1);
+        int content_x = bx + osd_px(a, 10);
         int on = a->video_osd_sel == PF_OSD_VIDEO;
+        if (content_x + content_w > bx + w)
+            content_x = bx + (w - content_w) / 2;
         if (on) {
-            ui_round_rect(bx, by, 96, 30, 3,
+            ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + 6, by + 28, 84, 2, t->accent);
+            port_rect(bx + (w - uw) / 2, by + bh - 2, uw, 2, t->accent);
         } else {
-            ui_round_rect(bx, by, 96, 30, 3,
+            ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_video_icon(bx + 10, by + 9, on ? t->text : t->text_dim);
-        text_draw(bx + 32, by + 11, "Video", 1, on ? t->text : t->text_dim);
+        osd_video_icon(content_x, by + osd_px(a, 9),
+                       on ? t->text : t->text_dim);
+        text_draw(content_x + icon_w + gap, ty, caption, 1,
+                  on ? t->text : t->text_dim);
     }
 
     if (a->video_boost_at &&
@@ -447,10 +495,10 @@ static void draw_deck(App *a, const Theme *t)
                  settings_boost_name(a->cfg.audio_boost_db));
     else
         osd_label(a, label, sizeof(label));
-    text_draw_max(12, OSD_Y + 66, label, 1, t->text_dim, 286);
+    text_draw_max(12, label_y, label, 1, t->text_dim, 286);
     snprintf(hints, sizeof(hints), UI_BTN_CROSS " Select  L/R Seek  "
              UI_BTN_CIRCLE " Close");
-    text_draw(PORT_SCREEN_W - 12 - text_width(hints, 1), OSD_Y + 66, hints, 1,
+    text_draw(PORT_SCREEN_W - 12 - text_width(hints, 1), label_y, hints, 1,
               t->text_faint);
 }
 
@@ -469,7 +517,7 @@ static void draw_preview(App *a, const Theme *t)
         a->playback.tp_interval_ms, a->playback.tp_thumb_count);
     if (thumb != a->trick_thumb) return;
     x = (PORT_SCREEN_W - w) / 2;
-    y = OSD_Y - h - 10;
+    y = OSD_Y(a) - h - 10;
     if (y < 4) y = 4;
     port_rect_alpha(x - 3, y - 3, w + 6, h + 6, 0x0000, 190);
     q.x = (int16_t)x;
@@ -676,27 +724,27 @@ static void panel_row(const App *a, int row, char *label, size_t lcap,
     }
 }
 
-static void panel_line(const Theme *t, int x, int y, int w,
+static void panel_line(const App *a, const Theme *t, int x, int y, int w,
                        const char *label, const char *value,
                        uint16_t value_color, int focused)
 {
-    text_draw_max(x + 14, y + 4, label, 1,
-                  focused ? t->text : t->text_dim, 138);
-    text_draw_max(x + 160, y + 4, value, 1, value_color, w - 202);
+    int tx = x + osd_px(a, 14);
+    int vx = x + osd_px(a, 160);
+    int ty = y + osd_px(a, 4);
+    text_draw_max(tx, ty, label, 1,
+                  focused ? t->text : t->text_dim, osd_px(a, 138));
+    text_draw_max(vx, ty, value, 1, value_color,
+                  w - osd_px(a, 202));
 }
 
-#define INFO_ROW_H 18
-#define INFO_PAD   14
-/* Label column, and the gutter between the two grid columns. */
-#define INFO_LABEL 88
-#define INFO_GAP   8
-
-static void info_cell(const Theme *t, int x, int y, int w, const char *label,
-                      const char *value, uint16_t value_color)
+static void info_cell(const App *a, const Theme *t, int x, int y, int w,
+                      const char *label, const char *value,
+                      uint16_t value_color)
 {
-    text_draw_max(x, y + 4, label, 1, t->text_faint, INFO_LABEL);
-    text_draw_max(x + INFO_LABEL, y + 4, value, 1, value_color,
-                  w - INFO_LABEL);
+    int label_w = osd_px(a, 88);
+    int ty = y + osd_px(a, 4);
+    text_draw_max(x, ty, label, 1, t->text_faint, label_w);
+    text_draw_max(x + label_w, ty, value, 1, value_color, w - label_w);
 }
 
 static const char *reason_short(const char *reason)
@@ -716,13 +764,17 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     char value[160];
     long long pos = app_video_position_ticks(a);
     long long ahead = 0;
-    /* Two columns inside the panel's usual 14 px content margin.  The left
-     * column gets the extra width because its values are the longer ones. */
-    int grid_w = w - INFO_PAD * 2;
-    int right_w = INFO_LABEL * 2;
-    int left_w = grid_w - INFO_GAP - right_w;
-    int cx = x + INFO_PAD + left_w + INFO_GAP;
-    int rx = x + INFO_PAD;
+    /* Two columns inside the panel's content margin.  The left column gets
+     * the extra width because its values are the longer ones. */
+    int pad = osd_px(a, 14);
+    int label_w = osd_px(a, 88);
+    int gap = osd_px(a, 8);
+    int row_h = osd_px(a, 18);
+    int grid_w = w - pad * 2;
+    int right_w = label_w * 2;
+    int left_w = grid_w - gap - right_w;
+    int cx = x + pad + left_w + gap;
+    int rx = x + pad;
     int ry = y;
 
     if (a->buffer_valid && a->buffer_end_ticks > pos)
@@ -730,40 +782,40 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
 
     snprintf(value, sizeof(value), "%s",
              a->playback.direct ? "Direct play" : "Transcode");
-    info_cell(t, rx, ry, left_w, "Stream", value, t->text);
+    info_cell(a, t, rx, ry, left_w, "Stream", value, t->text);
 
     snprintf(value, sizeof(value), "%s · %d.%dM",
              a->playback.container[0] ? a->playback.container : "?",
              a->playback.source_bitrate / 1000000,
              (a->playback.source_bitrate % 1000000) / 100000);
-    info_cell(t, cx, ry, right_w, "Source", value, t->text_dim);
-    ry += INFO_ROW_H;
+    info_cell(a, t, cx, ry, right_w, "Source", value, t->text_dim);
+    ry += row_h;
 
     snprintf(value, sizeof(value), "%s%s%s",
              a->playback.video_codec[0] ? a->playback.video_codec : "?",
              a->playback.video_profile[0] ? " · " : "",
              a->playback.video_profile);
-    info_cell(t, rx, ry, left_w, "Video", value, t->text_dim);
+    info_cell(a, t, rx, ry, left_w, "Video", value, t->text_dim);
     if (a->playback.video_bitrate > 0)
         snprintf(value, sizeof(value), "%dp · %d.%dM", a->playback.height,
                  a->playback.video_bitrate / 1000000,
                  (a->playback.video_bitrate % 1000000) / 100000);
     else
         snprintf(value, sizeof(value), "%dp", a->playback.height);
-    info_cell(t, cx, ry, right_w, "Video rate", value, t->text_dim);
-    ry += INFO_ROW_H;
+    info_cell(a, t, cx, ry, right_w, "Video rate", value, t->text_dim);
+    ry += row_h;
 
     snprintf(value, sizeof(value), "%s %dch %dk",
              a->playback.audio_codec[0] ? a->playback.audio_codec : "?",
              a->playback.audio_channels, a->playback.audio_rate / 1000);
-    info_cell(t, rx, ry, left_w, "Audio", value, t->text_dim);
+    info_cell(a, t, rx, ry, left_w, "Audio", value, t->text_dim);
     {
         int cur = a->video_pending_audio_set
                 ? a->video_pending_audio : app_player_active_audio(a);
         audio_choice_label(a, cur, value, sizeof(value));
-        info_cell(t, cx, ry, right_w, "Track", value, t->text_dim);
+        info_cell(a, t, cx, ry, right_w, "Track", value, t->text_dim);
     }
-    ry += INFO_ROW_H;
+    ry += row_h;
 
     {
         int cur = a->video_pending_sub_set
@@ -774,7 +826,7 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         if (cur >= 0)
             snprintf(value + n, sizeof(value) - n, " · %s",
                      a->sub_local_active ? "device" : "burn");
-        info_cell(t, rx, ry, left_w, "Subtitles", value,
+        info_cell(a, t, rx, ry, left_w, "Subtitles", value,
                   cur == -1 ? t->text_dim : t->text);
     }
     if (a->player_item.type == PF_ITEM_EPISODE)
@@ -783,15 +835,15 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     else
         snprintf(value, sizeof(value), "%s",
                  item_type_name(a->player_item.type));
-    info_cell(t, cx, ry, right_w, "Item", value, t->text_dim);
-    ry += INFO_ROW_H;
+    info_cell(a, t, cx, ry, right_w, "Item", value, t->text_dim);
+    ry += row_h;
 
     if (a->ram_buffer_ms > 0)
         snprintf(value, sizeof(value), "%d s",
                  (a->ram_buffer_ms + 999) / 1000);
     else
         snprintf(value, sizeof(value), "Buffering...");
-    info_cell(t, rx, ry, left_w, "RAM buffer", value, t->text);
+    info_cell(a, t, rx, ry, left_w, "RAM buffer", value, t->text);
 
     if (a->cache_cap_bytes > 0) {
         unsigned used_mb = (a->cache_used_bytes + 1048575u) / 1048576u;
@@ -804,41 +856,41 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
         else
             snprintf(value, sizeof(value), "%lld s · %u/%u MB",
                      ahead, used_mb, cap_mb);
-        info_cell(t, cx, ry, right_w, "SD buffer", value,
+        info_cell(a, t, cx, ry, right_w, "SD buffer", value,
                   a->cache_used_bytes ? t->accent : t->text_dim);
     } else {
-        info_cell(t, cx, ry, right_w, "SD buffer", "Off",
+        info_cell(a, t, cx, ry, right_w, "SD buffer", "Off",
                   t->text_faint);
     }
-    ry += INFO_ROW_H;
+    ry += row_h;
 
     snprintf(value, sizeof(value), "%s",
              a->net_down ? "Wi-Fi lost"
                          : (a->vpn_enabled
                             ? (a->vpn_up ? "Wi-Fi · VPN up" : "Wi-Fi · VPN down")
                             : "Wi-Fi"));
-    info_cell(t, rx, ry, left_w, "Network", value,
+    info_cell(a, t, rx, ry, left_w, "Network", value,
               a->net_down ? t->bad : t->text);
 
     snprintf(value, sizeof(value), "%d ch · %d seg",
              a->chapter_count, a->segment_count);
-    info_cell(t, cx, ry, right_w, "Extras", value, t->text_dim);
-    ry += INFO_ROW_H;
+    info_cell(a, t, cx, ry, right_w, "Extras", value, t->text_dim);
+    ry += row_h;
 
     if (a->playback.reason[0]) {
-        info_cell(t, rx, ry, grid_w, "Transcode",
+        info_cell(a, t, rx, ry, grid_w, "Transcode",
                   reason_short(a->playback.reason), t->warn);
-        ry += INFO_ROW_H;
+        ry += row_h;
     }
     snprintf(value, sizeof(value), "%d kbps · %.16s", a->cfg.bitrate_kbps,
              a->playback.play_session_id);
-    info_cell(t, rx, ry, grid_w, "Session", value, t->text_dim);
-    ry += INFO_ROW_H;
+    info_cell(a, t, rx, ry, grid_w, "Session", value, t->text_dim);
+    ry += row_h;
 
     snprintf(value, sizeof(value), "%d fps · %d frames%s", a->fps,
              a->video_frames,
              a->adapt_steps ? " · auto quality" : "");
-    info_cell(t, rx, ry, grid_w, "Player", value, t->text_dim);
+    info_cell(a, t, rx, ry, grid_w, "Player", value, t->text_dim);
     (void)ry;
 }
 
@@ -869,6 +921,9 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
     int first = a->chapter_scroll;
     int current = pf_chapter_index_at(a->chapters, a->chapter_count,
                                       app_video_position_ticks(a));
+    int row_h = PANEL_ROW_H(a);
+    int rows_y = PANEL_ROWS_Y(a);
+    int ty_off = osd_px(a, 4);
     int i;
 
     if (focus >= total) focus = total - 1;
@@ -882,7 +937,7 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
 
     for (i = 0; i < CHAPTER_ROWS && first + i < total; i++) {
         int idx = first + i;
-        int ry = PANEL_ROWS_Y + i * PANEL_ROW_H;
+        int ry = rows_y + i * row_h;
         int on = idx == focus;
         char label[96] = "";
         char when[24] = "";
@@ -905,22 +960,22 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
             clock_text(when, sizeof(when), a->chapters[c].start_ticks);
         }
         if (on) {
-            ui_gradient_round(x + 6, ry, w - 12, PANEL_ROW_H - 2, 3,
+            ui_gradient_round(x + 6, ry, w - 12, row_h - 2, 3,
                               ui_mix(t->panel_hi, t->accent, 1, 10),
                               t->panel_hi);
-            port_rect(x + 7, ry + 2, 3, PANEL_ROW_H - 6, t->accent);
+            port_rect(x + 7, ry + 2, 3, row_h - 6, t->accent);
         }
         if (idx >= 2 && idx - 2 == current)
-            text_draw(x + 14, ry + 4, "\xE2\x96\xB6", 1, t->accent);
-        text_draw_max(x + 30, ry + 4, label, 1,
+            text_draw(x + 14, ry + ty_off, "\xE2\x96\xB6", 1, t->accent);
+        text_draw_max(x + 30, ry + ty_off, label, 1,
                       on ? t->text : (idx >= 2 && idx - 2 == current
                                       ? t->accent : t->text_dim), 260);
-        text_draw(x + w - 14 - text_width(when, 1), ry + 4, when, 1,
+        text_draw(x + w - 14 - text_width(when, 1), ry + ty_off, when, 1,
                   on ? t->accent : t->text_dim);
-        port_rect(x + 12, ry + PANEL_ROW_H - 1, w - 24, 1,
+        port_rect(x + 12, ry + row_h - 1, w - 24, 1,
                   ui_mix(t->panel, t->panel_hi, 1, 2));
     }
-    text_draw(x + 14, y + PANEL_H - 18, UI_BTN_CROSS
+    text_draw(x + 14, y + PANEL_H(a) - text_line_height(1), UI_BTN_CROSS
               " Jump  " UI_BTN_LEFT UI_BTN_RIGHT " Step  " UI_BTN_CIRCLE
               " Back", 1, t->text_dim);
 }
@@ -970,20 +1025,24 @@ static void chapter_input(App *a, PfKey key)
 
 static void draw_panel(App *a, const Theme *t)
 {
-    int x = PANEL_X, y = PANEL_Y, w = PANEL_W, h = PANEL_H;
+    int x = PANEL_X, y = PANEL_Y(a), w = PANEL_W, h = PANEL_H(a);
+    int row_h = PANEL_ROW_H(a);
+    int rows_y = PANEL_ROWS_Y(a);
+    int ty_off = osd_px(a, 4);
     int count = panel_row_count(a);
     int focus = a->video_panel_focus;
     int i;
 
     port_rect_alpha(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, 0x0000, 150);
     ui_panel(t, x, y, w, h, t->panel, t->accent);
-    text_draw(x + 14, y + 8, panel_title(a), 1, t->text);
-    text_draw(PORT_SCREEN_W - x - 14 - text_width("Settings", 1), y + 8,
-              "Settings", 1, t->text_faint);
+    text_draw(x + 14, y + osd_px(a, 8), panel_title(a), 1, t->text);
+    text_draw(PORT_SCREEN_W - x - 14 - text_width("Settings", 1),
+              y + osd_px(a, 8), "Settings", 1, t->text_faint);
 
     if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
-        draw_info(a, t, x, PANEL_ROWS_Y, w);
-        text_draw(x + 14, y + h - 18, UI_BTN_CIRCLE " Back", 1, t->text_dim);
+        draw_info(a, t, x, rows_y, w);
+        text_draw(x + 14, y + h - text_line_height(1), UI_BTN_CIRCLE " Back",
+                  1, t->text_dim);
         return;
     }
     if (a->video_osd_panel == PF_OSD_PANEL_CHAPTERS) {
@@ -998,39 +1057,41 @@ static void draw_panel(App *a, const Theme *t)
         char label[96], value[160];
         int kind, pending, enabled;
         int row = panel_row_at(a, i);
-        int ry = PANEL_ROWS_Y + i * PANEL_ROW_H;
+        int ry = rows_y + i * row_h;
         int on = row == focus;
         uint16_t vcol;
         panel_row(a, row, label, sizeof(label), value, sizeof(value),
                   &kind, &pending, &enabled);
         if (on) {
-            ui_gradient_round(x + 6, ry, w - 12, PANEL_ROW_H - 2, 3,
+            ui_gradient_round(x + 6, ry, w - 12, row_h - 2, 3,
                               ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-            port_rect(x + 7, ry + 2, 3, PANEL_ROW_H - 6, t->accent);
+            port_rect(x + 7, ry + 2, 3, row_h - 6, t->accent);
         }
         vcol = !enabled ? t->text_faint
                         : (pending ? t->warn : (on ? t->accent : t->text_dim));
-        panel_line(t, x, ry, w, label, value, vcol, on);
+        panel_line(a, t, x, ry, w, label, value, vcol, on);
         if (kind == 0)
-            text_draw(x + w - 34, ry + 4, "\xE2\x86\x90 \xE2\x86\x92", 1,
-                      t->text_faint);
+            text_draw(x + w - osd_px(a, 34), ry + ty_off,
+                      "\xE2\x86\x90 \xE2\x86\x92", 1, t->text_faint);
         else if (enabled)
-            text_draw(x + w - 24, ry + 4, "\xE2\x96\xB6", 1,
+            text_draw(x + w - osd_px(a, 24), ry + ty_off, "\xE2\x96\xB6", 1,
                       on ? t->accent : t->text_faint);
-        port_rect(x + 12, ry + PANEL_ROW_H - 1, w - 24, 1,
+        port_rect(x + 12, ry + row_h - 1, w - 24, 1,
                   ui_mix(t->panel, t->panel_hi, 1, 2));
     }
     if (app_player_pending(a)) {
-        text_draw(x + 14, y + h - 18, UI_BTN_CROSS " Change  "
+        text_draw(x + 14, y + h - text_line_height(1), UI_BTN_CROSS " Change  "
                   UI_BTN_SQUARE " Discard  " UI_BTN_CIRCLE " Back",
                   1, t->text_dim);
-        text_draw(x + w - 14 - text_width("Restart on close", 1), y + h - 18,
+        text_draw(x + w - 14 - text_width("Restart on close", 1),
+                  y + h - text_line_height(1),
                   "Restart on close", 1, t->warn);
     } else {
-        text_draw(x + 14, y + h - 18, UI_BTN_CROSS " Change  "
+        text_draw(x + 14, y + h - text_line_height(1), UI_BTN_CROSS " Change  "
                   UI_BTN_CIRCLE " Back", 1, t->text_dim);
         text_draw(x + w - 14 - text_width("Live changes apply now", 1),
-                  y + h - 18, "Live changes apply now", 1, t->text_faint);
+                  y + h - text_line_height(1), "Live changes apply now", 1,
+                  t->text_faint);
     }
 }
 
@@ -1282,7 +1343,7 @@ static void draw_subtitles(App *a, const Theme *t)
     bh = lines * line_h;
 
     y = PORT_SCREEN_H - 12 - bh;
-    if (a->video_osd) y -= OSD_H;
+    if (a->video_osd) y -= OSD_H(a);
     if (cue_align == PF_SUB_ALIGN_MIDDLE) {
         y = (PORT_SCREEN_H - bh) / 2;
     } else if (cue_align == PF_SUB_ALIGN_TOP) {
@@ -1333,23 +1394,24 @@ static void draw_skip_chip(App *a, const Theme *t)
 {
     const PfSegment *seg;
     char label[64];
-    int w = 150, h = 24, x, y;
+    int w = osd_px(a, 150), h = osd_px(a, 24), x, y;
     if (a->video_segment < 0 || a->video_segment >= a->segment_count) return;
     seg = &a->segments[a->video_segment];
     snprintf(label, sizeof(label), "%s Skip %s", UI_BTN_SQUARE,
              pf_segment_type_name(seg->type));
     x = PORT_SCREEN_W - w - 12;
-    y = PORT_SCREEN_H - (a->video_osd ? OSD_H : 0) - h - 12;
+    y = PORT_SCREEN_H - (a->video_osd ? OSD_H(a) : 0) - h - 12;
     ui_round_rect(x, y, w, h, 4, ui_mix(t->panel, t->accent, 1, 3));
     ui_round_rect(x + 1, y + 1, w - 2, h - 2, 3, t->panel);
-    text_draw(x + 10, y + (h - text_line_height(1)) / 2, label, 1, t->text);
+    text_draw(x + osd_px(a, 10), y + (h - text_line_height(1)) / 2, label, 1,
+              t->text);
 }
 
 static void draw_autoplay(App *a, const Theme *t)
 {
-    int w = 360, h = 76;
+    int w = osd_px(a, 360), h = osd_px(a, 76);
     int x = (PORT_SCREEN_W - w) / 2;
-    int y = 78;
+    int y = osd_px(a, 78);
     char title[96];
 
     ui_panel(t, x, y, w, h, t->panel, t->accent);
@@ -1357,20 +1419,21 @@ static void draw_autoplay(App *a, const Theme *t)
         char head[48];
         snprintf(head, sizeof(head), "Next episode in %d",
                  app_autoplay_remaining(a));
-        text_draw_center(x, y + 8, w, head, 1, t->accent);
+        text_draw_center(x, y + osd_px(a, 8), w, head, 1, t->accent);
         text_ellipsize(title, sizeof(title),
                        a->autoplay_item.name[0] ? a->autoplay_item.name
-                                                : "Next episode", w - 24, 1);
-        text_draw_center(x, y + 28, w, title, 1, t->text);
-        text_draw_center(x, y + 50, w,
+                                                : "Next episode",
+                       w - osd_px(a, 24), 1);
+        text_draw_center(x, y + osd_px(a, 28), w, title, 1, t->text);
+        text_draw_center(x, y + osd_px(a, 50), w,
                          UI_BTN_CROSS " Play now   " UI_BTN_CIRCLE " Cancel",
                          1, t->text_dim);
     } else {
-        text_draw_center(x, y + 12, w, "Looking for the next episode...",
-                         1, t->accent);
-        text_draw_center(x, y + 36, w, "Playback has finished.", 1,
+        text_draw_center(x, y + osd_px(a, 12), w,
+                         "Looking for the next episode...", 1, t->accent);
+        text_draw_center(x, y + osd_px(a, 36), w, "Playback has finished.", 1,
                          t->text_dim);
-        text_draw_center(x, y + 54, w, UI_BTN_CIRCLE " Cancel", 1,
+        text_draw_center(x, y + osd_px(a, 54), w, UI_BTN_CIRCLE " Cancel", 1,
                          t->text_faint);
     }
 }
@@ -1402,23 +1465,25 @@ static void draw_video(App *a, const Theme *t)
                                 a->autoplay_state == 2)) {
         draw_autoplay(a, t);
     } else if (a->video_state == 3) {
-        int w = 220, h = 56;
-        ui_panel(t, (PORT_SCREEN_W - w) / 2, 80, w, h, t->panel, t->accent);
-        text_draw_center((PORT_SCREEN_W - w) / 2, 92, w,
+        int w = osd_px(a, 220), h = osd_px(a, 56);
+        int px = (PORT_SCREEN_W - w) / 2, py = osd_px(a, 80);
+        ui_panel(t, px, py, w, h, t->panel, t->accent);
+        text_draw_center(px, py + osd_px(a, 12), w,
                          "Playback finished", 1, t->text);
-        text_draw_center((PORT_SCREEN_W - w) / 2, 110, w,
+        text_draw_center(px, py + osd_px(a, 30), w,
                          "Press X to play again", 1, t->text_dim);
     } else if (a->video_state == 4 && a->video_frames > 0) {
-        int w = 340, h = 64;
+        int w = osd_px(a, 340), h = osd_px(a, 64);
+        int px = (PORT_SCREEN_W - w) / 2, py = osd_px(a, 80);
         char why[64];
         text_ellipsize(why, sizeof(why),
                        a->video_err[0] ? a->video_err : "The network was lost",
-                       320, 1);
-        ui_panel(t, (PORT_SCREEN_W - w) / 2, 80, w, h, t->panel, t->warn);
-        text_draw_center((PORT_SCREEN_W - w) / 2, 92, w,
+                       w - osd_px(a, 20), 1);
+        ui_panel(t, px, py, w, h, t->panel, t->warn);
+        text_draw_center(px, py + osd_px(a, 12), w,
                          "Playback interrupted", 1, t->warn);
-        text_draw_center((PORT_SCREEN_W - w) / 2, 110, w, why, 1, t->text_dim);
-        text_draw_center((PORT_SCREEN_W - w) / 2, 126, w,
+        text_draw_center(px, py + osd_px(a, 30), w, why, 1, t->text_dim);
+        text_draw_center(px, py + osd_px(a, 46), w,
                          "Press X to resume", 1, t->text);
     }
 
