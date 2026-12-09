@@ -35,7 +35,7 @@ static int home_lib_sec_h(const App *a)
 static int home_rail_sec_h(const App *a)
 {
     return home_pad_top(a) + text_line_height(1) + home_label_gap(a) +
-           ui_metrics()->card_h + 2 + 2 * text_wrap_line_height(1) +
+           ui_metrics()->card_h + 2 + 3 * text_wrap_line_height(1) +
            home_pad_bottom(a);
 }
 static int home_chip_w(const App *a)
@@ -194,24 +194,20 @@ static void home_rail_title(const Theme *t, const Item *it, int x, int y,
 {
     const char *parent = NULL;
     uint16_t primary = focused ? t->accent : t->text;
-    int num, den;
 
     if ((it->type == PF_ITEM_EPISODE || it->type == PF_ITEM_SEASON) &&
         it->series_name[0])
         parent = it->series_name;
 
-    /* Card titles are smaller than the page text, like the official clients.
-     * Borrow the text scale for this draw and restore the UI scale after. */
-    text_get_scale(&num, &den);
-    text_set_scale(num * 3, den * 4);
     if (parent) {
-        text_draw_max(x, y, parent, 1, primary, w);
-        text_draw_max(x, y + text_wrap_line_height(1), it->name, 1,
-                      t->text_dim, w);
+        int used = text_draw_wrapped(x, y, w, 1, primary, parent, 2);
+        int rows = used / text_wrap_line_height(1);
+        if (rows < 3)
+            text_draw_wrapped(x, y + used, w, 1, t->text_dim, it->name,
+                              3 - rows);
     } else {
-        text_draw_wrapped(x, y, w, 1, primary, it->name, 2);
+        text_draw_wrapped(x, y, w, 1, primary, it->name, 3);
     }
-    text_set_scale(num, den);
 }
 
 void page_home_draw(App *a)
