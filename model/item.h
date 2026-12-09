@@ -75,6 +75,7 @@ typedef struct Item {
     long long runtime_ticks;
     long long position_ticks;
     uint32_t  date_created;
+    uint32_t  date_added;       /* DateLastMediaAdded when newer (series) */
     int  year;
     int  season_number;
     int  episode_number;

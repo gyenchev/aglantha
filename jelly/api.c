@@ -413,6 +413,55 @@ static void q_user(ApiCtx *ctx, char *path, size_t cap, const char *suffix)
     pf_conn_path(&ctx->conn, api_path, path, cap);
 }
 
+/* Jellyfin applies Limit before grouping episodes into their parent series, so
+ * one bulk season can fill the whole request and leave a single card.  The
+ * official clients ask for latest per library (ParentId); do the same, then
+ * share the home rail between libraries so one library cannot hide another. */
+static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
+                           int cap, int *count, char *err, size_t errcap)
+{
+    char path[900];
+    PfStr q;
+    PfJson *root;
+    *count = 0;
+    pf_conn_path(&ctx->conn,
+                 "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview,"
+                 "DateCreated,DateLastMediaAdded"
+                 "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    if (parent_id && parent_id[0]) query_add(&q, "ParentId", parent_id);
+    query_add_int(&q, "Limit", PF_HOME_ITEMS);
+    root = query_done(&q, err, errcap) == PF_OK
+               ? api_get_json(ctx, path, 1, err, errcap) : NULL;
+    if (!root) return 0;
+    jelly_parse_items(root, dst, cap, count, NULL);
+    return 1;
+}
+
+/* Merge one library's latest items into the rail, newest added first.  A
+ * series reports the newest episode through DateLastMediaAdded, while movies,
+ * seasons and episodes use DateCreated, so Item.date_added already carries the
+ * date the server sorted by. */
+static void home_latest_merge(Item *dst, int *count, const Item *src, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        const Item *it = &src[i];
+        int got = *count;
+        int pos = got;
+        if (got >= PF_HOME_ITEMS && it->date_added <= dst[got - 1].date_added)
+            continue;
+        while (pos > 0 && dst[pos - 1].date_added < it->date_added) pos--;
+        if (pos >= PF_HOME_ITEMS) continue;
+        if (got < PF_HOME_ITEMS) got++;
+        memmove(&dst[pos + 1], &dst[pos],
+                (size_t)(got - 1 - pos) * sizeof(Item));
+        dst[pos] = *it;
+        *count = got;
+    }
+}
+
 PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t errcap)
 {
     char path[900];
@@ -466,19 +515,25 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
         } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
     }
     if (flags & API_HOME_LATEST) {
-        PfStr q;
-        pf_conn_path(&ctx->conn,
-                     "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
-                     "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
-        query_begin(&q, path, sizeof(path));
-        query_add(&q, "UserId", ctx->session.user_id);
-        query_add_int(&q, "Limit", PF_HOME_ITEMS);
-        root = query_done(&q, err, errcap) == PF_OK
-                   ? api_get_json(ctx, path, 1, err, errcap) : NULL;
-        if (root) {
-            jelly_parse_items(root, out->latest, PF_HOME_ITEMS, &out->latest_count, NULL);
+        /* Only the API lane runs home jobs, so one scratch copy is safe. */
+        static Item scratch[PF_HOME_ITEMS];
+        int nlib = out->library_count;
+        int i;
+        out->latest_count = 0;
+        for (i = 0; i < (nlib > 0 ? nlib : 1); i++) {
+            char latest_err[API_ERR_MAX] = "";
+            int n = 0;
+            const char *parent = nlib > 0 ? out->libraries[i].id : NULL;
+            if (!home_latest_one(ctx, parent, scratch, PF_HOME_ITEMS, &n,
+                                 latest_err, sizeof(latest_err))) {
+                fail++;
+                if (!first_err[0])
+                    pf_strlcpy(first_err, latest_err, sizeof(first_err));
+                continue;
+            }
             ok++;
-        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+            home_latest_merge(out->latest, &out->latest_count, scratch, n);
+        }
     }
     if (ok == 0 && fail > 0) {
         pf_strlcpy(err, first_err, errcap);

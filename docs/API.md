@@ -25,10 +25,15 @@ returns to the connect screen.
 | GET | `/UserItems/Resume?userId=…&Limit=16&MediaTypes=Video&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary&EnableTotalRecordCount=false` |
 | GET | `/Shows/NextUp?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary&EnableTotalRecordCount=false` |
 | GET | `/Items/Latest?UserId=…&Limit=16&Fields=PrimaryImageAspectRatio,Overview&ImageTypeLimit=1&EnableImageTypes=Primary` |
+| GET | `/Items/Latest?UserId=…&ParentId={libraryId}&Limit=16&…` (once per library) |
 
-`/Items/Latest` returns a bare array. Live TV, photos and recordings libraries
-are filtered out in the client. Music, books and podcast libraries are browsed
-(see `docs/MUSIC.md`).
+`/Items/Latest` returns a bare array. Jellyfin applies `Limit` before grouping
+episodes into their parent series, so one bulk season can fill a global request
+and leave a single card. The client follows the official clients and asks per
+library (`ParentId`), then merges the libraries into one rail ordered by when
+an item was added: `DateLastMediaAdded` when it is newer (series), otherwise
+`DateCreated`. Live TV, photos and recordings libraries are filtered out in the
+client. Music, books and podcast libraries are browsed (see `docs/MUSIC.md`).
 
 ## Library / seasons / episodes
 

@@ -116,6 +116,7 @@ ITEMS = {
     "s1": {"Name": "Northern Lights", "Type": "Series",
            "ProductionYear": 2022, "CommunityRating": 8.1, "OfficialRating": "TV-14",
            "DateCreated": "2024-09-01T10:00:00.0000000Z",
+           "DateLastMediaAdded": "2024-09-20T10:00:00.0000000Z",
            "Overview": "A meteorologist returns to her home island and finds the aurora hiding more than light.",
            "ImageTags": {"Primary": "tag-s1"},
            "BackdropImageTags": ["bd-s1"], "ParentId": "lib-shows"},
@@ -703,7 +704,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(query_result([item_json("e2")]))
             return
         if path == "/Items/Latest":
-            self.send_json([item_json(x) for x in ("m2", "e1", "e2", "s1")])
+            parent = qs.get("ParentId", [""])[0]
+            by_parent = {
+                "lib-movies": ("m2",),
+                "lib-shows": ("s1", "e2", "e1"),
+                "lib-music": ("al1",),
+            }
+            ids = by_parent.get(parent, ("m2", "e1", "e2", "s1"))
+            self.send_json([item_json(x) for x in ids])
             return
         if path == f"/Users/{uid}/Items":
             parent = qs.get("ParentId", [""])[0]

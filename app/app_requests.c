@@ -8,7 +8,7 @@
 static unsigned home_flags(const Settings *c)
 {
     unsigned f = 0;
-    if (c->home_libraries) f |= API_HOME_LIBS;
+    if (c->home_libraries || c->home_latest) f |= API_HOME_LIBS;
     if (c->home_resume) f |= API_HOME_RESUME;
     if (c->home_nextup) f |= API_HOME_NEXTUP;
     if (c->home_latest) f |= API_HOME_LATEST;
