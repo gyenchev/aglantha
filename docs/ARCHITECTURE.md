@@ -192,6 +192,9 @@ notches, the −30/−10/play/+10/+30 buttons, and Subtitles and Video buttons.
 While the film plays the deck hides after four seconds of inactivity; pause,
 seeking and an open panel keep it visible. L/R always seek 30 seconds;
 Left/Right seek 10 seconds when the deck is down and move focus when it is up.
+The deck, panels, skip chip, autoplay card and volume overlay shrink with the
+UI size; the battery, link-lost badge and small control glyphs keep their pixel
+size so they stay legible over the picture.
 
 Above the deck the player draws the active trickplay seek preview, a Skip
 Intro/Credits chip while a media segment is on screen, and the autoplay
