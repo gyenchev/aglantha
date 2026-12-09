@@ -187,6 +187,33 @@ static void home_net_wait(App *a, const Theme *t, int y, int h)
     ui_footer2(t, UI_BTN_CROSS " Wi-Fi", UI_BTN_SQUARE " Retry");
 }
 
+/* A series card carries the series name; for an episode or season the official
+ * clients put the series title above the episode/season title. */
+static void home_rail_title(const Theme *t, const Item *it, int x, int y,
+                            int w, int focused)
+{
+    const char *parent = NULL;
+    uint16_t primary = focused ? t->accent : t->text;
+    int num, den;
+
+    if ((it->type == PF_ITEM_EPISODE || it->type == PF_ITEM_SEASON) &&
+        it->series_name[0])
+        parent = it->series_name;
+
+    /* Card titles are smaller than the page text, like the official clients.
+     * Borrow the text scale for this draw and restore the UI scale after. */
+    text_get_scale(&num, &den);
+    text_set_scale(num * 3, den * 4);
+    if (parent) {
+        text_draw_max(x, y, parent, 1, primary, w);
+        text_draw_max(x, y + text_wrap_line_height(1), it->name, 1,
+                      t->text_dim, w);
+    } else {
+        text_draw_wrapped(x, y, w, 1, primary, it->name, 2);
+    }
+    text_set_scale(num, den);
+}
+
 void page_home_draw(App *a)
 {
     const Theme *t = app_theme(a);
@@ -330,9 +357,8 @@ void page_home_draw(App *a)
                 ui_poster(t, slot, cx, cy, cw, ch, it->name,
                           focused && j == p->focus, it->played, it->favorite,
                           it->position_ticks > 0 ? item_progress_pct(it) : 0);
-                text_draw_wrapped(cx, cy + ch + 2, cw, 1,
-                                  focused && j == p->focus ? t->accent : t->text_dim,
-                                  it->name, 2);
+                home_rail_title(t, it, cx, cy + ch + 2, cw,
+                                focused && j == p->focus);
                 if (it->type == PF_ITEM_EPISODE && it->episode_number > 0) {
                     char ep[24];
                     snprintf(ep, sizeof(ep), "S%d E%d", it->season_number,
