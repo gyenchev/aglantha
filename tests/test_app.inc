@@ -793,7 +793,7 @@ static void test_app(void)
     CHECK_INT(app.home.library_count, 3);
     CHECK_INT(app.home.resume_count, 2);
     CHECK_INT(app.home.nextup_count, 1);
-    CHECK_INT(app.home.latest_count, 4);
+    CHECK_INT(app.home.latest_count, 5);
     CHECK(strlen(app.cfg.token) > 0);
 
     /* A dead link is a reconnect screen, not a Jellyfin failure: the failed

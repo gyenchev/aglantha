@@ -703,7 +703,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(query_result([item_json("e2")]))
             return
         if path == "/Items/Latest":
-            self.send_json([item_json(x) for x in ("m2", "e1", "e2", "s1")])
+            parent = qs.get("ParentId", [""])[0]
+            by_parent = {
+                "lib-movies": ("m2",),
+                "lib-shows": ("s1", "e2", "e1"),
+                "lib-music": ("al1",),
+            }
+            ids = by_parent.get(parent, ("m2", "e1", "e2", "s1"))
+            self.send_json([item_json(x) for x in ids])
             return
         if path == f"/Users/{uid}/Items":
             parent = qs.get("ParentId", [""])[0]

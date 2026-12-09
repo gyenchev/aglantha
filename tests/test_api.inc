@@ -246,7 +246,9 @@ static void test_api(void)
     CHECK_INT(home.library_count, 3);
     CHECK_INT(home.resume_count, 2);
     CHECK_INT(home.nextup_count, 1);
-    CHECK_INT(home.latest_count, 4);
+    CHECK_INT(home.latest_count, 5);
+    CHECK_INT(home.latest[0].type, PF_ITEM_MOVIE);
+    CHECK_INT(home.latest[1].type, PF_ITEM_SERIES);
     CHECK_STR(home.libraries[0].name, "Movies");
     CHECK_INT(home.libraries[0].collection, PF_COLL_MOVIES);
     CHECK_INT(home.resume[0].position_ticks > 0, 1);

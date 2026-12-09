@@ -413,6 +413,31 @@ static void q_user(ApiCtx *ctx, char *path, size_t cap, const char *suffix)
     pf_conn_path(&ctx->conn, api_path, path, cap);
 }
 
+/* Jellyfin applies Limit before grouping episodes into their parent series, so
+ * one bulk season can fill the whole request and leave a single card.  The
+ * official clients ask for latest per library (ParentId); do the same, then
+ * share the home rail between libraries so one library cannot hide another. */
+static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
+                           int cap, int *count, char *err, size_t errcap)
+{
+    char path[900];
+    PfStr q;
+    PfJson *root;
+    *count = 0;
+    pf_conn_path(&ctx->conn,
+                 "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
+                 "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
+    query_begin(&q, path, sizeof(path));
+    query_add(&q, "UserId", ctx->session.user_id);
+    if (parent_id && parent_id[0]) query_add(&q, "ParentId", parent_id);
+    query_add_int(&q, "Limit", PF_HOME_ITEMS);
+    root = query_done(&q, err, errcap) == PF_OK
+               ? api_get_json(ctx, path, 1, err, errcap) : NULL;
+    if (!root) return 0;
+    jelly_parse_items(root, dst, cap, count, NULL);
+    return 1;
+}
+
 PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t errcap)
 {
     char path[900];
@@ -466,19 +491,39 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
         } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
     }
     if (flags & API_HOME_LATEST) {
-        PfStr q;
-        pf_conn_path(&ctx->conn,
-                     "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
-                     "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
-        query_begin(&q, path, sizeof(path));
-        query_add(&q, "UserId", ctx->session.user_id);
-        query_add_int(&q, "Limit", PF_HOME_ITEMS);
-        root = query_done(&q, err, errcap) == PF_OK
-                   ? api_get_json(ctx, path, 1, err, errcap) : NULL;
-        if (root) {
-            jelly_parse_items(root, out->latest, PF_HOME_ITEMS, &out->latest_count, NULL);
-            ok++;
-        } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
+        int nlib = out->library_count;
+        int got = 0;
+        if (nlib > 0) {
+            int i;
+            for (i = 0; i < nlib && got < PF_HOME_ITEMS; i++) {
+                char latest_err[API_ERR_MAX] = "";
+                int quota = (PF_HOME_ITEMS - got) / (nlib - i);
+                int n = 0;
+                if (quota < 1) quota = 1;
+                if (home_latest_one(ctx, out->libraries[i].id,
+                                    out->latest + got, quota, &n,
+                                    latest_err, sizeof(latest_err))) {
+                    got += n;
+                    ok++;
+                } else {
+                    fail++;
+                    if (!first_err[0])
+                        pf_strlcpy(first_err, latest_err, sizeof(first_err));
+                }
+            }
+            out->latest_count = got;
+        } else {
+            char latest_err[API_ERR_MAX] = "";
+            if (home_latest_one(ctx, NULL, out->latest, PF_HOME_ITEMS,
+                                &out->latest_count, latest_err,
+                                sizeof(latest_err))) {
+                ok++;
+            } else {
+                fail++;
+                if (!first_err[0])
+                    pf_strlcpy(first_err, latest_err, sizeof(first_err));
+            }
+        }
     }
     if (ok == 0 && fail > 0) {
         pf_strlcpy(err, first_err, errcap);
