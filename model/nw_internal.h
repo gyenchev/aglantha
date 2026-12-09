@@ -351,6 +351,9 @@ void nw_job_image(NetWorker *w, NetJob *j);
 void nw_job_preload(NetWorker *w, NetJob *j);
 void nw_job_browse(NetWorker *w);
 void nw_preload_finish(NetWorker *w);
+void nw_preload_cursor_save(int next, int total);
+int  nw_preload_cursor_load(int *next, int *total);
+void nw_preload_cursor_clear(void);
 /* nw_queue.c */
 void nw_requeue_preload(NetWorker *w);
 

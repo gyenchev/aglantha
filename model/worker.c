@@ -109,6 +109,14 @@ void nw_cache_clear(NetWorker *w)
     port_mutex_lock(w->cache_lock);
     poster_cache_clear(w->cache);
     port_mutex_unlock(w->cache_lock);
+    nw_preload_cursor_clear();
+    nw_lock(w);
+    if (!w->preload_active) {
+        w->preload_done = 0;
+        w->preload_total = 0;
+        w->preload_start = 0;
+    }
+    nw_unlock(w);
 }
 
 int nw_cache_dirty(NetWorker *w)

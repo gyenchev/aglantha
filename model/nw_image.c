@@ -260,9 +260,56 @@ void nw_job_image(NetWorker *w, NetJob *j)
 
 static ListData preload_page;   /* API lane only */
 
+/* Preload progress is saved at page boundaries in cache/preload.txt so a
+ * stopped run can continue instead of starting the walk again. */
+static int preload_cursor_path(char *path, size_t cap)
+{
+    return nw_path_join_checked(path, cap, port_cache_dir(), "preload.txt");
+}
+
+void nw_preload_cursor_save(int next, int total)
+{
+    char path[340];
+    char text[64];
+    int n;
+    if (!preload_cursor_path(path, sizeof(path))) return;
+    if (next <= 0) {
+        port_fs_remove(path);
+        return;
+    }
+    n = snprintf(text, sizeof(text), "%d %d\n", next, total);
+    if (n > 0 && (size_t)n < sizeof(text))
+        port_fs_write_file_atomic(path, text, (size_t)n);
+}
+
+int nw_preload_cursor_load(int *next, int *total)
+{
+    char path[340];
+    char text[64];
+    size_t len = 0;
+    int n = 0, t = 0;
+    if (next) *next = 0;
+    if (total) *total = 0;
+    if (!preload_cursor_path(path, sizeof(path))) return 0;
+    if (port_fs_read_file(path, text, sizeof(text) - 1, &len) != PF_OK)
+        return 0;
+    text[len] = 0;
+    if (sscanf(text, "%d %d", &n, &t) != 2) return 0;
+    if (n <= 0 || t < 0 || (t > 0 && n >= t)) return 0;
+    if (next) *next = n;
+    if (total) *total = t;
+    return 1;
+}
+
+void nw_preload_cursor_clear(void)
+{
+    char path[340];
+    if (preload_cursor_path(path, sizeof(path))) port_fs_remove(path);
+}
+
 void nw_preload_finish(NetWorker *w)
 {
-    int was_active, pending;
+    int was_active, pending, clear_cursor = 0;
     if (!w) return;
     if (nw_cache_dirty(w)) {
         nw_cache_flush(w);
@@ -273,7 +320,9 @@ void nw_preload_finish(NetWorker *w)
     w->preload_active = 0;
     w->preload_page_valid = 0;
     w->preload_index = 0;
-    w->preload_start = 0;
+    /* Keep the last completed page in the cursor; a new run resumes there. */
+    if (w->preload_total > 0 && w->preload_done >= w->preload_total)
+        clear_cursor = 1;
     /* Dispatched image jobs still hold these pointers; the last completion
      * frees them once it is safe. */
     pending = w->preload_pending;
@@ -284,6 +333,7 @@ void nw_preload_finish(NetWorker *w)
         w->pre_imgbuf = NULL;
     }
     nw_unlock(w);
+    if (clear_cursor) nw_preload_cursor_clear();
     if (was_active)
         pf_logf("preload: stopped at %d/%d", w->preload_done,
                 w->preload_total);
@@ -297,6 +347,23 @@ void nw_job_preload(NetWorker *w, NetJob *j)
     if (pf_atomic_load(&w->preload_abort) || !w->cache) {
         nw_preload_finish(w);
         return;
+    }
+    if (w->preload_start == 0 && w->preload_done == 0 &&
+        !w->preload_page_valid) {
+        int next = 0, total = 0;
+        if (nw_preload_cursor_load(&next, &total)) {
+            int entries = 0;
+            nw_cache_stats(w, &entries, NULL, NULL, NULL, NULL);
+            if (entries <= 0) {
+                /* The pack was rebuilt or cleared; the cursor is stale. */
+                nw_preload_cursor_clear();
+            } else {
+                w->preload_start = next;
+                w->preload_done = next;
+                w->preload_total = total;
+                pf_logf("preload: resuming at %d/%d", next, total);
+            }
+        }
     }
     nw_lock(w);
     if (!w->preload_active || !preload_buffers_alloc(w)) {
@@ -330,15 +397,20 @@ void nw_job_preload(NetWorker *w, NetJob *j)
             }
         }
         if (w->preload_index >= preload_page.count) {
-            w->preload_start += preload_page.count;
+            int next = w->preload_start + preload_page.count;
+            w->preload_start = next;
             w->preload_page_valid = 0;
+            if (w->preload_total > 0 && next >= w->preload_total)
+                nw_preload_cursor_clear();
+            else
+                nw_preload_cursor_save(next, w->preload_total);
             nw_lock(w);
             pending = w->preload_pending;
             nw_unlock(w);
             /* The images from this page still own the scratch; the last one
              * to land requeues the list job. */
             if (pending > 0) return;
-            if (w->preload_total > 0 && w->preload_start >= w->preload_total) {
+            if (w->preload_total > 0 && next >= w->preload_total) {
                 nw_preload_finish(w);
                 return;
             }
