@@ -30,10 +30,10 @@ returns to the connect screen.
 `/Items/Latest` returns a bare array. Jellyfin applies `Limit` before grouping
 episodes into their parent series, so one bulk season can fill a global request
 and leave a single card. The client follows the official clients and asks per
-library (`ParentId`), then shares the home rail between libraries so one
-library cannot hide another. Live TV, photos and recordings libraries are
-filtered out in the client. Music, books and podcast libraries are browsed (see
-`docs/MUSIC.md`).
+library (`ParentId`), then merges the libraries into one rail ordered by when
+an item was added: `DateLastMediaAdded` when it is newer (series), otherwise
+`DateCreated`. Live TV, photos and recordings libraries are filtered out in the
+client. Music, books and podcast libraries are browsed (see `docs/MUSIC.md`).
 
 ## Library / seasons / episodes
 

@@ -82,7 +82,14 @@ void jelly_parse_item(const PfJson *node, Item *out)
     out->season_number = (int)pf_json_int(pf_json_get(node, "ParentIndexNumber"), -1);
     out->episode_number = (int)pf_json_int(pf_json_get(node, "IndexNumber"), 0);
     out->community_rating = (int)(pf_json_double(pf_json_get(node, "CommunityRating"), 0.0) * 100.0);
-    out->date_created = jelly_iso_to_unix(pf_json_str(pf_json_get(node, "DateCreated"), ""));
+    {
+        uint32_t created = jelly_iso_to_unix(
+            pf_json_str(pf_json_get(node, "DateCreated"), ""));
+        uint32_t added = jelly_iso_to_unix(
+            pf_json_str(pf_json_get(node, "DateLastMediaAdded"), ""));
+        out->date_created = created;
+        out->date_added = added > created ? added : created;
+    }
     out->type = (uint8_t)item_type_from_wire(pf_json_str(pf_json_get(node, "Type"), ""));
     out->collection = (uint8_t)item_collection_from_wire(pf_json_str(
         pf_json_get(node, "CollectionType"), ""));

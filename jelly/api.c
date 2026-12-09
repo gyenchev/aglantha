@@ -425,7 +425,8 @@ static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
     PfJson *root;
     *count = 0;
     pf_conn_path(&ctx->conn,
-                 "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview"
+                 "/Items/Latest?Fields=PrimaryImageAspectRatio,Overview,"
+                 "DateCreated,DateLastMediaAdded"
                  "&ImageTypeLimit=1&EnableImageTypes=Primary", path, sizeof(path));
     query_begin(&q, path, sizeof(path));
     query_add(&q, "UserId", ctx->session.user_id);
@@ -436,6 +437,29 @@ static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
     if (!root) return 0;
     jelly_parse_items(root, dst, cap, count, NULL);
     return 1;
+}
+
+/* Merge one library's latest items into the rail, newest added first.  A
+ * series reports the newest episode through DateLastMediaAdded, while movies,
+ * seasons and episodes use DateCreated, so Item.date_added already carries the
+ * date the server sorted by. */
+static void home_latest_merge(Item *dst, int *count, const Item *src, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        const Item *it = &src[i];
+        int got = *count;
+        int pos = got;
+        if (got >= PF_HOME_ITEMS && it->date_added <= dst[got - 1].date_added)
+            continue;
+        while (pos > 0 && dst[pos - 1].date_added < it->date_added) pos--;
+        if (pos >= PF_HOME_ITEMS) continue;
+        if (got < PF_HOME_ITEMS) got++;
+        memmove(&dst[pos + 1], &dst[pos],
+                (size_t)(got - 1 - pos) * sizeof(Item));
+        dst[pos] = *it;
+        *count = got;
+    }
 }
 
 PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t errcap)
@@ -491,38 +515,24 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
         } else { fail++; if (!first_err[0]) pf_strlcpy(first_err, err, sizeof(first_err)); }
     }
     if (flags & API_HOME_LATEST) {
+        /* Only the API lane runs home jobs, so one scratch copy is safe. */
+        static Item scratch[PF_HOME_ITEMS];
         int nlib = out->library_count;
-        int got = 0;
-        if (nlib > 0) {
-            int i;
-            for (i = 0; i < nlib && got < PF_HOME_ITEMS; i++) {
-                char latest_err[API_ERR_MAX] = "";
-                int quota = (PF_HOME_ITEMS - got) / (nlib - i);
-                int n = 0;
-                if (quota < 1) quota = 1;
-                if (home_latest_one(ctx, out->libraries[i].id,
-                                    out->latest + got, quota, &n,
-                                    latest_err, sizeof(latest_err))) {
-                    got += n;
-                    ok++;
-                } else {
-                    fail++;
-                    if (!first_err[0])
-                        pf_strlcpy(first_err, latest_err, sizeof(first_err));
-                }
-            }
-            out->latest_count = got;
-        } else {
+        int i;
+        out->latest_count = 0;
+        for (i = 0; i < (nlib > 0 ? nlib : 1); i++) {
             char latest_err[API_ERR_MAX] = "";
-            if (home_latest_one(ctx, NULL, out->latest, PF_HOME_ITEMS,
-                                &out->latest_count, latest_err,
-                                sizeof(latest_err))) {
-                ok++;
-            } else {
+            int n = 0;
+            const char *parent = nlib > 0 ? out->libraries[i].id : NULL;
+            if (!home_latest_one(ctx, parent, scratch, PF_HOME_ITEMS, &n,
+                                 latest_err, sizeof(latest_err))) {
                 fail++;
                 if (!first_err[0])
                     pf_strlcpy(first_err, latest_err, sizeof(first_err));
+                continue;
             }
+            ok++;
+            home_latest_merge(out->latest, &out->latest_count, scratch, n);
         }
     }
     if (ok == 0 && fail > 0) {

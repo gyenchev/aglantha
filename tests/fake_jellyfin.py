@@ -116,6 +116,7 @@ ITEMS = {
     "s1": {"Name": "Northern Lights", "Type": "Series",
            "ProductionYear": 2022, "CommunityRating": 8.1, "OfficialRating": "TV-14",
            "DateCreated": "2024-09-01T10:00:00.0000000Z",
+           "DateLastMediaAdded": "2024-09-20T10:00:00.0000000Z",
            "Overview": "A meteorologist returns to her home island and finds the aurora hiding more than light.",
            "ImageTags": {"Primary": "tag-s1"},
            "BackdropImageTags": ["bd-s1"], "ParentId": "lib-shows"},
