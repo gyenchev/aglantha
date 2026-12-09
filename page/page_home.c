@@ -194,10 +194,16 @@ static void home_rail_title(const Theme *t, const Item *it, int x, int y,
 {
     const char *parent = NULL;
     uint16_t primary = focused ? t->accent : t->text;
+    int num, den;
 
     if ((it->type == PF_ITEM_EPISODE || it->type == PF_ITEM_SEASON) &&
         it->series_name[0])
         parent = it->series_name;
+
+    /* Card titles are smaller than the page text, like the official clients.
+     * Borrow the text scale for this draw and restore the UI scale after. */
+    text_get_scale(&num, &den);
+    text_set_scale(num * 3, den * 4);
     if (parent) {
         text_draw_max(x, y, parent, 1, primary, w);
         text_draw_max(x, y + text_wrap_line_height(1), it->name, 1,
@@ -205,6 +211,7 @@ static void home_rail_title(const Theme *t, const Item *it, int x, int y,
     } else {
         text_draw_wrapped(x, y, w, 1, primary, it->name, 2);
     }
+    text_set_scale(num, den);
 }
 
 void page_home_draw(App *a)
