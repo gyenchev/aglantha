@@ -106,6 +106,7 @@ static TestCase g_tests[] = {
     { "music", test_music_api },
     { "profile", test_profile },
     { "cache", test_cache },
+    { "preloadcursor", test_preload_cursor },
     { "streamfeed", test_stream_feed_reservation },
     { "worker", test_worker },
     { "library", test_library_nav },

@@ -172,7 +172,9 @@ cannot turn the screen off while audio continues.
 
 Useful defaults: 1000 kbps video, 32 MB poster cache, 512 MB SD cache, subtitles
 rendered by the server. The bandwidth test suggests a bitrate for your link.
-Preload posters fills the cache in the background; Clear cache removes it.
+Preload posters fills the cache in the background and resumes at the last
+completed page if it is stopped. Clear cache removes the cache and the resume
+point.
 
 ## Files on the card
 
@@ -187,6 +189,7 @@ wireguard.conf                optional WireGuard configuration
 vpn.ts                        last WireGuard handshake timestamp
 aglantha.log                  recent run history (64 KB cap, optional)
 cache/posters.pak             poster/backdrop cache (4–512 MB)
+cache/preload.txt             poster preload resume point
 cache/playback.pak            SD read-ahead and seek cache
 ```
 

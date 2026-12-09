@@ -1388,6 +1388,28 @@ static void test_profile(void)
     }
 }
 
+void nw_preload_cursor_save(int next, int total);
+int  nw_preload_cursor_load(int *next, int *total);
+void nw_preload_cursor_clear(void);
+
+static void test_preload_cursor(void)
+{
+    int next = -1, total = -1;
+    nw_preload_cursor_clear();
+    CHECK_INT(nw_preload_cursor_load(&next, &total), 0);
+    nw_preload_cursor_save(384, 4410);
+    CHECK_INT(nw_preload_cursor_load(&next, &total), 1);
+    CHECK_INT(next, 384);
+    CHECK_INT(total, 4410);
+    /* A completed run has no resume point. */
+    nw_preload_cursor_save(4410, 4410);
+    CHECK_INT(nw_preload_cursor_load(&next, &total), 0);
+    nw_preload_cursor_save(0, 4410);
+    CHECK_INT(nw_preload_cursor_load(&next, &total), 0);
+    nw_preload_cursor_clear();
+    CHECK_INT(nw_preload_cursor_load(&next, &total), 0);
+}
+
 static void test_cache(void)
 {
     const char *path = test_path("cache-test.pak");
