@@ -82,7 +82,7 @@ static void osd_transport_icon(int sel, int cx, int cy, int paused,
     case PF_OSD_REW30:
     case PF_OSD_FWD30:
         for (i = 0; i < 2; i++)
-            osd_triangle(cx - 10 + i * 10, cy - h / 2, 8, h,
+            osd_triangle(cx - 9 + i * 10, cy - h / 2, 8, h,
                          sel == PF_OSD_REW30 ? -1 : 1, color);
         break;
     case PF_OSD_REW10:
@@ -92,7 +92,7 @@ static void osd_transport_icon(int sel, int cx, int cy, int paused,
         break;
     default:
         if (paused) {
-            osd_triangle(cx - 4, cy - h / 2, 10, h, 1, color);
+            osd_triangle(cx - 5, cy - h / 2, 10, h, 1, color);
         } else {
             port_rect(cx - 7, cy - h / 2, 5, h, color);
             port_rect(cx + 2, cy - h / 2, 5, h, color);
@@ -388,7 +388,7 @@ static void draw_deck(App *a, const Theme *t)
     int i, time_x, title_max, battery_x;
     int rail_y = OSD_Y(a) + osd_px(a, 4) + text_line_height(1) +
                  osd_px(a, 2);
-    int by = rail_y + 4 + osd_px(a, 2);
+    int by = rail_y + 7;
     int bh = osd_px(a, 30);
     int bw = osd_px(a, 36);
     int gap = osd_px(a, 6);
@@ -432,12 +432,15 @@ static void draw_deck(App *a, const Theme *t)
             ui_round_rect(bx, by, bw, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_transport_icon(i, bx + bw / 2, by + osd_px(a, 14),
+        osd_transport_icon(i, bx + bw / 2, by + bh / 2,
                            a->video_paused, on ? t->text : t->text_dim);
     }
 
-    port_rect(divider_x, OSD_Y(a) + osd_px(a, 32), 1, osd_px(a, 22),
-              ui_mix(t->panel, t->text_faint, 1, 3));
+    {
+        int div_h = osd_px(a, 22);
+        port_rect(divider_x, by + (bh - div_h) / 2, 1, div_h,
+                  ui_mix(t->panel, t->text_faint, 1, 3));
+    }
 
     {
         const int icon_w = 16;
@@ -445,7 +448,7 @@ static void draw_deck(App *a, const Theme *t)
         int w = subs_w;
         int bx = subs_x;
         int uw = osd_px(a, 92);
-        int ty = by + osd_px(a, 11);
+        int ty = by + (bh - text_line_height(1)) / 2 + text_top_leading(1);
         int gap = osd_px(a, 6);
         int content_w = icon_w + gap + text_width(caption, 1);
         int content_x = bx + osd_px(a, 10);
@@ -460,7 +463,7 @@ static void draw_deck(App *a, const Theme *t)
             ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_subs_icon(content_x, by + osd_px(a, 9),
+        osd_subs_icon(content_x, by + (bh - 12) / 2,
                       on ? t->text : t->text_dim);
         text_draw(content_x + icon_w + gap, ty, caption, 1,
                   on ? t->text : t->text_dim);
@@ -474,7 +477,7 @@ static void draw_deck(App *a, const Theme *t)
         int w = osd_px(a, 96);
         int bx = video_x;
         int uw = osd_px(a, 84);
-        int ty = by + osd_px(a, 11);
+        int ty = by + (bh - text_line_height(1)) / 2 + text_top_leading(1);
         int gap = osd_px(a, 6);
         int content_w = icon_w + gap + text_width(caption, 1);
         int content_x = bx + osd_px(a, 10);
@@ -489,7 +492,7 @@ static void draw_deck(App *a, const Theme *t)
             ui_round_rect(bx, by, w, bh, 3,
                           ui_mix(t->panel, t->panel_hi, 1, 2));
         }
-        osd_video_icon(content_x, by + osd_px(a, 9),
+        osd_video_icon(content_x, by + (bh - 15) / 2,
                        on ? t->text : t->text_dim);
         text_draw(content_x + icon_w + gap, ty, caption, 1,
                   on ? t->text : t->text_dim);
@@ -734,7 +737,8 @@ static void panel_line(const App *a, const Theme *t, int x, int y, int w,
                        const char *label, const char *value,
                        uint16_t value_color, int focused)
 {
-    int ty = y + osd_px(a, 4);
+    int off = (PANEL_ROW_H(a) - text_line_height(1)) / 2;
+    int ty = y + (off > 0 ? off : 0);
     text_draw_max(x + 14, ty, label, 1,
                   focused ? t->text : t->text_dim, 138);
     text_draw_max(x + 160, ty, value, 1, value_color, w - 202);
@@ -744,9 +748,8 @@ static void info_cell(const App *a, const Theme *t, int x, int y, int w,
                       const char *label, const char *value,
                       uint16_t value_color)
 {
-    int ty = y + osd_px(a, 4);
-    text_draw_max(x, ty, label, 1, t->text_faint, 88);
-    text_draw_max(x + 88, ty, value, 1, value_color, w - 88);
+    text_draw_max(x, y, label, 1, t->text_faint, 88);
+    text_draw_max(x + 88, y, value, 1, value_color, w - 88);
 }
 
 static const char *reason_short(const char *reason)
@@ -922,8 +925,10 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
                                       app_video_position_ticks(a));
     int row_h = PANEL_ROW_H(a);
     int rows_y = y + osd_px(a, 30);
-    int ty_off = osd_px(a, 4);
+    int ty_off = (row_h - text_line_height(1)) / 2;
     int i;
+
+    if (ty_off < 0) ty_off = 0;
 
     if (focus >= total) focus = total - 1;
     if (focus < 0) focus = 0;
@@ -1028,7 +1033,7 @@ static void draw_panel(App *a, const Theme *t)
     int y = (PORT_SCREEN_H - h) / 2;
     int row_h = PANEL_ROW_H(a);
     int rows_y = y + osd_px(a, 30);
-    int ty_off = osd_px(a, 4);
+    int ty_off = (row_h - text_line_height(1)) / 2;
     int count = panel_row_count(a);
     int focus = a->video_panel_focus;
     int i;
