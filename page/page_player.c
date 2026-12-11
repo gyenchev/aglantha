@@ -18,15 +18,21 @@ static int osd_px(const App *a, int v)
     return (v * 4 + 2) / 5;
 }
 
+/* Keep a little air below descenders on the smallest UI size. */
+static int osd_row_h(const App *a)
+{
+    int h = osd_px(a, 20);
+    int min = text_line_height(1) + 2;
+    return h < min ? min : h;
+}
+
 #define OSD_H(a)        osd_px(a, 88)
 #define OSD_Y(a)        (PORT_SCREEN_H - OSD_H(a))
 
 #define PANEL_X     36
-#define PANEL_Y(a)      osd_px(a, 24)
 #define PANEL_W     (PORT_SCREEN_W - 72)
 #define PANEL_H(a)      osd_px(a, 224)
-#define PANEL_ROW_H(a)  osd_px(a, 20)
-#define PANEL_ROWS_Y(a) (PANEL_Y(a) + osd_px(a, 30))
+#define PANEL_ROW_H(a)  osd_row_h(a)
 
 #define OSD_HIDE_MS 4000
 #define BOOST_HINT_MS 2000
@@ -728,23 +734,19 @@ static void panel_line(const App *a, const Theme *t, int x, int y, int w,
                        const char *label, const char *value,
                        uint16_t value_color, int focused)
 {
-    int tx = x + osd_px(a, 14);
-    int vx = x + osd_px(a, 160);
     int ty = y + osd_px(a, 4);
-    text_draw_max(tx, ty, label, 1,
-                  focused ? t->text : t->text_dim, osd_px(a, 138));
-    text_draw_max(vx, ty, value, 1, value_color,
-                  w - osd_px(a, 202));
+    text_draw_max(x + 14, ty, label, 1,
+                  focused ? t->text : t->text_dim, 138);
+    text_draw_max(x + 160, ty, value, 1, value_color, w - 202);
 }
 
 static void info_cell(const App *a, const Theme *t, int x, int y, int w,
                       const char *label, const char *value,
                       uint16_t value_color)
 {
-    int label_w = osd_px(a, 88);
     int ty = y + osd_px(a, 4);
-    text_draw_max(x, ty, label, 1, t->text_faint, label_w);
-    text_draw_max(x + label_w, ty, value, 1, value_color, w - label_w);
+    text_draw_max(x, ty, label, 1, t->text_faint, 88);
+    text_draw_max(x + 88, ty, value, 1, value_color, w - 88);
 }
 
 static const char *reason_short(const char *reason)
@@ -766,15 +768,12 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     long long ahead = 0;
     /* Two columns inside the panel's content margin.  The left column gets
      * the extra width because its values are the longer ones. */
-    int pad = osd_px(a, 14);
-    int label_w = osd_px(a, 88);
-    int gap = osd_px(a, 8);
     int row_h = osd_px(a, 18);
-    int grid_w = w - pad * 2;
-    int right_w = label_w * 2;
-    int left_w = grid_w - gap - right_w;
-    int cx = x + pad + left_w + gap;
-    int rx = x + pad;
+    int grid_w = w - 28;
+    int right_w = 176;
+    int left_w = grid_w - 8 - right_w;
+    int cx = x + 14 + left_w + 8;
+    int rx = x + 14;
     int ry = y;
 
     if (a->buffer_valid && a->buffer_end_ticks > pos)
@@ -922,7 +921,7 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
     int current = pf_chapter_index_at(a->chapters, a->chapter_count,
                                       app_video_position_ticks(a));
     int row_h = PANEL_ROW_H(a);
-    int rows_y = PANEL_ROWS_Y(a);
+    int rows_y = y + osd_px(a, 30);
     int ty_off = osd_px(a, 4);
     int i;
 
@@ -1025,9 +1024,10 @@ static void chapter_input(App *a, PfKey key)
 
 static void draw_panel(App *a, const Theme *t)
 {
-    int x = PANEL_X, y = PANEL_Y(a), w = PANEL_W, h = PANEL_H(a);
+    int x = PANEL_X, w = PANEL_W, h = PANEL_H(a);
+    int y = (PORT_SCREEN_H - h) / 2;
     int row_h = PANEL_ROW_H(a);
-    int rows_y = PANEL_ROWS_Y(a);
+    int rows_y = y + osd_px(a, 30);
     int ty_off = osd_px(a, 4);
     int count = panel_row_count(a);
     int focus = a->video_panel_focus;
