@@ -21,11 +21,11 @@ The existing global toggles still apply: `Home: continue watching` and
 
 Settings → Library has two per-library controls:
 
-- **Visible libraries** (`3 shown >`) opens a submenu with a Shown/Hidden toggle
+- **Visible libraries** (`3/3 >`) opens a submenu with a Shown/Hidden toggle
   for every supported Jellyfin library. These are the defaults and the master
   control: hiding a library removes its chip from the Libraries lane and also
   removes its `Recently added in <Library>` lane.
-- **Home: recently added** (`3 shown >`) opens a submenu listing the visible
+- **Home: recently added** (`3/3 >`) opens a submenu listing the visible
   libraries, each with its own Shown/Hidden toggle. These toggles control only
   the `Recently added in <Library>` lanes: a visible library can stay in the
   Libraries lane while its Recently added lane is hidden. Hiding a library in
