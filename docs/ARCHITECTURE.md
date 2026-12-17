@@ -186,20 +186,24 @@ uses without reloading the detail page.
 
 ## Player OSD
 
-The player owns the screen. Triangle/Start/Select raises a bottom transport
-deck: title, `current / total`, a seek rail with the buffered range and chapter
-notches, the −30/−10/play/+10/+30 buttons, and Subtitles and Video buttons.
-While the film plays the deck hides after four seconds of inactivity; pause,
-seeking and an open panel keep it visible. L/R always seek 30 seconds;
-Left/Right seek 10 seconds when the deck is down and move focus when it is up.
-The deck, panels, skip chip, autoplay card and volume overlay shrink with the
-UI size; the battery, link-lost badge and small control glyphs keep their pixel
-size so they stay legible over the picture.
+The player owns the screen. Triangle/Start/Select opens the PSP-style glass
+control panel over the film: a Subtitles/Video & audio function row, a
+back/play/forward transport row, a selected-action caption and the bottom
+status strip with title, play/pause and chapter pills, `current / total`, the
+buffered seek rail with chapter notches. While playing it hides after four
+seconds of inactivity; pausing, seeking and an open panel keep it visible.
+Left/Right move focus when the control panel is up and seek 10 seconds when it
+is down; L/R always seek 30 seconds. The two outer transport buttons are
+chapter-aware: they jump to the previous/next chapter (`|◀` / `▶|`) when one
+exists in that direction and fall back to −30/+30 seconds otherwise.
+The control panel, status strip, panels, skip chip, volume pill, autoplay card,
+seek preview and finished/interrupted cards use translucent glass chrome. They
+shrink with the UI size; the glass pictograms, battery and link-lost badge keep
+their pixel size so they stay legible over the picture.
 
-Above the deck the player draws the active trickplay seek preview, a Skip
-Intro/Credits chip while a media segment is on screen, and the autoplay
-countdown when an episode finishes. The Video panel adds a Chapters panel with
-Previous/Next and the full chapter list.
+While seeking, the status strip and trickplay preview stay on screen with a
+Seeking pill instead of the control-panel grid. The skip chip shows while a
+Skip Intro/Credits segment is active and the OSD is closed.
 
 Subtitles opens a panel over the running film. Text tracks are fetched as cues
 and switched live; Off and another text track do not reload the stream. Size

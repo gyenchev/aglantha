@@ -7,10 +7,9 @@
 #include "view/text.h"
 #include "port/port.h"
 
-/* The transport deck sits on the bottom edge, so the film keeps the rest of
- * the screen.  Subtitles shift above it while it is visible.  Heights follow
- * the UI size; widths and the small glyph icons keep their size so the
- * controls stay easy to see over the picture. */
+/* The PSP-style control panel overlays the film; the bottom status strip keeps
+ * subtitles clear while the overlay is visible.  Geometry follows the UI size;
+ * the glass pictograms keep their pixel size so they stay legible. */
 static int osd_px(const App *a, int v)
 {
     if (!a || a->cfg.ui_size <= 0) return v;
@@ -60,7 +59,57 @@ enum {
 };
 
 /* ------------------------------------------------------- osd icon helpers */
-/* Filled triangle: dir > 0 points right, dir < 0 points left. */
+static void osd_text_shadow(const Theme *t, int x, int y, const char *s,
+                            uint16_t color)
+{
+    text_draw(x + 1, y + 2, s, 1, t->shadow);
+    text_draw(x, y, s, 1, color);
+}
+
+static void osd_text_shadow_right(const Theme *t, int right, int y,
+                                  const char *s, uint16_t color)
+{
+    osd_text_shadow(t, right - text_width(s, 1), y, s, color);
+}
+
+static void osd_text_shadow_center(const Theme *t, int x, int y, int w,
+                                   const char *s, uint16_t color)
+{
+    osd_text_shadow(t, x + (w - text_width(s, 1)) / 2, y, s, color);
+}
+
+/* Controller glyphs carry their own colour, so they are omitted from the
+ * shadow copy instead of being drawn twice. */
+static void osd_hint_shadow_center(const Theme *t, int y, const char *s,
+                                   uint16_t color)
+{
+    char shadow[160];
+    size_t si = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && si + 4 < sizeof(shadow)) {
+        if (p[0] == 0xEE && p[1] == 0x80 && p[2] >= 0x80 && p[2] <= 0x8B) {
+            shadow[si++] = ' ';
+            shadow[si++] = ' ';
+            shadow[si++] = ' ';
+            p += 3;
+        } else {
+            shadow[si++] = (char)*p++;
+        }
+    }
+    shadow[si] = 0;
+    text_draw(1 + (PORT_SCREEN_W - text_width(s, 1)) / 2,
+              y + 2, shadow, 1, t->shadow);
+    text_draw((PORT_SCREEN_W - text_width(s, 1)) / 2, y, s, 1, color);
+}
+
+static int osd_chapter_target(const App *a, int dir, long long *target)
+{
+    long long pos = app_video_position_ticks(a);
+    return pf_chapter_step(a->chapters, a->chapter_count, pos, dir,
+                           10 * 10000000LL, target) == 0;
+}
+
+/* Filled triangle with the soft drop shadow used by the glass icons. */
 static void osd_triangle(int x, int y, int w, int h, int dir, uint16_t color)
 {
     int i, half = (h + 1) / 2;
@@ -68,58 +117,105 @@ static void osd_triangle(int x, int y, int w, int h, int dir, uint16_t color)
         int t = i < half ? i : h - 1 - i;
         int span = (t + 1) * w / half;
         if (span < 1) span = 1;
-        if (dir > 0) port_rect(x, y + i, span, 1, color);
-        else port_rect(x + w - span, y + i, span, 1, color);
+        if (dir > 0) {
+            port_rect_alpha(x + 1, y + i + 2, span, 1, 0x0000, 125);
+            port_rect(x, y + i, span, 1, color);
+        } else {
+            port_rect_alpha(x + w - span + 1, y + i + 2, span, 1, 0x0000, 125);
+            port_rect(x + w - span, y + i, span, 1, color);
+        }
     }
+}
+
+static void osd_icon_rect(int x, int y, int w, int h, uint16_t color)
+{
+    port_rect_alpha(x + 1, y + 2, w, h, 0x0000, 120);
+    port_rect(x, y, w, h, color);
+}
+
+static void osd_icon_round(int x, int y, int w, int h, int r, uint16_t color)
+{
+    ui_round_alpha(x + 1, y + 2, w, h, r, 0x0000, 120);
+    ui_round_rect(x, y, w, h, r, color);
+}
+
+static void osd_icon_subs(int cx, int cy, uint16_t color)
+{
+    int x = cx - 14, y = cy - 11;
+    ui_ring_alpha(x + 1, y + 2, 28, 21, 5, 2, 0x0000, 125);
+    osd_icon_rect(x + 5, y + 21, 8, 2, color);
+    osd_icon_rect(x + 5, y + 23, 4, 2, color);
+    ui_ring_alpha(x, y, 28, 21, 5, 2, color, 255);
+    port_rect(x + 6, y + 7, 16, 2, color);
+    port_rect(x + 6, y + 12, 10, 2, color);
+    port_rect(x + 18, y + 12, 4, 2, color);
+}
+
+static void osd_icon_video(int cx, int cy, uint16_t color)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        int yy = cy - 8 + i * 8;
+        osd_icon_rect(cx - 14, yy, 28, 2, color);
+        osd_icon_round(cx - 8 + i * 7, yy - 4, 5, 10, 1, color);
+    }
+}
+
+static void osd_icon_ch_prev(int cx, int cy, uint16_t color)
+{
+    osd_icon_round(cx - 9, cy - 11, 3, 22, 1, color);
+    osd_triangle(cx - 4, cy - 11, 12, 22, -1, color);
+}
+
+static void osd_icon_ch_next(int cx, int cy, uint16_t color)
+{
+    osd_triangle(cx - 8, cy - 11, 12, 22, 1, color);
+    osd_icon_round(cx + 6, cy - 11, 3, 22, 1, color);
 }
 
 /* sel: PF_OSD_REW30 .. PF_OSD_FWD30. */
 static void osd_transport_icon(int sel, int cx, int cy, int paused,
-                               uint16_t color)
+                               uint16_t color, int chapter)
 {
-    int h = 14, w = 9, i;
+    int h = 22, i;
     switch (sel) {
     case PF_OSD_REW30:
+        if (chapter) osd_icon_ch_prev(cx, cy, color);
+        else for (i = 0; i < 2; i++)
+            osd_triangle(cx - 13 + i * 14, cy - h / 2, 12, h, -1, color);
+        break;
     case PF_OSD_FWD30:
-        for (i = 0; i < 2; i++)
-            osd_triangle(cx - 9 + i * 10, cy - h / 2, 8, h,
-                         sel == PF_OSD_REW30 ? -1 : 1, color);
+        if (chapter) osd_icon_ch_next(cx, cy, color);
+        else for (i = 0; i < 2; i++)
+            osd_triangle(cx - 13 + i * 14, cy - h / 2, 12, h, 1, color);
         break;
     case PF_OSD_REW10:
+        osd_triangle(cx - 6, cy - h / 2, 13, h, -1, color);
+        break;
     case PF_OSD_FWD10:
-        osd_triangle(cx - 4, cy - h / 2, w, h,
-                     sel == PF_OSD_REW10 ? -1 : 1, color);
+        osd_triangle(cx - 6, cy - h / 2, 13, h, 1, color);
         break;
     default:
         if (paused) {
-            osd_triangle(cx - 5, cy - h / 2, 10, h, 1, color);
+            osd_triangle(cx - 6, cy - h / 2, 14, h, 1, color);
         } else {
-            port_rect(cx - 7, cy - h / 2, 5, h, color);
-            port_rect(cx + 2, cy - h / 2, 5, h, color);
+            osd_icon_round(cx - 10, cy - h / 2, 7, h, 2, color);
+            osd_icon_round(cx + 3, cy - h / 2, 7, h, 2, color);
         }
         break;
     }
 }
 
-static void osd_subs_icon(int x, int y, uint16_t color)
+static void osd_status_icon(int cx, int cy, int h, int paused,
+                            uint16_t color)
 {
-    int i;
-    port_rect(x, y, 16, 1, color);
-    port_rect(x, y + 11, 16, 1, color);
-    port_rect(x, y, 1, 12, color);
-    port_rect(x + 15, y, 1, 12, color);
-    for (i = 0; i < 2; i++) {
-        port_rect(x + 4, y + 4 + i * 3, 8, 1, color);
-    }
-}
-
-/* Three sliders: the video/audio settings button. */
-static void osd_video_icon(int x, int y, uint16_t color)
-{
-    int i;
-    for (i = 0; i < 3; i++) {
-        port_rect(x, y + i * 5 + 2, 16, 1, color);
-        port_rect(x + 4 + i * 4, y + i * 5, 3, 5, color);
+    if (paused) {
+        osd_triangle(cx - h / 4, cy - h / 4, h / 2 + 1, h / 2, 1, color);
+    } else {
+        int bw = h / 6 > 0 ? h / 6 : 2;
+        int bh = h / 2;
+        ui_round_rect(cx - bw - 1, cy - bh / 2, bw, bh, 1, color);
+        ui_round_rect(cx + 1, cy - bh / 2, bw, bh, 1, color);
     }
 }
 
@@ -247,14 +343,23 @@ static void player_title(const App *a, char *buf, size_t cap)
 static void osd_label(const App *a, char *buf, size_t cap)
 {
     int sub;
+    long long target;
     switch (a->video_osd_sel) {
-    case PF_OSD_REW30: snprintf(buf, cap, "Back 30 seconds"); break;
+    case PF_OSD_REW30:
+        snprintf(buf, cap, "%s",
+                 osd_chapter_target(a, -1, &target) ? "Previous chapter"
+                                                    : "Back 30 seconds");
+        break;
     case PF_OSD_REW10: snprintf(buf, cap, "Back 10 seconds"); break;
     case PF_OSD_PLAY:
         snprintf(buf, cap, "%s", a->video_paused ? "Resume" : "Pause");
         break;
     case PF_OSD_FWD10: snprintf(buf, cap, "Forward 10 seconds"); break;
-    case PF_OSD_FWD30: snprintf(buf, cap, "Forward 30 seconds"); break;
+    case PF_OSD_FWD30:
+        snprintf(buf, cap, "%s",
+                 osd_chapter_target(a, 1, &target) ? "Next chapter"
+                                                   : "Forward 30 seconds");
+        break;
     case PF_OSD_SUBS:
         sub = app_player_active_sub(a);
         {
@@ -274,17 +379,17 @@ static void osd_label(const App *a, char *buf, size_t cap)
 
 /* ----------------------------------------------------------- osd drawing */
 
-static void draw_seek_rail(const App *a, const Theme *t, long long pos,
-                           long long total)
+static void draw_seek_rail_at(const App *a, const Theme *t, long long pos,
+                              long long total, int rail_x, int rail_y,
+                              int rail_w)
 {
-    int rail_x = 12, rail_w = PORT_SCREEN_W - 24;
-    int rail_y = OSD_Y(a) + osd_px(a, 4) + text_line_height(1) +
-                 osd_px(a, 2);
     int pct = total > 0 ? (int)(pos * 100 / total) : 0;
-
+    int i;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    port_rect(rail_x, rail_y, rail_w, 4, t->bar_bg);
+    ui_round_alpha(rail_x - 1, rail_y - 1, rail_w + 2, 6, 3, 0x0000, 150);
+    ui_round_alpha(rail_x, rail_y, rail_w, 4, 2,
+                   ui_mix(t->panel, t->bar_bg, 1, 2), 220);
     if (a->buffer_valid && total > 0) {
         long long b0 = a->buffer_start_ticks;
         long long b1 = a->buffer_end_ticks;
@@ -294,28 +399,32 @@ static void draw_seek_rail(const App *a, const Theme *t, long long pos,
             int bx = rail_x + (int)((long long)rail_w * b0 / total);
             int bw = (int)((long long)rail_w * (b1 - b0) / total);
             if (bw < 1) bw = 1;
-            port_rect(bx, rail_y, bw, 4, ui_mix(t->panel_hi, t->text, 2, 5));
+            port_rect(bx, rail_y, bw, 4, ui_mix(t->accent, t->text, 2, 5));
         }
     }
-    if (pct > 0)
-        port_rect(rail_x, rail_y, rail_w * pct / 100, 4, t->accent);
-    /* Chapter boundaries: a notch above and below the rail. */
+    if (pct > 0) {
+        int fw = rail_w * pct / 100;
+        if (fw < 1) fw = 1;
+        ui_round_rect(rail_x, rail_y, fw, 4, 2, t->accent);
+    }
     if (total > 0) {
-        int i;
         for (i = 0; i < a->chapter_count; i++) {
-            long long start = a->chapters[i].start_ticks;
+            long long start_ticks = a->chapters[i].start_ticks;
             int x;
-            if (start <= 0 || start >= total) continue;
-            x = rail_x + (int)((long long)rail_w * start / total);
+            if (start_ticks <= 0 || start_ticks >= total) continue;
+            x = rail_x + (int)((long long)rail_w * start_ticks / total);
             if (x < rail_x + 1 || x >= rail_x + rail_w - 1) continue;
-            port_rect(x, rail_y - 2, 1, 2, t->text_faint);
-            port_rect(x, rail_y + 4, 1, 2, t->text_faint);
+            port_rect_alpha(x, rail_y - 2, 1, 2, t->text, 210);
+            port_rect_alpha(x, rail_y + 4, 1, 2, t->accent, 190);
         }
     }
     {
         int px = rail_x + rail_w * pct / 100;
+        if (px < rail_x + 2) px = rail_x + 2;
         if (px > rail_x + rail_w - 2) px = rail_x + rail_w - 2;
-        port_rect(px - 2, rail_y - 3, 5, 10, t->text);
+        ui_round_alpha(px - 3, rail_y - 1, 8, 8, 4, 0x0000, 70);
+        ui_round_rect(px - 4, rail_y - 2, 8, 8, 4, t->text);
+        ui_round_rect(px - 2, rail_y, 4, 4, 2, t->accent);
     }
 }
 
@@ -380,123 +489,151 @@ static int draw_battery(const App *a, const Theme *t, int right, int y)
     return x;
 }
 
-static void draw_deck(App *a, const Theme *t)
+static int osd_control_cx(const App *a, int sel, int bstep, int tstep)
 {
+    (void)a;
+    switch (sel) {
+    case PF_OSD_SUBS: return PORT_SCREEN_W / 2 - tstep / 2;
+    case PF_OSD_VIDEO: return PORT_SCREEN_W / 2 + tstep / 2;
+    case PF_OSD_REW30: return PORT_SCREEN_W / 2 - 2 * bstep;
+    case PF_OSD_REW10: return PORT_SCREEN_W / 2 - bstep;
+    case PF_OSD_PLAY: return PORT_SCREEN_W / 2;
+    case PF_OSD_FWD10: return PORT_SCREEN_W / 2 + bstep;
+    case PF_OSD_FWD30: return PORT_SCREEN_W / 2 + 2 * bstep;
+    default: return PORT_SCREEN_W / 2;
+    }
+}
+
+static void draw_status_overlay(App *a, const Theme *t)
+{
+    char title[220], tbuf[220], cur[24], tot[24], timebuf[64], chap[32];
     long long pos = app_video_position_ticks(a);
     long long total = a->player_item.runtime_ticks;
-    char title[220], clock[48], cur[24], tot[24], label[96], hints[96];
-    int i, time_x, title_max, battery_x;
-    int rail_y = OSD_Y(a) + osd_px(a, 4) + text_line_height(1) +
-                 osd_px(a, 2);
-    int by = rail_y + 7;
-    int bh = osd_px(a, 30);
-    int bw = osd_px(a, 36);
-    int gap = osd_px(a, 6);
-    int stride = bw + gap;
-    int divider_x = 12 + PF_OSD_SUBS * stride;
-    int subs_x = divider_x + osd_px(a, 8);
-    int subs_w = osd_px(a, 104);
-    int video_x = subs_x + subs_w + osd_px(a, 8);
-    int label_y = by + bh + osd_px(a, 4);
+    int margin = osd_px(a, 14);
+    int top_h = osd_px(a, 40);
+    int grad_start = PORT_SCREEN_H - osd_px(a, 66);
+    int y, battery_x, title_max;
+    int ph = osd_px(a, 24);
+    int rail_y = PORT_SCREEN_H - osd_px(a, 9);
+    int pill_y, sw, idx, ty;
 
-    port_rect_alpha(0, OSD_Y(a), PORT_SCREEN_W, OSD_H(a), t->bg, 222);
-    port_rect(0, OSD_Y(a), PORT_SCREEN_W, 1,
-              ui_mix(t->accent_dim, t->bg, 1, 3));
+    if (ph < 16) ph = 16;
+    if (top_h < 24) top_h = 24;
+    for (y = 0; y < top_h; y++) {
+        int alpha = 152 * (top_h - y) / top_h;
+        port_rect_alpha(0, y, PORT_SCREEN_W, 1, 0x0000, (uint8_t)alpha);
+    }
+    port_rect_alpha(0, 0, PORT_SCREEN_W, 1, t->text, 24);
 
     player_title(a, title, sizeof(title));
+    battery_x = draw_battery(a, t, PORT_SCREEN_W - margin, osd_px(a, 5));
+    title_max = (battery_x ? battery_x : PORT_SCREEN_W - margin) - margin -
+                osd_px(a, 8);
+    if (title_max < 40) title_max = 40;
+    text_ellipsize(tbuf, sizeof(tbuf), title, title_max, 1);
+    osd_text_shadow(t, margin, osd_px(a, 5), tbuf, t->text);
+
+    for (y = grad_start; y < PORT_SCREEN_H; y++) {
+        int alpha = 186 * (y - (grad_start - 1)) /
+                    (PORT_SCREEN_H - grad_start + 1);
+        if (alpha > 190) alpha = 190;
+        port_rect_alpha(0, y, PORT_SCREEN_W, 1, 0x0000, (uint8_t)alpha);
+    }
+    pill_y = rail_y - osd_px(a, 7) - ph;
+    sw = osd_px(a, 46);
+    if (sw < 30) sw = 30;
+    ui_glass_pill(t, margin, pill_y, sw, ph);
+    osd_status_icon(margin + sw / 2, pill_y + ph / 2, ph, a->video_paused,
+                    t->text);
+
+    idx = a->chapter_count > 0
+        ? pf_chapter_index_at(a->chapters, a->chapter_count, pos) : -1;
+    if (idx >= 0) {
+        int cw, cx;
+        snprintf(chap, sizeof(chap), "Chapter %d", idx + 1);
+        cw = text_width(chap, 1) + osd_px(a, 22);
+        cx = margin + sw + osd_px(a, 8);
+        ui_glass_pill(t, cx, pill_y, cw, ph);
+        text_draw(cx + osd_px(a, 11),
+                  pill_y + (ph - text_line_height(1)) / 2, chap, 1, t->text);
+    }
     clock_text(cur, sizeof(cur), pos);
     clock_text(tot, sizeof(tot), total);
     if (total > 0)
-        snprintf(clock, sizeof(clock), "%s / %s", cur, tot);
+        snprintf(timebuf, sizeof(timebuf), "%s / %s", cur, tot);
     else
-        snprintf(clock, sizeof(clock), "%s", cur);
-    time_x = PORT_SCREEN_W - 12 - text_width(clock, 1);
-    battery_x = draw_battery(a, t, time_x - 10,
-                             OSD_Y(a) + osd_px(a, 4));
-    if (!battery_x) battery_x = time_x;
-    title_max = battery_x - 12 - 8;
-    text_draw_max(12, OSD_Y(a) + osd_px(a, 4), title, 1, t->text, title_max);
-    text_draw(time_x, OSD_Y(a) + osd_px(a, 4), clock, 1, t->text_dim);
+        snprintf(timebuf, sizeof(timebuf), "%s", cur);
+    ty = pill_y + (ph - text_line_height(1)) / 2;
+    osd_text_shadow_right(t, PORT_SCREEN_W - margin, ty, timebuf, t->text);
+    draw_seek_rail_at(a, t, pos, total, margin, rail_y,
+                      PORT_SCREEN_W - margin * 2);
+}
 
-    draw_seek_rail(a, t, pos, total);
+static void draw_deck(App *a, const Theme *t)
+{
+    int center_y = PORT_SCREEN_H / 2 + osd_px(a, 2);
+    int top_cy = center_y - osd_px(a, 49);
+    int bot_cy = center_y + osd_px(a, 2);
+    int caption_y = center_y + osd_px(a, 28);
+    int hints_y = center_y + osd_px(a, 52);
+    int tile_w = osd_px(a, 44), tile_h = osd_px(a, 36);
+    int bstep = osd_px(a, 46), tstep = osd_px(a, 60);
+    int sel = a->video_osd_sel;
+    int sel_cx, sel_cy;
+    int fx, fy, r, thick, i;
+    int back_ch = osd_chapter_target(a, -1, NULL);
+    int fwd_ch = osd_chapter_target(a, 1, NULL);
+    char label[96], clipped[128];
+    const char *hints = UI_BTN_CROSS " Select   L/R Seek   "
+                        UI_BTN_CIRCLE " Close";
 
-    for (i = 0; i < PF_OSD_SUBS; i++) {
-        int bx = 12 + i * stride;
-        int uw = osd_px(a, 26);
-        int on = i == a->video_osd_sel;
-        if (on) {
-            ui_round_rect(bx, by, bw, bh, 3,
-                          ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + (bw - uw) / 2, by + bh - 2, uw, 2, t->accent);
-        } else {
-            ui_round_rect(bx, by, bw, bh, 3,
-                          ui_mix(t->panel, t->panel_hi, 1, 2));
-        }
-        osd_transport_icon(i, bx + bw / 2, by + bh / 2,
-                           a->video_paused, on ? t->text : t->text_dim);
-    }
+    if (tile_w < 32) tile_w = 32;
+    if (tile_h < 28) tile_h = 28;
+    if (bstep < tile_w + 4) bstep = tile_w + 4;
+    if (tstep < tile_w + 6) tstep = tile_w + 6;
 
-    {
-        int div_h = osd_px(a, 22);
-        port_rect(divider_x, by + (bh - div_h) / 2, 1, div_h,
-                  ui_mix(t->panel, t->text_faint, 1, 3));
-    }
+    sel_cx = osd_control_cx(a, sel, bstep, tstep);
+    sel_cy = (sel == PF_OSD_SUBS || sel == PF_OSD_VIDEO) ? top_cy : bot_cy;
+    r = osd_px(a, 9);
+    if (r < 6) r = 6;
+    thick = osd_px(a, 2);
+    if (thick < 1) thick = 1;
+    fx = sel_cx - tile_w / 2;
+    fy = sel_cy - tile_h / 2;
+    for (i = osd_px(a, 4); i >= 1; i--)
+        ui_round_alpha(fx - i, fy - i, tile_w + i * 2, tile_h + i * 2,
+                       r + i, t->accent, (uint8_t)(14 + (4 - i) * 6));
+    ui_round_alpha(fx, fy, tile_w, tile_h, r,
+                   ui_mix(t->bg, t->accent_dim, 2, 3), 165);
+    ui_ring_alpha(fx, fy, tile_w, tile_h, r, thick,
+                  ui_mix(t->accent, t->text, 1, 3), 235);
+    ui_round_alpha(fx + 2, fy + 2, tile_w - 4, tile_h / 2, r - 2,
+                   t->accent, 32);
+    port_rect_alpha(fx + 8, fy, tile_w - 16, 1, t->text, 120);
 
-    {
-        const int icon_w = 16;
-        const char *caption = "Subtitles";
-        int w = subs_w;
-        int bx = subs_x;
-        int uw = osd_px(a, 92);
-        int ty = by + (bh - text_line_height(1)) / 2 + text_top_leading(1);
-        int gap = osd_px(a, 6);
-        int content_w = icon_w + gap + text_width(caption, 1);
-        int content_x = bx + osd_px(a, 10);
-        int on = a->video_osd_sel == PF_OSD_SUBS;
-        if (content_x + content_w > bx + w)
-            content_x = bx + (w - content_w) / 2;
-        if (on) {
-            ui_round_rect(bx, by, w, bh, 3,
-                          ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + (w - uw) / 2, by + bh - 2, uw, 2, t->accent);
-        } else {
-            ui_round_rect(bx, by, w, bh, 3,
-                          ui_mix(t->panel, t->panel_hi, 1, 2));
-        }
-        osd_subs_icon(content_x, by + (bh - 12) / 2,
-                      on ? t->text : t->text_dim);
-        text_draw(content_x + icon_w + gap, ty, caption, 1,
-                  on ? t->text : t->text_dim);
-        if (app_player_active_sub(a) != -1)
-            port_rect(bx + w - osd_px(a, 10), by + osd_px(a, 5), 4, 4,
-                      t->good);
-    }
-    {
-        const int icon_w = 16;
-        const char *caption = "Video";
-        int w = osd_px(a, 96);
-        int bx = video_x;
-        int uw = osd_px(a, 84);
-        int ty = by + (bh - text_line_height(1)) / 2 + text_top_leading(1);
-        int gap = osd_px(a, 6);
-        int content_w = icon_w + gap + text_width(caption, 1);
-        int content_x = bx + osd_px(a, 10);
-        int on = a->video_osd_sel == PF_OSD_VIDEO;
-        if (content_x + content_w > bx + w)
-            content_x = bx + (w - content_w) / 2;
-        if (on) {
-            ui_round_rect(bx, by, w, bh, 3,
-                          ui_mix(t->panel_hi, t->accent, 1, 2));
-            port_rect(bx + (w - uw) / 2, by + bh - 2, uw, 2, t->accent);
-        } else {
-            ui_round_rect(bx, by, w, bh, 3,
-                          ui_mix(t->panel, t->panel_hi, 1, 2));
-        }
-        osd_video_icon(content_x, by + (bh - 15) / 2,
-                       on ? t->text : t->text_dim);
-        text_draw(content_x + icon_w + gap, ty, caption, 1,
-                  on ? t->text : t->text_dim);
-    }
+    osd_icon_subs(osd_control_cx(a, PF_OSD_SUBS, bstep, tstep), top_cy,
+                  t->text);
+    osd_icon_video(osd_control_cx(a, PF_OSD_VIDEO, bstep, tstep), top_cy,
+                   t->text);
+    osd_transport_icon(PF_OSD_REW30,
+                       osd_control_cx(a, PF_OSD_REW30, bstep, tstep), bot_cy,
+                       a->video_paused, t->text, back_ch);
+    osd_transport_icon(PF_OSD_REW10,
+                       osd_control_cx(a, PF_OSD_REW10, bstep, tstep), bot_cy,
+                       a->video_paused, t->text, 0);
+    if (a->video_paused)
+        osd_triangle(osd_control_cx(a, PF_OSD_PLAY, bstep, tstep) - 6,
+                     bot_cy - 11, 14, 22, 1, t->text);
+    else
+        osd_transport_icon(PF_OSD_PLAY,
+                           osd_control_cx(a, PF_OSD_PLAY, bstep, tstep),
+                           bot_cy, a->video_paused, t->text, 0);
+    osd_transport_icon(PF_OSD_FWD10,
+                       osd_control_cx(a, PF_OSD_FWD10, bstep, tstep), bot_cy,
+                       a->video_paused, t->text, 0);
+    osd_transport_icon(PF_OSD_FWD30,
+                       osd_control_cx(a, PF_OSD_FWD30, bstep, tstep), bot_cy,
+                       a->video_paused, t->text, fwd_ch);
 
     if (a->video_boost_at &&
         (int32_t)(port_now_ms() - a->video_boost_at) < BOOST_HINT_MS)
@@ -504,11 +641,10 @@ static void draw_deck(App *a, const Theme *t)
                  settings_boost_name(a->cfg.audio_boost_db));
     else
         osd_label(a, label, sizeof(label));
-    text_draw_max(12, label_y, label, 1, t->text_dim, 286);
-    snprintf(hints, sizeof(hints), UI_BTN_CROSS " Select  L/R Seek  "
-             UI_BTN_CIRCLE " Close");
-    text_draw(PORT_SCREEN_W - 12 - text_width(hints, 1), label_y, hints, 1,
-              t->text_faint);
+    text_ellipsize(clipped, sizeof(clipped), label,
+                   PORT_SCREEN_W - osd_px(a, 28), 1);
+    osd_text_shadow_center(t, 0, caption_y, PORT_SCREEN_W, clipped, t->text);
+    osd_hint_shadow_center(t, hints_y, hints, t->text_dim);
 }
 
 static void draw_preview(App *a, const Theme *t)
@@ -526,9 +662,10 @@ static void draw_preview(App *a, const Theme *t)
         a->playback.tp_interval_ms, a->playback.tp_thumb_count);
     if (thumb != a->trick_thumb) return;
     x = (PORT_SCREEN_W - w) / 2;
-    y = OSD_Y(a) - h - 10;
+    y = osd_px(a, 44);
     if (y < 4) y = 4;
-    port_rect_alpha(x - 3, y - 3, w + 6, h + 6, 0x0000, 190);
+    ui_round_alpha(x - 4, y - 4, w + 8, h + 8, 6, 0x0000, 70);
+    ui_round_alpha(x - 2, y - 2, w + 4, h + 4, 4, 0x0000, 130);
     q.x = (int16_t)x;
     q.y = (int16_t)y;
     q.w = (int16_t)w;
@@ -540,19 +677,33 @@ static void draw_preview(App *a, const Theme *t)
     q.color = 0xFFFF;
     q.alpha = 255;
     port_draw_quads(PORT_TEX_PREVIEW, &q, 1);
-    port_rect(x - 1, y - 1, w + 2, 1, t->accent);
-    port_rect(x - 1, y + h, w + 2, 1, t->accent);
-    port_rect(x - 1, y, 1, h, t->accent);
-    port_rect(x + w, y, 1, h, t->accent);
+    ui_ring_alpha(x - 2, y - 2, w + 4, h + 4, 4, 2,
+                  ui_mix(t->accent, t->text, 1, 3), 230);
+    port_rect_alpha(x, y - 2, w, 1, t->text, 150);
+}
+
+static void draw_seeking_pill(App *a, const Theme *t)
+{
+    const char *text = "Seeking...";
+    int line = text_line_height(1);
+    int h = osd_px(a, 26);
+    int w, x, y;
+    if (h < line + 8) h = line + 8;
+    w = text_width(text, 1) + osd_px(a, 34);
+    if (w < 110) w = 110;
+    x = (PORT_SCREEN_W - w) / 2;
+    y = osd_px(a, 44) + PF_TRICK_PREVIEW_H + osd_px(a, 32);
+    ui_glass_pill(t, x, y, w, h);
+    text_draw_center(x, y + (h - line) / 2, w, text, 1, t->text);
 }
 
 static void draw_osd(App *a, const Theme *t)
 {
-    if (a->video_seek_pending || a->video_seeking) draw_preview(a, t);
-    draw_deck(a, t);
-    if (a->video_seeking)
-        text_draw_center(0, PORT_SCREEN_H / 2 - 4, PORT_SCREEN_W,
-                         "Seeking...", 1, t->text);
+    int seeking = a->video_seek_pending || a->video_seeking;
+    draw_status_overlay(a, t);
+    if (seeking) draw_preview(a, t);
+    if (a->video_seeking) draw_seeking_pill(a, t);
+    if (a->video_osd && !seeking) draw_deck(a, t);
 }
 
 /* ---------------------------------------------------------- panel drawing */
@@ -778,6 +929,11 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
     int cx = x + 14 + left_w + 8;
     int rx = x + 14;
     int ry = y;
+    int line;
+
+    for (line = 0; line < 9; line++)
+        port_rect_alpha(x + 14, y + line * row_h + row_h - 1, w - 28, 1,
+                        t->text, 16);
 
     if (a->buffer_valid && a->buffer_end_ticks > pos)
         ahead = (a->buffer_end_ticks - pos) / 10000000LL;
@@ -902,9 +1058,20 @@ static void draw_info(App *a, const Theme *t, int x, int y, int w)
 
 static int chapter_target(const App *a, int dir, long long *target)
 {
-    long long pos = app_video_position_ticks(a);
-    return pf_chapter_step(a->chapters, a->chapter_count, pos, dir,
-                           10 * 10000000LL, target) == 0;
+    return osd_chapter_target(a, dir, target);
+}
+
+/* Outer transport skip: jump to the next/previous chapter when one exists,
+ * otherwise fall back to half a minute. */
+static void player_skip_chapter_or(App *a, int dir, long long fallback_ticks)
+{
+    long long target;
+    if (chapter_target(a, dir, &target)) {
+        app_seek_playback(a, target);
+        return;
+    }
+    app_seek_playback(a, app_video_position_ticks(a) +
+                          (long long)dir * fallback_ticks);
 }
 
 static void chapter_jump(App *a, long long ticks)
@@ -914,6 +1081,23 @@ static void chapter_jump(App *a, long long ticks)
     a->video_osd = 0;
     a->video_panel_focus = VROW_CHAPTERS;
     a->video_osd_at = port_now_ms();
+}
+
+static void panel_focus_bg(const App *a, const Theme *t, int x, int y,
+                           int w, int row_h)
+{
+    int r = osd_px(a, 5);
+    int i;
+    if (r < 4) r = 4;
+    for (i = 2; i >= 1; i--)
+        ui_round_alpha(x + 4 - i, y - i, w - 8 + i * 2,
+                       row_h - 2 + i * 2, r + i, t->accent, 18);
+    ui_round_alpha(x + 4, y, w - 8, row_h - 2, r, t->accent_dim, 175);
+    ui_round_alpha(x + 5, y + 1, w - 10, (row_h - 2) / 2, r - 1,
+                   t->accent, 28);
+    ui_round_rect(x + 7, y + 4, 2, row_h - 10 > 2 ? row_h - 10 : 2, 1,
+                  t->accent);
+    port_rect_alpha(x + 5, y + 1, w - 10, 1, t->text, 70);
 }
 
 static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
@@ -963,12 +1147,7 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
                 snprintf(label, sizeof(label), "Chapter %d", c + 1);
             clock_text(when, sizeof(when), a->chapters[c].start_ticks);
         }
-        if (on) {
-            ui_gradient_round(x + 6, ry, w - 12, row_h - 2, 3,
-                              ui_mix(t->panel_hi, t->accent, 1, 10),
-                              t->panel_hi);
-            port_rect(x + 7, ry + 2, 3, row_h - 6, t->accent);
-        }
+        if (on) panel_focus_bg(a, t, x, ry, w, row_h);
         if (idx >= 2 && idx - 2 == current)
             text_draw(x + 14, ry + ty_off, "\xE2\x96\xB6", 1, t->accent);
         text_draw_max(x + 30, ry + ty_off, label, 1,
@@ -976,8 +1155,7 @@ static void draw_chapters(App *a, const Theme *t, int x, int y, int w)
                                       ? t->accent : t->text_dim), 260);
         text_draw(x + w - 14 - text_width(when, 1), ry + ty_off, when, 1,
                   on ? t->accent : t->text_dim);
-        port_rect(x + 12, ry + row_h - 1, w - 24, 1,
-                  ui_mix(t->panel, t->panel_hi, 1, 2));
+        port_rect_alpha(x + 12, ry + row_h - 1, w - 24, 1, t->text, 24);
     }
     text_draw(x + 14, y + PANEL_H(a) - text_line_height(1), UI_BTN_CROSS
               " Jump  " UI_BTN_LEFT UI_BTN_RIGHT " Step  " UI_BTN_CIRCLE
@@ -1038,11 +1216,16 @@ static void draw_panel(App *a, const Theme *t)
     int focus = a->video_panel_focus;
     int i;
 
-    port_rect_alpha(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, 0x0000, 150);
-    ui_panel(t, x, y, w, h, t->panel, t->accent);
+    port_rect_alpha(0, 0, PORT_SCREEN_W, PORT_SCREEN_H, 0x0000, 132);
+    {
+        int r = osd_px(a, 8);
+        if (r < 5) r = 5;
+        ui_glass_panel(t, x, y, w, h, r);
+    }
     text_draw(x + 14, y + osd_px(a, 8), panel_title(a), 1, t->text);
     text_draw(PORT_SCREEN_W - x - 14 - text_width("Settings", 1),
-              y + osd_px(a, 8), "Settings", 1, t->text_faint);
+              y + osd_px(a, 8), "Settings", 1, t->text_dim);
+    port_rect_alpha(x + 12, y + osd_px(a, 28), w - 24, 1, t->text, 34);
 
     if (a->video_osd_panel == PF_OSD_PANEL_INFO) {
         draw_info(a, t, x, rows_y, w);
@@ -1067,22 +1250,18 @@ static void draw_panel(App *a, const Theme *t)
         uint16_t vcol;
         panel_row(a, row, label, sizeof(label), value, sizeof(value),
                   &kind, &pending, &enabled);
-        if (on) {
-            ui_gradient_round(x + 6, ry, w - 12, row_h - 2, 3,
-                              ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-            port_rect(x + 7, ry + 2, 3, row_h - 6, t->accent);
-        }
+        if (on) panel_focus_bg(a, t, x, ry, w, row_h);
         vcol = !enabled ? t->text_faint
                         : (pending ? t->warn : (on ? t->accent : t->text_dim));
         panel_line(a, t, x, ry, w, label, value, vcol, on);
         if (kind == 0)
             text_draw(x + w - osd_px(a, 34), ry + ty_off,
-                      "\xE2\x86\x90 \xE2\x86\x92", 1, t->text_faint);
+                      "\xE2\x86\x90 \xE2\x86\x92", 1,
+                      on ? t->text_dim : t->text_faint);
         else if (enabled)
             text_draw(x + w - osd_px(a, 24), ry + ty_off, "\xE2\x96\xB6", 1,
                       on ? t->accent : t->text_faint);
-        port_rect(x + 12, ry + row_h - 1, w - 24, 1,
-                  ui_mix(t->panel, t->panel_hi, 1, 2));
+        port_rect_alpha(x + 12, ry + row_h - 1, w - 24, 1, t->text, 24);
     }
     if (app_player_pending(a)) {
         text_draw(x + 14, y + h - text_line_height(1), UI_BTN_CROSS " Change  "
@@ -1399,47 +1578,75 @@ static void draw_skip_chip(App *a, const Theme *t)
 {
     const PfSegment *seg;
     char label[64];
-    int w = osd_px(a, 150), h = osd_px(a, 24), x, y;
+    int line = text_line_height(1);
+    int h = osd_px(a, 26);
+    int w, x, y;
     if (a->video_segment < 0 || a->video_segment >= a->segment_count) return;
     seg = &a->segments[a->video_segment];
     snprintf(label, sizeof(label), "%s Skip %s", UI_BTN_SQUARE,
              pf_segment_type_name(seg->type));
+    if (h < line + 6) h = line + 6;
+    w = text_width(label, 1) + osd_px(a, 34);
+    if (w < osd_px(a, 150)) w = osd_px(a, 150);
     x = PORT_SCREEN_W - w - 12;
     y = PORT_SCREEN_H - (a->video_osd ? OSD_H(a) : 0) - h - 12;
-    ui_round_rect(x, y, w, h, 4, ui_mix(t->panel, t->accent, 1, 3));
-    ui_round_rect(x + 1, y + 1, w - 2, h - 2, 3, t->panel);
-    text_draw(x + osd_px(a, 10), y + (h - text_line_height(1)) / 2, label, 1,
-              t->text);
+    ui_glass_pill(t, x, y, w, h);
+    text_draw_center(x, y + (h - line) / 2, w, label, 1, t->text);
 }
 
 static void draw_autoplay(App *a, const Theme *t)
 {
-    int w = osd_px(a, 360), h = osd_px(a, 76);
-    int x = (PORT_SCREEN_W - w) / 2;
-    int y = osd_px(a, 78);
+    int pad = osd_px(a, 12);
+    int line = text_line_height(1);
+    int gap = osd_px(a, 8);
+    int pill_h = osd_px(a, 26);
+    int w = osd_px(a, 312);
+    int h, x, y;
     char title[96];
+    if (pad < 8) pad = 8;
+    if (w < 240) w = 240;
+    if (pill_h < line + 8) pill_h = line + 8;
+    x = (PORT_SCREEN_W - w) / 2;
 
-    ui_panel(t, x, y, w, h, t->panel, t->accent);
     if (a->autoplay_state == 2) {
         char head[48];
+        const char *hints = UI_BTN_CROSS " Play now   "
+                            UI_BTN_CIRCLE " Cancel";
+        int hint_gap = osd_px(a, 10);
+        int hw;
+        h = pad * 2 + line * 2 + gap + hint_gap + pill_h;
+        y = osd_px(a, 80);
+        ui_glass_panel(t, x, y, w, h, 10);
+        port_rect_alpha(x + 12, y, w - 24, 2, t->accent, 220);
         snprintf(head, sizeof(head), "Next episode in %d",
                  app_autoplay_remaining(a));
-        text_draw_center(x, y + osd_px(a, 8), w, head, 1, t->accent);
+        text_draw_center(x, y + pad, w, head, 1, t->accent);
         text_ellipsize(title, sizeof(title),
                        a->autoplay_item.name[0] ? a->autoplay_item.name
                                                 : "Next episode",
-                       w - osd_px(a, 24), 1);
-        text_draw_center(x, y + osd_px(a, 28), w, title, 1, t->text);
-        text_draw_center(x, y + osd_px(a, 50), w,
-                         UI_BTN_CROSS " Play now   " UI_BTN_CIRCLE " Cancel",
-                         1, t->text_dim);
+                       w - pad * 2, 1);
+        text_draw_center(x, y + pad + line + gap, w, title, 1, t->text);
+        hw = text_width(hints, 1);
+        {
+            int pw = hw + osd_px(a, 24);
+            int px, py = y + h - pad - pill_h;
+            if (pw > w - pad * 2) pw = w - pad * 2;
+            px = x + (w - pw) / 2;
+            ui_glass_panel(t, px, py, pw, pill_h, pill_h / 2);
+            text_draw_center(px, py + (pill_h - line) / 2, pw, hints, 1,
+                             t->text);
+        }
     } else {
-        text_draw_center(x, y + osd_px(a, 12), w,
-                         "Looking for the next episode...", 1, t->accent);
-        text_draw_center(x, y + osd_px(a, 36), w, "Playback has finished.", 1,
-                         t->text_dim);
-        text_draw_center(x, y + osd_px(a, 54), w, UI_BTN_CIRCLE " Cancel", 1,
-                         t->text_faint);
+        h = pad * 2 + line * 3 + gap * 2;
+        y = (PORT_SCREEN_H - h) / 2;
+        ui_glass_panel(t, x, y, w, h, 10);
+        port_rect_alpha(x + 12, y, w - 24, 2, t->accent, 220);
+        text_draw_center(x, y + pad, w, "Looking for the next episode...", 1,
+                         t->accent);
+        text_draw_center(x, y + pad + line + gap, w,
+                         "Playback has finished.", 1, t->text_dim);
+        text_draw_center(x, y + pad + (line + gap) * 2, w,
+                         UI_BTN_CIRCLE " Cancel", 1, t->text_faint);
     }
 }
 
@@ -1463,32 +1670,45 @@ static void draw_video(App *a, const Theme *t)
 
     if (a->video_state == 2) draw_subtitles(a, t);
 
-    if (a->video_state == 2 && a->video_osd_panel == PF_OSD_PANEL_NONE)
+    if (a->video_state == 2 && a->video_osd_panel == PF_OSD_PANEL_NONE &&
+        !a->video_osd && !a->video_seek_pending && !a->video_seeking)
         draw_skip_chip(a, t);
 
     if (a->video_state == 3 && (a->autoplay_state == 1 ||
                                 a->autoplay_state == 2)) {
         draw_autoplay(a, t);
     } else if (a->video_state == 3) {
-        int w = osd_px(a, 220), h = osd_px(a, 56);
-        int px = (PORT_SCREEN_W - w) / 2, py = osd_px(a, 80);
-        ui_panel(t, px, py, w, h, t->panel, t->accent);
-        text_draw_center(px, py + osd_px(a, 12), w,
-                         "Playback finished", 1, t->text);
-        text_draw_center(px, py + osd_px(a, 30), w,
+        int pad = osd_px(a, 12), line = text_line_height(1);
+        int gap = osd_px(a, 8), w = osd_px(a, 280);
+        int h, px, py;
+        if (pad < 8) pad = 8;
+        if (w < 230) w = 230;
+        h = pad * 2 + line * 2 + gap;
+        px = (PORT_SCREEN_W - w) / 2;
+        py = (PORT_SCREEN_H - h) / 2;
+        ui_glass_panel(t, px, py, w, h, 10);
+        port_rect_alpha(px + 12, py, w - 24, 2, t->accent, 220);
+        text_draw_center(px, py + pad, w, "Playback finished", 1, t->text);
+        text_draw_center(px, py + pad + line + gap, w,
                          "Press X to play again", 1, t->text_dim);
     } else if (a->video_state == 4 && a->video_frames > 0) {
-        int w = osd_px(a, 340), h = osd_px(a, 64);
-        int px = (PORT_SCREEN_W - w) / 2, py = osd_px(a, 80);
+        int pad = osd_px(a, 12), line = text_line_height(1);
+        int gap = osd_px(a, 8), w = osd_px(a, 340);
+        int h, px, py;
         char why[64];
+        if (pad < 8) pad = 8;
+        if (w < 250) w = 250;
+        h = pad * 2 + line * 3 + gap * 2;
+        px = (PORT_SCREEN_W - w) / 2;
+        py = (PORT_SCREEN_H - h) / 2;
         text_ellipsize(why, sizeof(why),
                        a->video_err[0] ? a->video_err : "The network was lost",
-                       w - osd_px(a, 20), 1);
-        ui_panel(t, px, py, w, h, t->panel, t->warn);
-        text_draw_center(px, py + osd_px(a, 12), w,
-                         "Playback interrupted", 1, t->warn);
-        text_draw_center(px, py + osd_px(a, 30), w, why, 1, t->text_dim);
-        text_draw_center(px, py + osd_px(a, 46), w,
+                       w - pad * 2, 1);
+        ui_glass_panel(t, px, py, w, h, 10);
+        port_rect_alpha(px + 12, py, w - 24, 2, t->bad, 200);
+        text_draw_center(px, py + pad, w, "Playback interrupted", 1, t->bad);
+        text_draw_center(px, py + pad + line + gap, w, why, 1, t->text_dim);
+        text_draw_center(px, py + pad + (line + gap) * 2, w,
                          "Press X to resume", 1, t->text);
     }
 
@@ -1696,7 +1916,7 @@ void page_player_input(App *a, PfKey key)
                     a->video_osd_at = port_now_ms();
                     break;
                 case PF_OSD_REW30:
-                    app_seek_playback(a, cur - 30 * 10000000LL);
+                    player_skip_chapter_or(a, -1, 30 * 10000000LL);
                     break;
                 case PF_OSD_REW10:
                     app_seek_playback(a, cur - 10 * 10000000LL);
@@ -1705,7 +1925,7 @@ void page_player_input(App *a, PfKey key)
                     app_seek_playback(a, cur + 10 * 10000000LL);
                     break;
                 case PF_OSD_FWD30:
-                    app_seek_playback(a, cur + 30 * 10000000LL);
+                    player_skip_chapter_or(a, 1, 30 * 10000000LL);
                     break;
                 case PF_OSD_SUBS:
                     a->video_osd_panel = PF_OSD_PANEL_SUBS;
