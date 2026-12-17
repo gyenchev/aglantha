@@ -504,7 +504,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_HOME_LIBS:
         pf_strlcpy(label, "Visible libraries", lcap);
-        snprintf(value, vcap, "%d shown >", settings_visible_libraries(a));
+        snprintf(value, vcap, "%d/%d >", settings_visible_libraries(a),
+                 a->home.library_count);
         break;
     case SR_HOME_RESUME:
         pf_strlcpy(label, "Home: continue watching", lcap);
@@ -516,7 +517,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_HOME_LATEST:
         pf_strlcpy(label, "Home: recently added", lcap);
-        snprintf(value, vcap, "%d shown >", settings_recent_libraries(a));
+        snprintf(value, vcap, "%d/%d >", settings_recent_libraries(a),
+                 a->home.library_count);
         break;
     case SR_SORT:
         pf_strlcpy(label, "Library sort", lcap);
@@ -996,9 +998,10 @@ static void settings_draw_lib_menu(App *a, const Theme *t)
     if (first < 0) first = 0;
     a->settings_lib_scroll = first;
 
-    snprintf(right, sizeof(right), "%d shown",
+    snprintf(right, sizeof(right), "%d/%d",
              menu == 1 ? settings_visible_libraries(a)
-                       : settings_recent_libraries(a));
+                       : settings_recent_libraries(a),
+             a->home.library_count);
     title = menu == 1 ? "Visible libraries" : "Home: recently added";
     hint = menu == 1
         ? "Hidden libraries are removed from Home, including their Recently added lane."
