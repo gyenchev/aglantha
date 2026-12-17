@@ -431,8 +431,15 @@ void app_frame(App *a, const PortInput *in)
                             a->startup_wifi_selected = 0;
                             app_toast(a, "Choose a Wi-Fi connection to continue", 1);
                         } else {
+                            char wifi[64], msg[128];
                             a->startup_wifi_selected = 1;
-                            app_toast(a, "Connecting to Wi-Fi...", 0);
+                            if (port_net_connection_name(wifi, sizeof(wifi)))
+                                snprintf(msg, sizeof(msg),
+                                         "Connecting to %s...", wifi);
+                            else
+                                pf_strlcpy(msg, "Connecting to Wi-Fi...",
+                                           sizeof(msg));
+                            app_toast(a, msg, 0);
                         }
                     } else {
                         a->startup_wifi_selected = 0;

@@ -22,6 +22,8 @@ void host_set_fake_server(const char *host, int port);
 
 /* Simulated APCTL state (PORT_NET_*) for the reconnect-screen scripts. */
 void host_net_set(int state);
+/* Simulated Wi-Fi SSID shown while connecting. */
+void host_net_set_name(const char *name);
 
 /* Simulated console volume for the screenshot scripts.  -1 disables it. */
 void host_volume_enable(int value);

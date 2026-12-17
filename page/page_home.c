@@ -180,7 +180,14 @@ static void home_net_wait(App *a, const Theme *t, int y, int h)
 
     a->loading_shown = 1;
     if (!help) {
-        ui_loading(t, x, y, w, h, "Connecting to Wi-Fi...", (int)a->frame_no);
+        char wifi[64], raw[160], label[160];
+        if (port_net_connection_name(wifi, sizeof(wifi)))
+            snprintf(raw, sizeof(raw), "Connecting to %s...", wifi);
+        else
+            pf_strlcpy(raw, "Connecting to Wi-Fi...", sizeof(raw));
+        text_ellipsize(label, sizeof(label), raw,
+                       PORT_SCREEN_W - UI_MARGIN * 2 - 24, 1);
+        ui_loading(t, x, y, w, h, label, (int)a->frame_no);
         text_draw_center(x, y + h - 22, w,
                          "Your saved network reconnects automatically.", 1,
                          t->text_dim);
