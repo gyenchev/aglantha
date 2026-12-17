@@ -299,7 +299,7 @@ void page_home_draw(App *a)
             ui_glass_panel(t, UI_MARGIN, y + home_pad_top(a) - 2, chip_w,
                            lh + 4, (lh + 4) / 2);
             if (focused)
-                port_rect(UI_MARGIN + 7, y + home_pad_top(a) + 2, 2,
+                port_rect(UI_MARGIN + 10, y + home_pad_top(a) + 2, 2,
                           lh - 4, t->accent);
             text_draw(UI_MARGIN + (focused ? 14 : 12), y + home_pad_top(a),
                       s->label, 1, focused ? t->text : t->text_dim);
@@ -322,15 +322,15 @@ void page_home_draw(App *a)
                 if (on) ui_focus_tile(t, cx, cy, cw, ch, 4);
                 else ui_glass_panel(t, cx, cy, cw, ch, 4);
                 if (on)
-                    port_rect(cx + 6, cy + 5, 2, ch - 10, t->accent);
+                    port_rect(cx + 10, cy + 5, 2, ch - 10, t->accent);
                 ax = cx + 12;
                 {
                     char label[40];
                     int maxw = cw - 18;
-                    if (on) maxw = cw - 22;
+                    if (on) maxw = cw - 24;
                     text_ellipsize(label, sizeof(label), it->name,
                                    maxw > 4 ? maxw : 4, 1);
-                    text_draw(ax + (on ? 1 : 0), cy + 6, label, 1,
+                    text_draw(ax + (on ? 2 : 0), cy + 6, label, 1,
                               on ? t->text : t->text_dim);
                 }
             }
