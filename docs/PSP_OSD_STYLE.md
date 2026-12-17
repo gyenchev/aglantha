@@ -24,25 +24,40 @@ PR.
 - Keep Jellyfin-specific items reachable through the same controls:
   Subtitles and Video & audio on the function row; Back 30/10, Play/Pause,
   Forward 10/30 on the transport row.
+- The outer previous/forward transport buttons are **chapter-aware**:
+  when a chapter exists in that direction they show the chapter-skip
+  pictogram (`|◀` / `▶|`) and the caption `Previous chapter` /
+  `Next chapter`; otherwise they fall back to double-triangle `-30 s` /
+  `+30 s` skips with `Back 30 seconds` / `Forward 30 seconds`. The inner
+  ±10 second buttons stay single-triangle skips.
 - Restyle the in-player overlays to the same glass language: Subtitles,
   Video & audio, Chapters, Playback info, Skip Intro chip, volume OSD,
   autoplay countdown, seek preview, finished and interrupted cards.
-- UI-size scaling and the readability rules for small icons/badges remain as
-  implemented in the player OSD.
+- **Scaling:** tiles, pills, rails, margins, captions and text scale with
+  the UI size (Default / Small / Extra small), while the glass pictograms
+  keep their pixel size so they remain legible. Panels stay centred and use
+  the same row-height floor and fixed label/value columns as the current OSD.
+  Mockups include the control panel at all three sizes and the Subtitles
+  panel at Extra small.
 
 ## Mockup states
 
-1. Control panel — Play/Pause focused, Default scale
-2. Control panel — Subtitles focused, showing caption
-3. Video & audio panel
-4. Subtitles panel
-5. Chapters panel
-6. Playback info panel
-7. Skip Intro chip + volume overlay over clean video
-8. Autoplay countdown card
-9. Seek preview + Seeking pill
-10. Playback interrupted card
-11. Playback finished card
+1. Control panel — Play/Pause focused, chapter icons available
+2. Control panel — Next chapter focused and caption
+3. Control panel — Subtitles focused and caption
+4. Control panel — fallback +30 s icon and caption when there are no chapters
+5. Control panel — Small scale
+6. Control panel — Extra small scale
+7. Video & audio panel
+8. Subtitles panel
+9. Subtitles panel — Extra small scale
+10. Chapters panel
+11. Playback info panel
+12. Skip Intro chip + volume overlay over clean video
+13. Autoplay countdown card
+14. Seek preview + Seeking pill
+15. Playback interrupted card
+16. Playback finished card
 
 Mockups are rendered at 480×272 in the same framebuffer/font pipeline as the
 host simulator; copies attached to the PR are 2× nearest-neighbour for easier
