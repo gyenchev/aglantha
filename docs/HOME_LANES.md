@@ -36,3 +36,7 @@ By default all libraries are visible and all Recently added lanes are shown.
 The choices are saved in `settings.txt` per library ID; if every library is
 hidden, the corresponding Home lanes disappear. The libraries remain available
 to browse/search elsewhere.
+
+If the server's library list changes, new libraries default to shown and
+stale or duplicate saved ids are pruned when Home reloads the list, so removed
+libraries cannot consume the bounded toggle storage.

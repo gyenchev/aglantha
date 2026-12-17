@@ -907,6 +907,25 @@ static void test_settings(void)
     settings_library_set_visible(&t, "lib-shows", 1);
     CHECK_INT(settings_library_visible(&t, "lib-shows"), 1);
     CHECK_INT(settings_library_recent_shown(&t, "lib-shows"), 1);
+
+    /* A changed server library list prunes stale ids and frees slots. */
+    settings_defaults(&s);
+    settings_library_set_visible(&s, "old-library", 0);
+    settings_library_set_visible(&s, "lib-shows", 0);
+    settings_library_set_recent(&s, "old-recent", 0);
+    settings_library_set_recent(&s, "lib-movies", 0);
+    {
+        const char *ids[] = { "lib-movies", "lib-shows" };
+        settings_library_prune(&s, ids, 2);
+    }
+    CHECK_INT(settings_library_visible(&s, "old-library"), 1);
+    CHECK_INT(settings_library_recent_shown(&s, "old-recent"), 1);
+    CHECK_INT(settings_library_visible(&s, "lib-shows"), 0);
+    CHECK_INT(settings_library_recent_shown(&s, "lib-movies"), 0);
+    CHECK_INT(s.hidden_libraries[1][0], 0);
+    CHECK_INT(s.hidden_recent_libraries[1][0], 0);
+    settings_library_set_visible(&s, "new-library", 0);
+    CHECK_INT(settings_library_visible(&s, "new-library"), 0);
 }
 
 static void test_subtitles(void)

@@ -854,6 +854,14 @@ static void test_app(void)
     CHECK_INT(app.home.latest_count, 5);
     CHECK(strlen(app.cfg.token) > 0);
 
+    /* A reload after the library list changed prunes stale saved ids. */
+    settings_library_set_visible(&app.cfg, "removed-library", 0);
+    settings_library_set_recent(&app.cfg, "removed-recent", 0);
+    app_tap(&app, PFK_SQUARE);
+    CHECK(app_wait(&app, pred_home_loaded, 12000));
+    CHECK_INT(settings_library_visible(&app.cfg, "removed-library"), 1);
+    CHECK_INT(settings_library_recent_shown(&app.cfg, "removed-recent"), 1);
+
     /* Home lanes: Libraries, Continue watching, Next up, then one Recently
      * added lane per library; the two visibility submenus are independent. */
     {

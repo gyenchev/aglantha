@@ -182,6 +182,9 @@ int  settings_library_visible(const Settings *s, const char *id);
 int  settings_library_recent_shown(const Settings *s, const char *id);
 void settings_library_set_visible(Settings *s, const char *id, int shown);
 void settings_library_set_recent(Settings *s, const char *id, int shown);
+/* Drop saved ids that are no longer in the server's library list (and any
+ * duplicates), so changed servers do not leave stale hidden preferences. */
+void settings_library_prune(Settings *s, const char *const *ids, int count);
 const char *settings_sort_name(int mode);
 const char *settings_filter_name(int mode);
 const char *settings_theme_name(int theme);

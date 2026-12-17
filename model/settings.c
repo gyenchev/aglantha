@@ -397,6 +397,42 @@ void settings_library_set_recent(Settings *s, const char *id, int shown)
     s->dirty = 1;
 }
 
+static int lib_id_known(const char *const *ids, int count, const char *id)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (ids[i] && !strcmp(ids[i], id)) return 1;
+    return 0;
+}
+
+static void lib_id_list_prune(char list[][PF_LIBRARY_ID_MAX],
+                              const char *const *ids, int count, int *changed)
+{
+    int i, j;
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        int keep;
+        if (!list[i][0]) continue;
+        keep = lib_id_known(ids, count, list[i]);
+        for (j = 0; keep && j < i; j++)
+            if (!strcmp(list[j], list[i])) keep = 0;
+        if (keep) continue;
+        for (j = i; j + 1 < PF_LIBRARY_LIST_MAX; j++)
+            memcpy(list[j], list[j + 1], PF_LIBRARY_ID_MAX);
+        list[PF_LIBRARY_LIST_MAX - 1][0] = 0;
+        i--;
+        *changed = 1;
+    }
+}
+
+void settings_library_prune(Settings *s, const char *const *ids, int count)
+{
+    int changed = 0;
+    if (!s || !ids || count <= 0) return;
+    lib_id_list_prune(s->hidden_libraries, ids, count, &changed);
+    lib_id_list_prune(s->hidden_recent_libraries, ids, count, &changed);
+    if (changed) s->dirty = 1;
+}
+
 PfResult settings_load(Settings *s, const char *path)
 {
     PfPrefs p;
