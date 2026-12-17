@@ -8,6 +8,13 @@
 void ui_fill(const Theme *t, int x, int y, int w, int h, uint16_t color);
 uint16_t ui_mix(uint16_t a, uint16_t b, int n, int d);
 void ui_round_rect(int x, int y, int w, int h, int r, uint16_t color);
+/* Translucent rounded fills/rings and the player's glass chrome. */
+void ui_round_alpha(int x, int y, int w, int h, int r, uint16_t color,
+                    uint8_t alpha);
+void ui_ring_alpha(int x, int y, int w, int h, int r, int thick,
+                   uint16_t color, uint8_t alpha);
+void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r);
+void ui_glass_pill(const Theme *t, int x, int y, int w, int h);
 void ui_gradient_v(int x, int y, int w, int h, uint16_t top, uint16_t bottom);
 void ui_gradient_round(int x, int y, int w, int h, int r, uint16_t top,
                        uint16_t bottom);

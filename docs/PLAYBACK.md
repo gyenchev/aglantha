@@ -19,17 +19,22 @@ episode list, not from the watched state.
 
 | Key | Action |
 |---|---|
-| Triangle / Start / Select | Show or hide the transport deck |
+| Triangle / Start / Select | Show or hide the control panel |
 | Cross | Pause / resume |
-| Left / Right | Seek −10 s / +10 s when the deck is down; select a control when it is up |
+| Left / Right | Seek −10 s / +10 s when the panel is down; select a control when it is up |
 | L / R | Seek −30 s / +30 s |
 | Up / Down | Console volume; +3 dB steps in the digital boost above 100% |
 | Square | Skip the intro/credits chip when shown, otherwise subtitles on/off |
-| Circle | Close the panel, then the deck, then leave the player |
+| Circle | Close the panel, then the control panel, then leave the player |
 
-The deck hides after four seconds of inactivity while the film plays; pausing,
-seeking or an open panel keeps it visible. It shows the title, the seek rail
-with buffered range and chapter notches, and the −30/−10/play/+10/+30 buttons.
+The control panel hides after four seconds of inactivity while the film plays;
+pausing, seeking or an open panel keeps it visible. It shows the title/status
+strip, the buffered seek rail with chapter notches, the Subtitles and Video &
+audio functions, and the chapter-aware outer skip buttons. When a chapter
+exists in that direction they show the chapter-skip pictogram and jump to the
+previous/next chapter; otherwise they show `Back 30 seconds` /
+`Forward 30 seconds` and seek ±30 seconds. The inner buttons remain ±10 second
+skips.
 
 ## Subtitles
 

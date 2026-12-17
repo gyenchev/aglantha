@@ -1,9 +1,8 @@
-# PSP-style player OSD mockups
+# PSP-style player OSD
 
-Visual-only design direction for restyling the player OSD in the style of
-Sony's built-in PSP video player. No behaviour, button mapping or player code
-is changed by this document; the rendered mockups are attached to the review
-PR.
+Design direction for the player OSD in the style of Sony's built-in PSP video
+player. The direction is implemented in `page/page_player.c`, `view/widget.c`
+and `app/app_volume.c`; the review mockups are attached to the PR.
 
 ## Reference
 

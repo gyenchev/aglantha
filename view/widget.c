@@ -42,6 +42,99 @@ void ui_round_rect(int x, int y, int w, int h, int r, uint16_t color)
     }
 }
 
+void ui_round_alpha(int x, int y, int w, int h, int r, uint16_t color,
+                    uint8_t alpha)
+{
+    int i;
+    if (w <= 0 || h <= 0 || alpha == 0) return;
+    if (r < 1) r = 1;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (i = 0; i < h; i++) {
+        int inset = 0;
+        if (i < r) inset = r - 1 - i;
+        else if (i >= h - r) inset = i - (h - r);
+        if (w - 2 * inset > 0)
+            port_rect_alpha(x + inset, y + i, w - 2 * inset, 1, color, alpha);
+    }
+}
+
+void ui_ring_alpha(int x, int y, int w, int h, int r, int thick,
+                   uint16_t color, uint8_t alpha)
+{
+    int i, iw, ih, ir;
+    if (w <= 0 || h <= 0 || thick <= 0 || alpha == 0) return;
+    if (r < 1) r = 1;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    if (thick > w / 2) thick = w / 2;
+    if (thick > h / 2) thick = h / 2;
+    if (thick < 1) thick = 1;
+    iw = w - thick * 2;
+    ih = h - thick * 2;
+    ir = r - thick;
+    if (ir < 1) ir = 1;
+    if (ir * 2 > iw) ir = iw / 2;
+    if (ir * 2 > ih) ir = ih / 2;
+    if (ir < 1) ir = 1;
+    for (i = 0; i < h; i++) {
+        int inset = 0, l, rr;
+        if (i < r) inset = r - 1 - i;
+        else if (i >= h - r) inset = i - (h - r);
+        l = x + inset;
+        rr = x + w - inset;
+        if (rr <= l) continue;
+        if (i < thick || i >= h - thick) {
+            port_rect_alpha(l, y + i, rr - l, 1, color, alpha);
+            continue;
+        }
+        {
+            int iy = i - thick;
+            int ii = 0;
+            int il, irr;
+            if (iy < ir) ii = ir - 1 - iy;
+            else if (iy >= ih - ir) ii = iy - (ih - ir);
+            il = x + thick + ii;
+            irr = x + w - thick - ii;
+            if (il > l)
+                port_rect_alpha(l, y + i, il - l, 1, color, alpha);
+            if (rr > irr)
+                port_rect_alpha(irr, y + i, rr - irr, 1, color, alpha);
+        }
+    }
+}
+
+void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r)
+{
+    uint16_t base, rim, sheen;
+    int i, n;
+    if (!t || w <= 0 || h <= 0) return;
+    if (r < 2) r = 2;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    base = ui_mix(t->bg, t->panel, 1, 2);
+    rim = ui_mix(t->text, t->accent, 1, 3);
+    sheen = ui_mix(t->text, t->accent, 1, 2);
+    ui_round_alpha(x + 2, y + 4, w, h, r, 0x0000, 85);
+    ui_round_alpha(x + 1, y + 2, w, h, r, 0x0000, 95);
+    ui_ring_alpha(x - 1, y - 1, w + 2, h + 2, r + 1, 1, rim, 95);
+    ui_round_alpha(x, y, w, h, r, base, 218);
+    n = h / 3;
+    if (n > 20) n = 20;
+    for (i = 0; i < n; i++) {
+        int a = 26 * (n - i) / n;
+        if (a > 0)
+            port_rect_alpha(x + 3, y + 2 + i, w - 6, 1, sheen,
+                            (uint8_t)a);
+    }
+    port_rect_alpha(x + r, y, w - 2 * r, 1, t->text, 70);
+}
+
+void ui_glass_pill(const Theme *t, int x, int y, int w, int h)
+{
+    ui_glass_panel(t, x, y, w, h, h / 2);
+}
+
 void ui_gradient_v(int x, int y, int w, int h, uint16_t top, uint16_t bottom)
 {
     int bands, i;
@@ -580,7 +673,7 @@ void ui_link_lost(const Theme *t)
     int x = PORT_SCREEN_W - UI_MARGIN - s;
     int y = UI_MARGIN;
     int i;
-    ui_round_rect(x, y, s, s, 3, 0x0000);
+    ui_glass_panel(t, x, y, s, s, 3);
     port_rect(x + 3, y + 4, 10, 2, t->text);
     port_rect(x + 4, y + 7, 8, 2, t->text);
     port_rect(x + 5, y + 10, 6, 2, t->text);

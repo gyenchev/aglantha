@@ -90,7 +90,7 @@ retry.
 | Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter, including **Search this library**. Start: search; on music/playlist tabs it creates or renames as labelled. L/R: jump a screen |
 | Search | Start/Cross: type. D-pad: results or recent searches. Cross: open. Square: edit (or clear history). Triangle: switch all libraries / this library. L/R: page. Circle: back |
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Start: search |
-| Player | Triangle/Start/Select: deck. Cross: pause/play. Up/Down: console volume. Left/Right: ±10 s, L/R: ±30 s. With the deck up, Left/Right pick a control and Cross opens it. Square: skip intro/credits when shown, otherwise subtitles. Circle: close panel, then deck, then player |
+| Player | Triangle/Start/Select: control panel. Cross: pause/play. Up/Down: console volume. Left/Right: ±10 s, L/R: ±30 s. With the panel up, Left/Right pick a control (outer buttons skip chapters when available, otherwise ±30 s) and Cross opens it. Square: skip intro/credits when shown, otherwise subtitles. Circle: close panel, then control panel, then player |
 | Chapters | From Video → Chapters: Up/Down pick a chapter, Cross jumps, Left/Right step one chapter |
 | Settings | Up/down: row. Left/right: change a value. L/R: switch tabs. Cross: change/open. Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
@@ -108,7 +108,7 @@ clock on every screen.
 
 ## Video
 
-The player deck hides after four seconds while the film plays and stays while
+The player control panel hides after four seconds while the film plays and stays while
 paused. Subtitle size, position, outline, background and delay apply
 immediately; a text track can be swapped live. Stream quality, audio track,
 buffer and SD cache are staged: closing the panel with Circle applies them at

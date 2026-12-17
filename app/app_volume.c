@@ -176,6 +176,26 @@ void app_volume_step(App *a, int dir)
             a->vol_ratchet.boost_db);
 }
 
+static void vol_speaker(int cx, int cy, uint16_t color)
+{
+    int i, dy, d;
+    port_rect(cx - 11, cy - 4, 6, 9, color);
+    for (i = 0; i < 9; i++) {
+        int half = 4 + i / 2;
+        port_rect(cx - 5 + i, cy - half, 1, half * 2 + 1, color);
+    }
+    for (dy = -5; dy <= 5; dy++) {
+        for (d = 7; d >= 0; d--)
+            if (d * d + dy * dy <= 49) break;
+        port_rect(cx - 2 + d, cy + dy, 1, 2, color);
+    }
+    for (dy = -8; dy <= 8; dy++) {
+        for (d = 11; d >= 0; d--)
+            if (d * d + dy * dy <= 121) break;
+        port_rect(cx - 2 + d, cy + dy, 1, 2, color);
+    }
+}
+
 void app_volume_draw(App *a, const Theme *t)
 {
     char level[24];
@@ -183,9 +203,8 @@ void app_volume_draw(App *a, const Theme *t)
     uint32_t now;
     int pct;
     int x, y, i;
-    int w, h, bar_x, bar_w, bar_h;
-    int filled;
-    uint16_t fill;
+    int w, h, bar_x, bar_w, bar_y, bar_h, filled, fill_w;
+    uint16_t fill, track;
 
     if (!a || !t) return;
     now = port_now_ms();
@@ -198,39 +217,56 @@ void app_volume_draw(App *a, const Theme *t)
     w = vol_px(236);
     h = vol_px(46);
     x = (PORT_SCREEN_W - w) / 2;
-    y = vol_px(30);
-    ui_panel(t, x, y, w, h,
-             ui_mix(t->panel, t->panel_hi, 1, 2),
-             a->vol_osd_boost > 0 ? t->accent : t->accent_dim);
-
-    text_draw(x + vol_px(10), y + vol_px(6), "Volume", 1, t->text_dim);
+    y = vol_px(16);
+    {
+        int r = vol_px(12);
+        if (r < 8) r = 8;
+        if (r > h / 2) r = h / 2;
+        ui_glass_panel(t, x, y, w, h, r);
+    }
+    vol_speaker(x + vol_px(22), y + vol_px(15), t->text);
+    text_draw(x + vol_px(38), y + vol_px(5), "Volume", 1, t->text);
     if (a->vol_muted) {
-        i = x + w - vol_px(10) - text_width("Muted", 1);
-        text_draw(i, y + vol_px(6), "Muted", 1, t->warn);
+        i = x + w - vol_px(14) - text_width("Muted", 1);
+        text_draw(i, y + vol_px(5), "Muted", 1, t->warn);
     } else {
         snprintf(level, sizeof(level), "%d%%", pct);
-        i = x + w - vol_px(10) - text_width(level, 1);
-        text_draw(i, y + vol_px(6), level, 1, t->text);
+        i = x + w - vol_px(14) - text_width(level, 1);
+        text_draw(i, y + vol_px(5), level, 1, t->text);
         if (a->vol_osd_boost > 0) {
             snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
             text_draw(i - vol_px(8) - text_width(boost, 1),
-                      y + vol_px(6), boost, 1, t->accent);
+                      y + vol_px(5), boost, 1, t->accent);
         }
     }
 
-    bar_x = x + vol_px(10);
-    bar_w = w - vol_px(20);
+    bar_x = x + vol_px(14);
+    bar_w = w - vol_px(28);
+    bar_y = y + vol_px(28);
     bar_h = vol_px(7);
+    if (bar_h < 4) bar_h = 4;
     filled = (a->vol_osd_vol * 30 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
     if (filled > 30) filled = 30;
     if (a->vol_muted)
         fill = t->warn;
     else
-        fill = a->vol_osd_boost > 0 ? t->accent : t->text_dim;
-    for (i = 0; i < 30; i++) {
-        int x0 = bar_x + bar_w * i / 30;
-        int x1 = bar_x + bar_w * (i + 1) / 30;
-        port_rect(x0, y + vol_px(28), x1 - x0 - 1, bar_h,
-                  i < filled ? fill : t->panel);
+        fill = a->vol_osd_boost > 0 ? t->accent : t->text;
+    track = ui_mix(t->panel, t->bar_bg, 1, 2);
+    ui_round_alpha(bar_x, bar_y, bar_w, bar_h, bar_h / 2, track, 220);
+    fill_w = bar_w * pct / 100;
+    if (fill_w < bar_h && pct > 0) fill_w = bar_h;
+    if (fill_w > bar_w) fill_w = bar_w;
+    if (fill_w > 0)
+        ui_round_rect(bar_x, bar_y, fill_w, bar_h, bar_h / 2, fill);
+    for (i = 1; i < 30; i++) {
+        int sx = bar_x + bar_w * i / 30;
+        port_rect_alpha(sx, bar_y, 1, bar_h, 0x0000, 90);
+    }
+    if (pct > 0) {
+        int kx = bar_x + fill_w;
+        if (kx < bar_x + 4) kx = bar_x + 4;
+        if (kx > bar_x + bar_w - 4) kx = bar_x + bar_w - 4;
+        ui_round_rect(kx - 4, bar_y + bar_h / 2 - 4, 8, 8, 4, t->text);
+        ui_round_rect(kx - 2, bar_y + bar_h / 2 - 2, 4, 4, 2, t->accent);
     }
 }

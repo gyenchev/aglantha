@@ -575,6 +575,38 @@ static void test_player_osd(void)
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.autoplay_state, 0);
     CHECK_STR(a.player_item.id, "e2");
+
+    /* Outer transport skip: jump to the next chapter when one exists,
+     * otherwise fall back to 30 seconds. */
+    {
+        static int worker_dummy;
+        a.worker = (NetWorker *)&worker_dummy;
+        pf_strlcpy(a.player_item.id, "m1", sizeof(a.player_item.id));
+        a.player_item.runtime_ticks = 3600LL * 10000000LL;
+        a.chapter_count = 3;
+        a.chapters[0].start_ticks = 0;
+        a.chapters[1].start_ticks = 300LL * 10000000LL;
+        a.chapters[2].start_ticks = 900LL * 10000000LL;
+        a.video_state = 2;
+        a.video_osd_panel = PF_OSD_PANEL_NONE;
+        a.video_osd = 1;
+        a.video_osd_sel = PF_OSD_FWD30;
+        a.video_seeking = 0;
+        a.video_seek_pending = 1;
+        a.video_seek_ticks = 100LL * 10000000LL;
+        page_player_input(&a, PFK_CROSS);
+        CHECK_INT(a.video_seek_pending, 1);
+        CHECK_INT(a.video_seek_ticks, 300LL * 10000000LL);
+
+        a.chapter_count = 1;
+        a.chapters[0].start_ticks = 0;
+        a.video_osd_sel = PF_OSD_FWD30;
+        a.video_seek_pending = 1;
+        a.video_seek_ticks = 100LL * 10000000LL;
+        page_player_input(&a, PFK_CROSS);
+        CHECK_INT(a.video_seek_ticks, 130LL * 10000000LL);
+        a.worker = NULL;
+    }
 }
 
 /* Reconnection notices stay off the picture while playback is active. */
