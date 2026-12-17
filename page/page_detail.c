@@ -173,17 +173,14 @@ static void draw_track_menu(App *a, const Theme *t, Page *p)
         if (p->menu == 2 && pos == 0) pf_strlcpy(label, "Off", sizeof(label));
         else detail_track_label(d, p->menu == 1 ? 0 : 1, track, label,
                                 sizeof(label));
-        if (focused) {
-            ui_gradient_round(x + 5, ry, w - 10, row_h - 2, 3,
-                              ui_mix(t->accent, 0xFFFF, 1, 6), t->accent);
-        }
-        text_draw(x + 12, ry + (row_h - text_line_height(1)) / 2, label, 1,
-                  focused ? t->on_accent : t->text);
+        if (focused)
+            ui_row_focus(t, x + 4, ry, w - 8, row_h - 2, 1);
+        text_draw(x + 14, ry + (row_h - text_line_height(1)) / 2, label, 1,
+                  focused ? t->text : t->text_dim);
         if ((p->menu == 1 && track == p->audio_index) ||
             (p->menu == 2 && track == p->sub_index))
             text_draw(x + w - 20, ry + (row_h - text_line_height(1)) / 2,
-                      "\xE2\x9C\x93", 1,
-                      focused ? t->on_accent : t->good);
+                      "\xE2\x9C\x93", 1, focused ? t->text : t->good);
     }
     snprintf(footer, sizeof(footer), "%s Apply  %s Close",
              UI_BTN_CROSS, UI_BTN_CIRCLE);
@@ -262,12 +259,7 @@ static void draw_resume_popup(App *a, const Theme *t, Page *p)
         int ry = y + 34 + i * 24;
         const char *label = i == 0 ? line : "Start over";
         int on = p->resume_focus == i;
-        if (on) {
-            ui_gradient_round(x + 6, ry, w - 12, 22, 3,
-                              ui_mix(t->panel_hi, t->accent, 1, 8),
-                              t->panel_hi);
-            port_rect(x + 7, ry + 2, 3, 18, t->accent);
-        }
+        if (on) ui_row_focus(t, x + 6, ry, w - 12, 22, 1);
         if (i == 1)
             text_draw_max(x + 30, ry + 4, label, 1,
                           on ? t->text : t->text_dim, w - 50);
@@ -505,12 +497,9 @@ static void detail_draw_episode_list(App *a, const Theme *t, Page *p)
         if (idx >= a->episode_count) break;
         ep = &a->episodes[idx];
         focused = p->detail_zone == 1 && idx == p->episode_focus;
-        if (focused) {
-            ui_gradient_round(UI_MARGIN, y, PORT_SCREEN_W - UI_MARGIN * 2,
-                              EPISODE_ROW_H - 2, 3,
-                              ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-            ui_round_rect(UI_MARGIN + 1, y + 2, 3, EPISODE_ROW_H - 6, 2, t->accent);
-        }
+        if (focused)
+            ui_row_focus(t, UI_MARGIN, y, PORT_SCREEN_W - UI_MARGIN * 2,
+                         EPISODE_ROW_H - 2, 1);
         if (ep->season_number > 0 && ep->episode_number > 0)
             snprintf(num, sizeof(num), "S%dE%d", ep->season_number,
                      ep->episode_number);
@@ -617,19 +606,15 @@ static void draw_music_track_row(App *a, const Theme *t, Page *p, int idx,
     int focused = (p->detail_zone == 1 || p->detail_zone == 2) &&
                   idx == p->episode_focus;
     char num[24], dur[24], plays[24];
-    if (focused) {
-        ui_gradient_round(UI_MARGIN, y, PORT_SCREEN_W - UI_MARGIN * 2, 20, 3,
-                          ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-        ui_round_rect(UI_MARGIN + 1, y + 2, 3, 16, 2, t->accent);
-    }
+    if (focused)
+        ui_row_focus(t, UI_MARGIN, y, PORT_SCREEN_W - UI_MARGIN * 2, 20, 1);
     if (it->disc_number > 1)
         snprintf(num, sizeof(num), "%d-%02d", it->disc_number, it->track_number);
     else
         snprintf(num, sizeof(num), "%02d", it->track_number > 0
                                               ? it->track_number : idx + 1);
     text_draw(UI_MARGIN + 6, y + 3, num, 1, t->accent);
-    text_draw_max(UI_MARGIN + 42, y + 3, it->name, 1,
-                  focused ? t->accent : t->text, 300);
+    text_draw_max(UI_MARGIN + 42, y + 3, it->name, 1, t->text, 300);
     if (it->runtime_ticks > 0) {
         pf_format_ticks(dur, sizeof(dur), it->runtime_ticks);
         text_draw(PORT_SCREEN_W - UI_MARGIN - text_width(dur, 1) - 46,

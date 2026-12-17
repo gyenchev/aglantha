@@ -81,26 +81,28 @@ the kernel reclaims the threads.
 ## Visual style
 
 The shell keeps the same layout metrics but uses a glassy, PS3-inspired
-surface: a still vertical background gradient, rounded panels and
-buttons with a top highlight and bottom shade, a cyan/teal accent per theme,
-and a pulsing focus glow on cards, chips and buttons.
+surface: a static layered wave backdrop and vertical gradient, translucent
+navy glass panels and pills with a thin ice rim and top sheen, a cyan/teal
+accent per theme, and a rounded blue focus halo on rows, cards, chips, tiles
+and tabs. Semantic panels keep their bad/warn/good tone. See
+`docs/PSP_APP_STYLE.md` for the app-wide chrome and settings tab-focus
+behaviour.
 
 Navigation uses short, cheap transitions (no per-frame allocation):
 
 | Motion | Duration |
 |---|---|
 | Library one-row slide | 120 ms |
-| List focus highlight slide | 90 ms |
-| Settings tab pill / focus row | 140 / 90 ms |
+| List / settings row focus slide | 90 ms |
 | Menu pop-in (sort, filter, tracks) | 140 ms |
 | Page fade-in and header accent sweep | 160 / 180 ms |
 
 All animations are time-based (`port_now_ms`) and run inside the normal frame
 loop.
 
-Focused posters keep their artwork untouched: the glow is drawn as a frame
-around the card (pulsing smoothly from `ui_focus_pulse`, which rises and falls
-instead of snapping back), never as a translucent wash over the image.
+Focused posters keep their artwork untouched: the halo is drawn as a glass
+ring around the card (pulsing smoothly from `ui_focus_pulse`, which rises and
+falls instead of snapping back), never as a translucent wash over the image.
 
 Controller prompts use a separate baked 4×4 icon atlas: blue Cross, red Circle,
 pink Square and green Triangle keycaps, plus L/R keycaps, long labelled

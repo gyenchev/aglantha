@@ -114,17 +114,8 @@ void page_connect_draw(App *a)
         int y = 88 + i * 24;
         int focused = a->connect_focus == i;
         connect_field_value(a, i, buf, sizeof(buf));
-        if (focused) {
-            int pulse = ui_focus_pulse(36, 34);
-            port_rect_alpha(UI_MARGIN - 2, y - 2, PORT_SCREEN_W - 16, 25,
-                            t->accent, pulse);
-        }
-        ui_round_rect(UI_MARGIN, y, PORT_SCREEN_W - 20, 21, 3,
-                      focused ? t->accent_dim : t->panel);
-        ui_gradient_round(UI_MARGIN + 1, y + 1, PORT_SCREEN_W - 22, 19, 2,
-                          focused ? ui_mix(t->panel_hi, t->accent, 1, 4)
-                                  : ui_mix(t->bg_alt, 0xFFFF, 1, 10),
-                          focused ? t->panel : t->bg_alt);
+        if (focused) ui_row_focus(t, UI_MARGIN, y, PORT_SCREEN_W - 20, 21, 1);
+        else ui_glass_panel(t, UI_MARGIN, y, PORT_SCREEN_W - 20, 21, 4);
         text_draw(18, y + 3, connect_field_label(i), 1,
                   focused ? t->accent : t->text_dim);
         text_draw_max(116, y + 3, buf[0] ? buf : "(empty)", 1, t->text,

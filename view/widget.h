@@ -15,6 +15,10 @@ void ui_ring_alpha(int x, int y, int w, int h, int r, int thick,
                    uint16_t color, uint8_t alpha);
 void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r);
 void ui_glass_pill(const Theme *t, int x, int y, int w, int h);
+void ui_focus_tile(const Theme *t, int x, int y, int w, int h, int r);
+void ui_toggle(const Theme *t, int x, int y, int w, int h, int on, int focused);
+void ui_slider(const Theme *t, int x, int y, int w, int steps, int index,
+               int focused);
 void ui_gradient_v(int x, int y, int w, int h, uint16_t top, uint16_t bottom);
 void ui_gradient_round(int x, int y, int w, int h, int r, uint16_t top,
                        uint16_t bottom);
@@ -55,6 +59,9 @@ void ui_badge(const Theme *t, int x, int y, const char *text, uint16_t fill,
 /* Small tab bar used by the VPN page. */
 void ui_tabs(const Theme *t, int x, int y, int w, int h,
              const char *const *labels, int count, int active);
+/* Tab bar with a distinct focus ring for arrow-key tab navigation. */
+void ui_tabs_ex(const Theme *t, int x, int y, int w, int h,
+                const char *const *labels, int count, int active, int focus);
 /* Label, primary value and optional secondary value. */
 void ui_stat_tile(const Theme *t, int x, int y, int w, int h,
                   const char *label, const char *value, const char *sub,

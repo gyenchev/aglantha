@@ -293,8 +293,17 @@ void page_home_draw(App *a)
         HomeSec *s = &secs[i];
         int focused = i == p->section;
         int cy = home_content_y(a, y);
-        text_draw(UI_MARGIN, y + home_pad_top(a), s->label, 1,
-                  focused ? t->accent : t->text_dim);
+        {
+            int lh = text_line_height(1);
+            int chip_w = text_width(s->label, 1) + 26;
+            ui_glass_panel(t, UI_MARGIN, y + home_pad_top(a) - 2, chip_w,
+                           lh + 4, (lh + 4) / 2);
+            if (focused)
+                port_rect(UI_MARGIN + 6, y + home_pad_top(a) + 1, 2, lh - 2,
+                          t->accent);
+            text_draw(UI_MARGIN + (focused ? 13 : 12), y + home_pad_top(a),
+                      s->label, 1, focused ? t->text : t->text_dim);
+        }
         if (s->kind == 0) {
             int j, ax;
             int cw = home_chip_w(a);
@@ -308,31 +317,22 @@ void page_home_draw(App *a)
             for (j = 0; j < s->count; j++) {
                 const Item *it = &s->items[j];
                 int cx = UI_MARGIN + j * stride - sx;
-                uint16_t fill;
+                int on = focused && j == p->focus;
                 if (cx > PORT_SCREEN_W || cx + cw < 0) continue;
-                fill = (focused && j == p->focus) ? t->accent : t->panel_hi;
-                if (focused && j == p->focus) {
-                    int pulse = ui_focus_pulse(40, 36);
-                    port_rect_alpha(cx - 2, cy - 2, cw + 4, ch + 4,
-                                    t->accent, pulse);
-                }
-                ui_round_rect(cx, cy, cw, ch, 3,
-                              (focused && j == p->focus) ? t->selection
-                                                         : t->panel);
-                ui_gradient_round(cx + 1, cy + 1, cw - 2, ch - 2, 2,
-                                  (focused && j == p->focus)
-                                      ? ui_mix(t->accent, 0xFFFF, 1, 5)
-                                      : ui_mix(t->panel_hi, 0xFFFF, 1, 10),
-                                  fill);
-                ax = cx + 8;
+                if (on) ui_focus_tile(t, cx, cy, cw, ch, 4);
+                else ui_glass_panel(t, cx, cy, cw, ch, 4);
+                if (on)
+                    port_rect(cx + 6, cy + 5, 2, ch - 10, t->accent);
+                ax = cx + 12;
                 {
                     char label[40];
-                    text_ellipsize(label, sizeof(label), it->name, cw - 34, 1);
-                    text_draw(ax, cy + 6, label, 1,
-                              (focused && j == p->focus) ? t->on_accent : t->text);
+                    int maxw = cw - 18;
+                    if (on) maxw = cw - 22;
+                    text_ellipsize(label, sizeof(label), it->name,
+                                   maxw > 4 ? maxw : 4, 1);
+                    text_draw(ax + (on ? 1 : 0), cy + 6, label, 1,
+                              on ? t->text : t->text_dim);
                 }
-                port_rect(cx + 2, cy + 5, 4, 18,
-                          (focused && j == p->focus) ? t->on_accent : t->accent_dim);
             }
         } else {
             int j;

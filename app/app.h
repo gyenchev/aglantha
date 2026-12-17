@@ -454,8 +454,7 @@ typedef struct App {
     int  connect_focus;
     int  settings_scroll;
     int  settings_tab;
-    int  settings_tab_from;
-    uint32_t settings_tab_at;
+    int  settings_tab_focus;   /* Up moved focus from rows to the tab pills */
     int  settings_focus_from;
     uint32_t settings_focus_at;
     uint32_t page_anim_at;

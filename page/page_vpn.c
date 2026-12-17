@@ -251,11 +251,9 @@ static void draw_peers(App *a, const NwStats *st)
         int py = y + i * rh;
         int focused = first + i == p->vpn_peer_focus;
         uint16_t sc = peer->up ? t->good : (peer->handshaking ? t->warn : t->bad);
+        ui_glass_panel(t, x, py, w, rh - 2, 6);
         if (focused)
-            ui_gradient_round(x, py, w, rh - 2, 3,
-                              ui_mix(t->panel_hi, t->accent, 1, 12), t->panel_hi);
-        else
-            ui_panel(t, x, py, w, rh - 2, t->panel, t->panel_hi);
+            ui_row_focus(t, x, py, w, rh - 2, 1);
         port_rect(x + 8, py + 9, 5, 5, sc);
         snprintf(line, sizeof(line), "Peer %d  %s", first + i + 1,
                  peer->up ? "up" : (peer->handshaking ? "connecting" : "down"));

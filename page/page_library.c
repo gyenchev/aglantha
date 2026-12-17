@@ -384,22 +384,22 @@ static void draw_menu(App *a, const Theme *t, Page *p)
         int ry = y + 24 + i * 24;
         int on = (p->menu == 1 ? a->cfg.sort_mode : a->cfg.filter_mode) == i;
         if (i == p->menu_focus) {
-            ui_round_rect(x + 4, ry, w - 8, 22, 3, t->accent);
-            text_draw(x + 12, ry + 2, names[i], 1, t->on_accent);
+            ui_row_focus(t, x + 4, ry, w - 8, 22, 1);
+            text_draw(x + 14, ry + 2, names[i], 1, t->text);
         } else {
-            text_draw(x + 12, ry + 2, names[i], 1, t->text);
+            text_draw(x + 14, ry + 2, names[i], 1, t->text);
         }
         if (on) text_draw(x + w - 22, ry + 2, "\xE2\x9C\x93", 1,
-                          i == p->menu_focus ? t->on_accent : t->good);
+                          i == p->menu_focus ? t->text : t->good);
     }
     if (p->menu == 2) {
         int ry = y + 24 + count * 24;
         port_rect(x + 8, ry, w - 16, 1, t->panel_hi);
         if (p->menu_focus == count) {
-            ui_round_rect(x + 4, ry + 2, w - 8, 22, 3, t->accent);
-            text_draw(x + 12, ry + 4, "Search this library", 1, t->on_accent);
+            ui_row_focus(t, x + 4, ry + 2, w - 8, 22, 1);
+            text_draw(x + 14, ry + 4, "Search this library", 1, t->text);
         } else {
-            text_draw(x + 12, ry + 4, "Search this library", 1, t->text);
+            text_draw(x + 14, ry + 4, "Search this library", 1, t->text);
         }
     }
     text_draw(x + 8, y + h - 18, UI_BTN_CROSS " Apply  " UI_BTN_CIRCLE " Close", 1, t->text_faint);
@@ -490,11 +490,10 @@ static void library_draw_list_row(App *a, const Theme *t, Page *p, int idx,
             if (elapsed > 700 && span > 0)
                 off = (int)(((elapsed - 700) * 36 / 1000) % (uint32_t)span);
             ui_clip_push(name_x, y, name_max, row_h);
-            text_draw(name_x - off, text_y, it->name, 1, t->accent);
+            text_draw(name_x - off, text_y, it->name, 1, t->text);
             ui_clip_pop();
         } else {
-            text_draw_max(name_x, text_y, it->name, 1,
-                          focused ? t->accent : t->text, name_max);
+            text_draw_max(name_x, text_y, it->name, 1, t->text, name_max);
         }
         if (sub[0] && nw + 24 < name_max)
             text_draw_max(name_x + nw + 8, text_y, sub, 1, t->text_dim,

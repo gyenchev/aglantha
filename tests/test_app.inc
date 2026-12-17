@@ -712,6 +712,32 @@ static void test_input_repeat(void)
     in.held = PFK_BIT(PFK_R);
     app_input(&a, &in);
     CHECK_INT(a.settings_tab, 3);
+
+    /* Settings tab pills are focusable: Up from the first row enters the tab
+     * bar, Left/Right moves between tabs, Down returns to the rows. */
+    a.settings_tab = 0;
+    a.settings_tab_focus = 0;
+    p->detail_focus = 0;
+    page_settings_input(&a, PFK_UP);
+    CHECK_INT(a.settings_tab_focus, 1);
+    page_settings_input(&a, PFK_RIGHT);
+    CHECK_INT(a.settings_tab, 1);
+    CHECK_INT(a.settings_tab_focus, 1);
+    page_settings_input(&a, PFK_LEFT);
+    CHECK_INT(a.settings_tab, 0);
+    page_settings_input(&a, PFK_DOWN);
+    CHECK_INT(a.settings_tab_focus, 0);
+    CHECK_INT(a.settings_tab, 0);
+    page_settings_input(&a, PFK_UP);
+    CHECK_INT(a.settings_tab_focus, 1);
+    page_settings_input(&a, PFK_CROSS);
+    CHECK_INT(a.settings_tab_focus, 0);
+    a.settings_tab = 0;
+    a.settings_tab_focus = 0;
+    p->detail_focus = 1;
+    page_settings_input(&a, PFK_UP);
+    CHECK_INT(a.settings_tab_focus, 0);
+    CHECK_INT(p->detail_focus, 0);
 }
 
 static void test_refresh(void)
