@@ -188,6 +188,19 @@ static int update_chunk(void *ctx, const uint8_t *data, size_t len)
     return 1;
 }
 
+static void update_zip_progress(void *ud, unsigned long done,
+                                unsigned long total)
+{
+    NetWorker *w = (NetWorker *)ud;
+    if (!w) return;
+    if (total > 0 && done > total) done = total;
+    nw_lock(w);
+    w->update_phase = NW_UPDATE_PHASE_INSTALL;
+    w->update_bytes = done;
+    w->update_total = total;
+    nw_unlock(w);
+}
+
 void nw_job_update_download(NetWorker *w, NetJob *j)
 {
     NwUpdateDownloadEvent ev;
@@ -269,7 +282,7 @@ void nw_job_update_download(NetWorker *w, NetJob *j)
     }
 
     nw_lock(w);
-    w->update_active = 1;
+    w->update_phase = NW_UPDATE_PHASE_DOWNLOAD;
     w->update_bytes = 0;
     w->update_total = (unsigned long)j->ticks;
     nw_unlock(w);
@@ -280,7 +293,9 @@ void nw_job_update_download(NetWorker *w, NetJob *j)
     port_fs_close(sink.staged_fd);
     if (sink.tmp_fd >= 0) port_fs_close(sink.tmp_fd);
     nw_lock(w);
-    w->update_active = 0;
+    w->update_phase = NW_UPDATE_PHASE_INSTALL;
+    w->update_bytes = package ? 0 : (unsigned long)sink.expected;
+    w->update_total = (unsigned long)sink.expected;
     nw_unlock(w);
 
     if (r != PF_OK || sink.failed) {
@@ -302,8 +317,8 @@ void nw_job_update_download(NetWorker *w, NetJob *j)
     }
 
     if (package) {
-        r = pf_zip_extract(zip_path, pkg_dir, "PSP/GAME/AGLANTHA/", err,
-                           sizeof(err));
+        r = pf_zip_extract(zip_path, pkg_dir, "PSP/GAME/AGLANTHA/",
+                           update_zip_progress, w, err, sizeof(err));
         port_fs_remove(zip_path);
         if (r != PF_OK) {
             snprintf(ev.err, sizeof(ev.err), "%s",
@@ -360,6 +375,12 @@ void nw_job_update_download(NetWorker *w, NetJob *j)
         pending.size = sink.written;
     }
 
+    nw_lock(w);
+    w->update_phase = NW_UPDATE_PHASE_INSTALL;
+    w->update_bytes = 1;
+    w->update_total = 1;
+    nw_unlock(w);
+
     pf_strlcpy(pending.version, j->name, sizeof(pending.version));
     pf_strlcpy(pending.target, target, sizeof(pending.target));
     pf_strlcpy(pending.staged, staged, sizeof(pending.staged));
@@ -394,6 +415,8 @@ done:
     nw_lock(w);
     w->update = ev;
     w->update_ready = 1;
-    w->update_active = 0;
+    w->update_phase = NW_UPDATE_PHASE_IDLE;
+    w->update_bytes = 0;
+    w->update_total = 0;
     nw_unlock(w);
 }

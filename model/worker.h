@@ -222,6 +222,13 @@ typedef struct NwUpdateListEvent {
     char         err[API_ERR_MAX];
 } NwUpdateListEvent;
 
+/* Worker progress phases for nw_update_progress(). */
+enum {
+    NW_UPDATE_PHASE_IDLE = 0,
+    NW_UPDATE_PHASE_DOWNLOAD = 1,
+    NW_UPDATE_PHASE_INSTALL = 2      /* unzipping / staging the update */
+};
+
 /* Result of staging an EBOOT under <data>/staging/EBOOT.PBP.  On success the
  * pending file is already written and the main thread only has to launch the
  * staged build. */
@@ -367,7 +374,7 @@ int  nw_take_update(NetWorker *w, NwUpdateDownloadEvent *out);
 void nw_request_issue(NetWorker *w, int req, const char *title_id,
                       const char *token);
 int  nw_take_issue(NetWorker *w, NwIssueEvent *out);
-void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+void nw_update_progress(NetWorker *w, int *phase, unsigned long *bytes,
                         unsigned long *total);
 /* Best-effort playback reporting; failures never reach the UI. */
 void nw_request_report(NetWorker *w, const PfPlaybackReport *report);

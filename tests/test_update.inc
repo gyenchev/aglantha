@@ -3,6 +3,7 @@
  * self-commit, plus the worker/UI flow against the fake server. */
 #include "model/update.h"
 #include "model/worker.h"
+#include "model/zip.h"
 #include "io/http.h"
 #include "io/net.h"
 #include "port/port.h"
@@ -323,6 +324,14 @@ static void test_update_commit(void)
     }
 }
 
+static void update_zip_progress_cb(void *ud, unsigned long done,
+                                   unsigned long total)
+{
+    int *calls = (int *)ud;
+    if (calls) (*calls)++;
+    CHECK(done <= total);
+}
+
 static int update_wait_list(NetWorker *w, NwUpdateListEvent *ev, int timeout_ms)
 {
     int waited = 0;
@@ -472,6 +481,24 @@ static void test_update_worker(void)
         CHECK(port_fs_exists(path));
     }
 
+    /* Empty ZIP still reports completion through the extractor callback. */
+    {
+        static const uint8_t empty_zip[22] = {
+            0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        };
+        char zpath[PF_UPDATE_PATH_MAX], outdir[PF_UPDATE_PATH_MAX];
+        char zerr[160] = "";
+        int calls = 0;
+        update_write(dir, "empty.zip", empty_zip, sizeof(empty_zip));
+        pf_path_join(zpath, sizeof(zpath), dir, "empty.zip");
+        pf_path_join(outdir, sizeof(outdir), dir, "empty-out");
+        port_fs_mkdir(outdir);
+        CHECK_INT(pf_zip_extract(zpath, outdir, "", update_zip_progress_cb,
+                                 &calls, zerr, sizeof(zerr)), PF_OK);
+        CHECK(calls >= 1);
+    }
+
     /* GitHub is public: an enabled VPN must not block or tunnel the check. */
     s.vpn_enabled = 1;
     pf_strlcpy(s.vpn_config_path, "/nonexistent/wg-test.conf",
@@ -555,6 +582,19 @@ static void test_update_ui(void)
     CHECK_INT(app.confirm_active, 1);
     CHECK(strstr(app.confirm_msg, "Install v99.0.0") != NULL);
     app_tap(&app, PFK_CROSS);
+    {
+        int waited = 0, ready = 0;
+        while (waited < 20000) {
+            app_pump(&app, 1);
+            if (app.update_dl_state == 2) { ready = 1; break; }
+            if (app.update_dl_state == 3) break;
+            port_sleep_ms(10);
+            waited += 10;
+        }
+        CHECK_INT(ready, 1);
+        CHECK_INT(app.update_launch_pending, 1);
+        CHECK((int32_t)(app.update_launch_at - port_now_ms()) > 1500);
+    }
     CHECK(app_wait(&app, pred_update_done, 20000));
     /* The host has no CFW loader, so the launch returns and the page keeps a
      * clear manual-fallback message.  The staged file is still on disk. */

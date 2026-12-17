@@ -12,6 +12,8 @@
 
 #define APP_PAGE_MAX 8
 #define APP_TOAST_MS 3000
+/* Keep the "will restart" notice readable before launching the staged build. */
+#define APP_UPDATE_LAUNCH_DELAY_MS 3000
 
 enum {
     PF_OSD_REW30 = 0,
@@ -405,7 +407,9 @@ typedef struct App {
     int  update_state;      /* LoadState for the releases list */
     int  update_req;
     PfUpdateList update_list;
-    int  update_dl_state;   /* 0 idle, 1 downloading, 2 ready, 3 failed */
+    int  update_dl_state;   /* 0 idle, 1 downloading/installing, 2 ready, 3 failed */
+    int  update_dl_phase;   /* 1 downloading, 2 unzipping/staging */
+    int  update_install_pct;
     int  update_dl_req;
     unsigned long update_dl_bytes;
     unsigned long update_dl_total;

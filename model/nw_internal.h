@@ -248,7 +248,7 @@ struct NetWorker {
     NwIssueEvent issue;
     int issue_ready;
     char issue_token[PF_REPORT_TOKEN_MAX];
-    int update_active;
+    int update_phase;
     unsigned long update_bytes;
     unsigned long update_total;
     uint8_t *update_body;

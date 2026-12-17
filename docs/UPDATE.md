@@ -12,9 +12,11 @@ the stable releases that carry an update asset, newest first.
 
 Aglantha prefers the full `aglantha-psp.zip`, so `fonts/` and any future loose
 files are updated too. Older releases that only attach a bare `EBOOT.PBP` still
-work. It downloads the asset, stages it and restarts itself. The new build
-replaces `EBOOT.PBP`, applies the bundled files, then deletes the staged copy.
-Settings, cache and credentials are preserved.
+work. It downloads the asset with download progress, then shows install progress
+while unpacking and staging the update. The restart notice waits three seconds
+so it can be read before the new build starts. The new build replaces
+`EBOOT.PBP`, applies the bundled files, then deletes the staged copy. Settings,
+cache and credentials are preserved.
 
 If the automatic restart does not happen, the app shows a manual fallback.
 Reboot once; the next start cleans up the unfinished staging.
