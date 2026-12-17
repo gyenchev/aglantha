@@ -947,6 +947,17 @@ static void test_app(void)
         CHECK_INT(page_home_section_count(&app), 6);
     }
 
+    /* The reconnect screen uses the SSID, falling back to generic Wi-Fi. */
+    {
+        char wifi[64];
+        host_net_set_name("Home Wi-Fi");
+        CHECK_INT(port_net_connection_name(wifi, sizeof(wifi)), 1);
+        CHECK_STR(wifi, "Home Wi-Fi");
+        host_net_set_name("");
+        CHECK_INT(port_net_connection_name(wifi, sizeof(wifi)), 0);
+        host_net_set_name("Home Wi-Fi");
+    }
+
     /* A dead link is a reconnect screen, not a Jellyfin failure: the failed
      * load enters the wait and the page reloads when the link returns. */
     host_net_set(PORT_NET_DOWN);

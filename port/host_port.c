@@ -369,6 +369,22 @@ void port_wait_hook(void)
 PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
 void port_net_set_preferred_profile(int id) { (void)id; }
 
+static char g_net_name[64] = "Home Wi-Fi";
+
+void host_net_set_name(const char *name)
+{
+    pf_strlcpy(g_net_name, name ? name : "", sizeof(g_net_name));
+}
+
+int port_net_connection_name(char *name, size_t cap)
+{
+    if (!name || cap == 0) return 0;
+    name[0] = 0;
+    if (!g_net_name[0]) return 0;
+    pf_strlcpy(name, g_net_name, cap);
+    return name[0] != 0;
+}
+
 int port_net_current_profile(char *name, size_t cap)
 {
     if (name && cap) name[0] = 0;

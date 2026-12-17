@@ -1063,6 +1063,99 @@ void port_net_set_preferred_profile(int id)
     g_pref_profile = (id > 0 && id <= 8) ? id : 0;
 }
 
+static int psp_name_copy(char *dst, size_t cap, const unsigned char *src,
+                         size_t len)
+{
+    size_t i, o = 0;
+    int valid;
+    if (!dst || cap == 0) return 0;
+    dst[0] = 0;
+    if (!src || len == 0) return 0;
+    valid = pf_utf8_valid((const char *)src, len);
+    for (i = 0; i < len && o + 1 < cap; i++) {
+        unsigned char c = src[i];
+        if (valid) {
+            if (c >= 0x20 && c != 0x7f) dst[o++] = (char)c;
+        } else {
+            dst[o++] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+        }
+    }
+    dst[o] = 0;
+    return o > 0;
+}
+
+static int psp_slot_network_name(int slot, char *name, size_t cap)
+{
+    netData nd;
+    size_t len;
+    if (slot <= 0 || slot > PF_NETPROFILE_SLOTS) return 0;
+    if (sceUtilityCheckNetParam(slot) != 0) return 0;
+    memset(&nd, 0, sizeof(nd));
+    if (sceUtilityGetNetParam(slot, PSP_NETPARAM_SSID, &nd) >= 0) {
+        nd.asString[sizeof(nd.asString) - 1] = 0;
+        len = strlen(nd.asString);
+        if (len > 0 &&
+            psp_name_copy(name, cap, (const unsigned char *)nd.asString, len))
+            return 1;
+    }
+    memset(&nd, 0, sizeof(nd));
+    if (sceUtilityGetNetParam(slot, PSP_NETPARAM_NAME, &nd) >= 0) {
+        nd.asString[sizeof(nd.asString) - 1] = 0;
+        len = strlen(nd.asString);
+        if (len > 0 &&
+            psp_name_copy(name, cap, (const unsigned char *)nd.asString, len))
+            return 1;
+    }
+    return 0;
+}
+
+int port_net_connection_name(char *name, size_t cap)
+{
+    SceNetApctlInfo info, slen;
+    netData nd;
+    char prof[64];
+    unsigned int len;
+    int i;
+
+    if (!name || cap == 0) return 0;
+    name[0] = 0;
+
+    memset(&info, 0, sizeof(info));
+    memset(&slen, 0, sizeof(slen));
+    if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SSID, &info) >= 0 &&
+        sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SSID_LENGTH, &slen) >= 0) {
+        len = slen.ssidLength;
+        if (len > 0 && len <= sizeof(info.ssid) &&
+            psp_name_copy(name, cap, info.ssid, (size_t)len))
+            return 1;
+    }
+
+    memset(&info, 0, sizeof(info));
+    if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_PROFILE_NAME, &info) >= 0) {
+        info.name[sizeof(info.name) - 1] = 0;
+        if (info.name[0]) {
+            for (i = 1; i <= PF_NETPROFILE_SLOTS; i++) {
+                if (sceUtilityCheckNetParam(i) != 0) continue;
+                memset(&nd, 0, sizeof(nd));
+                if (sceUtilityGetNetParam(i, PSP_NETPARAM_NAME, &nd) < 0)
+                    continue;
+                nd.asString[sizeof(nd.asString) - 1] = 0;
+                if (strcmp(nd.asString, info.name)) continue;
+                if (psp_slot_network_name(i, name, cap)) return 1;
+                break;
+            }
+            pf_strlcpy(prof, info.name, sizeof(prof));
+            if (psp_name_copy(name, cap, (const unsigned char *)prof,
+                              strlen(prof)))
+                return 1;
+        }
+    }
+
+    if (g_pref_profile > 0 && psp_slot_network_name(g_pref_profile, name, cap))
+        return 1;
+    return 0;
+}
+
 int port_net_current_profile(char *name, size_t cap)
 {
     SceNetApctlInfo info, ssid, slen;

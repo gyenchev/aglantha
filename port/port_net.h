@@ -29,6 +29,10 @@ void         port_net_set_preferred_profile(int id);
  * (1..8) and optionally copies the profile name.  Returns 0 when the
  * console is disconnected or the slot cannot be identified. */
 int          port_net_current_profile(char *name, size_t cap);
+/* Copies the network name the console is connecting to (or is connected to):
+ * the SSID when available, otherwise the PSP profile name.  Returns 0 when no
+ * name can be determined yet. */
+int          port_net_connection_name(char *name, size_t cap);
 /* Drops the active APCTL connection (needed before the Wi-Fi dialog opens). */
 int          port_net_disconnect(void);
 /* Connects one saved infrastructure profile (1..8). */

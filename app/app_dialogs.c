@@ -154,6 +154,7 @@ void app_begin_edit(App *a, int field)
 void app_startup_wifi_draw(App *a, const Theme *t)
 {
     const char *title, *message, *hint;
+    char title_buf[128], raw[160], wifi[64];
     if (a->startup_wifi_pending) {
         title = "Preparing Wi-Fi";
         message = "Opening network selection...";
@@ -163,7 +164,14 @@ void app_startup_wifi_draw(App *a, const Theme *t)
         message = "Turn on the PSP WLAN switch.";
         hint = "Network selection opens automatically.";
     } else if (a->startup_wifi_selected) {
-        title = "Connecting to Wi-Fi";
+        if (port_net_connection_name(wifi, sizeof(wifi))) {
+            snprintf(raw, sizeof(raw), "Connecting to %s", wifi);
+            text_ellipsize(title_buf, sizeof(title_buf), raw,
+                           PORT_SCREEN_W - 68 - 16, 2);
+            title = title_buf;
+        } else {
+            title = "Connecting to Wi-Fi";
+        }
         message = "Waiting for the PSP network connection...";
         hint = "";
     } else {
