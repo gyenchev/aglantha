@@ -54,30 +54,45 @@ static int home_chip_stride(const App *a)
     return a->cfg.ui_size == 1 ? 138 : 158;
 }
 
+#define HOME_SEC_MAX (PF_HOME_ITEMS + 4)
+#define HOME_LABEL_MAX (PF_NAME_MAX + 24)
+
 typedef struct HomeSec {
     int kind;            /* 0 libraries, 1 rail */
     const Item *items;
     int count;
-    const char *label;
+    char label[HOME_LABEL_MAX];
     int height;
 } HomeSec;
 
+/* The Libraries lane needs a compact list of the currently visible libraries.
+ * Home sections are rebuilt from the cached HomeData on every draw/input, so
+ * one UI-thread scratch copy is enough. */
+static Item g_home_visible_libraries[PF_HOME_ITEMS];
+
 static int home_sections(const App *a, HomeSec *secs)
 {
-    int n = 0;
-    if (a->cfg.home_libraries && a->home.library_count > 0) {
-        secs[n].kind = 0;
-        secs[n].items = a->home.libraries;
-        secs[n].count = a->home.library_count;
-        secs[n].label = "Libraries";
-        secs[n].height = home_lib_sec_h(a);
-        n++;
+    int n = 0, i, visible = 0;
+    if (a->home.library_count > 0) {
+        for (i = 0; i < a->home.library_count && i < PF_HOME_ITEMS; i++) {
+            const Item *lib = &a->home.libraries[i];
+            if (!settings_library_visible(&a->cfg, lib->id)) continue;
+            g_home_visible_libraries[visible++] = *lib;
+        }
+        if (visible > 0) {
+            secs[n].kind = 0;
+            secs[n].items = g_home_visible_libraries;
+            secs[n].count = visible;
+            pf_strlcpy(secs[n].label, "Libraries", sizeof(secs[n].label));
+            secs[n].height = home_lib_sec_h(a);
+            n++;
+        }
     }
     if (a->cfg.home_resume && a->home.resume_count > 0) {
         secs[n].kind = 1;
         secs[n].items = a->home.resume;
         secs[n].count = a->home.resume_count;
-        secs[n].label = "Continue watching";
+        pf_strlcpy(secs[n].label, "Continue watching", sizeof(secs[n].label));
         secs[n].height = home_rail_sec_h(a);
         n++;
     }
@@ -85,15 +100,21 @@ static int home_sections(const App *a, HomeSec *secs)
         secs[n].kind = 1;
         secs[n].items = a->home.nextup;
         secs[n].count = a->home.nextup_count;
-        secs[n].label = "Next up";
+        pf_strlcpy(secs[n].label, "Next up", sizeof(secs[n].label));
         secs[n].height = home_rail_sec_h(a);
         n++;
     }
-    if (a->cfg.home_latest && a->home.latest_count > 0) {
+    for (i = 0; i < a->home.library_count && i < PF_HOME_ITEMS; i++) {
+        const Item *lib = &a->home.libraries[i];
+        int off = a->home.latest_off[i];
+        int count = a->home.latest_n[i];
+        if (!settings_library_recent_shown(&a->cfg, lib->id)) continue;
+        if (count <= 0 || off < 0 || off + count > PF_HOME_ITEMS) continue;
         secs[n].kind = 1;
-        secs[n].items = a->home.latest;
-        secs[n].count = a->home.latest_count;
-        secs[n].label = "Recently added";
+        secs[n].items = &a->home.latest[off];
+        secs[n].count = count;
+        snprintf(secs[n].label, sizeof(secs[n].label), "Recently added in %s",
+                 lib->name);
         secs[n].height = home_rail_sec_h(a);
         n++;
     }
@@ -102,14 +123,14 @@ static int home_sections(const App *a, HomeSec *secs)
 
 int page_home_section_count(const App *a)
 {
-    HomeSec secs[4];
+    HomeSec secs[HOME_SEC_MAX];
     return home_sections(a, secs);
 }
 
 int page_home_section_items(const App *a, int section, const Item **items,
                             const char **label)
 {
-    HomeSec secs[4];
+    HomeSec secs[HOME_SEC_MAX];
     int n = home_sections(a, secs);
     if (section < 0 || section >= n) return 0;
     if (items) *items = secs[section].items;
@@ -214,7 +235,7 @@ void page_home_draw(App *a)
 {
     const Theme *t = app_theme(a);
     Page *p = app_page(a);
-    HomeSec secs[4];
+    HomeSec secs[HOME_SEC_MAX];
     int n, i, y, start_y;
     int body_y = ui_metrics()->body_y;
     int body_h = ui_metrics()->body_h;
@@ -295,14 +316,19 @@ void page_home_draw(App *a)
         int cy = home_content_y(a, y);
         {
             int lh = text_line_height(1);
-            int chip_w = text_width(s->label, 1) + 26;
+            char label[HOME_LABEL_MAX];
+            int max_w = PORT_SCREEN_W - UI_MARGIN * 2 - 30;
+            int chip_w;
+            if (max_w < 24) max_w = 24;
+            text_ellipsize(label, sizeof(label), s->label, max_w, 1);
+            chip_w = text_width(label, 1) + 26;
             ui_glass_panel(t, UI_MARGIN, y + home_pad_top(a) - 2, chip_w,
                            lh + 4, (lh + 4) / 2);
             if (focused)
                 port_rect(UI_MARGIN + 10, y + home_pad_top(a) + 2, 2,
                           lh - 4, t->accent);
             text_draw(UI_MARGIN + (focused ? 14 : 12), y + home_pad_top(a),
-                      s->label, 1, focused ? t->text : t->text_dim);
+                      label, 1, focused ? t->text : t->text_dim);
         }
         if (s->kind == 0) {
             int j, ax;
@@ -376,7 +402,7 @@ void page_home_draw(App *a)
 void page_home_input(App *a, PfKey key)
 {
     Page *p = app_page(a);
-    HomeSec secs[4];
+    HomeSec secs[HOME_SEC_MAX];
     int n;
     if (!p) return;
     if (a->net_waiting) {

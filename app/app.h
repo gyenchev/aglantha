@@ -457,6 +457,9 @@ typedef struct App {
     int  settings_tab_focus;   /* Up moved focus from rows to the tab pills */
     int  settings_focus_from;
     uint32_t settings_focus_at;
+    int  settings_lib_menu;    /* 0 none, 1 Visible libraries, 2 Recently added */
+    int  settings_lib_focus;
+    int  settings_lib_scroll;
     uint32_t page_anim_at;
     int  loading_shown;   /* the current page already shows a loading panel */
     int  diag_scroll;

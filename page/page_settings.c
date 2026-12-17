@@ -112,6 +112,36 @@ static int active_tab(const App *a)
     return tab >= 0 && tab < TAB_COUNT ? tab : 0;
 }
 
+static int settings_visible_libraries(const App *a)
+{
+    int i, n = 0;
+    for (i = 0; i < a->home.library_count && i < PF_HOME_ITEMS; i++)
+        if (settings_library_visible(&a->cfg, a->home.libraries[i].id)) n++;
+    return n;
+}
+
+static int settings_recent_libraries(const App *a)
+{
+    int i, n = 0;
+    for (i = 0; i < a->home.library_count && i < PF_HOME_ITEMS; i++)
+        if (settings_library_recent_shown(&a->cfg, a->home.libraries[i].id))
+            n++;
+    return n;
+}
+
+static int settings_lib_menu_rows(const App *a, int menu, int *rows, int cap)
+{
+    int i, n = 0;
+    for (i = 0; i < a->home.library_count && i < PF_HOME_ITEMS; i++) {
+        const Item *lib = &a->home.libraries[i];
+        if (menu == 2 && !settings_library_visible(&a->cfg, lib->id))
+            continue;
+        if (n < cap) rows[n] = i;
+        n++;
+    }
+    return n;
+}
+
 static int settings_vpn_stats_h(void)
 {
     int title_h = text_line_height(1);
@@ -285,13 +315,12 @@ static int settings_slider(const App *a, int row, int *steps, int *index)
         *index = settings_font_index(a);
         return 1;
     case SR_HOME_LIBS:
-        *steps = 2; *index = a->cfg.home_libraries ? 1 : 0; return 1;
+    case SR_HOME_LATEST:
+        return 0;
     case SR_HOME_RESUME:
         *steps = 2; *index = a->cfg.home_resume ? 1 : 0; return 1;
     case SR_HOME_NEXTUP:
         *steps = 2; *index = a->cfg.home_nextup ? 1 : 0; return 1;
-    case SR_HOME_LATEST:
-        *steps = 2; *index = a->cfg.home_latest ? 1 : 0; return 1;
     case SR_SORT:
         *steps = PF_SORT_COUNT; *index = a->cfg.sort_mode; return 1;
     case SR_FILTER:
@@ -474,8 +503,8 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         else pf_strlcpy(value, "DejaVu Sans", vcap);
         break;
     case SR_HOME_LIBS:
-        pf_strlcpy(label, "Home: libraries", lcap);
-        pf_strlcpy(value, a->cfg.home_libraries ? "Shown" : "Hidden", vcap);
+        pf_strlcpy(label, "Visible libraries", lcap);
+        snprintf(value, vcap, "%d shown >", settings_visible_libraries(a));
         break;
     case SR_HOME_RESUME:
         pf_strlcpy(label, "Home: continue watching", lcap);
@@ -487,7 +516,7 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_HOME_LATEST:
         pf_strlcpy(label, "Home: recently added", lcap);
-        pf_strlcpy(value, a->cfg.home_latest ? "Shown" : "Hidden", vcap);
+        snprintf(value, vcap, "%d shown >", settings_recent_libraries(a));
         break;
     case SR_SORT:
         pf_strlcpy(label, "Library sort", lcap);
@@ -668,10 +697,8 @@ static void settings_cycle(App *a, int row, int dir)
         i = (i + dir + g_font_files_count + 1) % (g_font_files_count + 1);
         settings_apply_font(a, i);
         break;
-    case SR_HOME_LIBS: a->cfg.home_libraries = !a->cfg.home_libraries; break;
     case SR_HOME_RESUME: a->cfg.home_resume = !a->cfg.home_resume; break;
     case SR_HOME_NEXTUP: a->cfg.home_nextup = !a->cfg.home_nextup; break;
-    case SR_HOME_LATEST: a->cfg.home_latest = !a->cfg.home_latest; break;
     case SR_SORT: cycle_index(&a->cfg.sort_mode, PF_SORT_COUNT, dir); break;
     case SR_FILTER: cycle_index(&a->cfg.filter_mode, PF_FILTER_COUNT, dir); break;
     case SR_LIB_TITLES: a->cfg.library_titles = !a->cfg.library_titles; break;
@@ -794,6 +821,16 @@ static void settings_activate(App *a, int row)
     case SR_NETWORK:
         app_open_netconf(a);
         break;
+    case SR_HOME_LIBS:
+        a->settings_lib_menu = 1;
+        a->settings_lib_focus = 0;
+        a->settings_lib_scroll = 0;
+        return;
+    case SR_HOME_LATEST:
+        a->settings_lib_menu = 2;
+        a->settings_lib_focus = 0;
+        a->settings_lib_scroll = 0;
+        return;
     case SR_VPN_PROFILE:
     case SR_VPN_DETAILS: {
         Page *p = app_push(a, PAGE_VPN, "VPN");
@@ -856,6 +893,9 @@ void page_settings_enter(App *a)
     a->settings_tab_focus = 0;
     a->settings_focus_from = p ? p->detail_focus : 0;
     a->settings_focus_at = 0;
+    a->settings_lib_menu = 0;
+    a->settings_lib_focus = 0;
+    a->settings_lib_scroll = 0;
 }
 
 static void settings_draw_toggle(const Theme *t, int x, int y, int on,
@@ -926,6 +966,87 @@ static void settings_draw_tabs(App *a, int tab)
     port_rect(0, UI_HEADER_H + tab_h + 3, PORT_SCREEN_W, 1, t->panel);
 }
 
+static void settings_draw_lib_menu(App *a, const Theme *t)
+{
+    int idx[PF_HOME_ITEMS];
+    int menu = a->settings_lib_menu;
+    int rows = settings_lib_menu_rows(a, menu, idx, PF_HOME_ITEMS);
+    int row_h = ui_metrics()->row_h;
+    int y0 = ui_metrics()->body_y + 12;
+    int hint_h = text_wrap_line_height(1) * 2 + 8;
+    int avail = PORT_SCREEN_H - ui_metrics()->footer_h - y0 - hint_h;
+    int visible = avail / row_h;
+    int first, i, list_rows;
+    const char *hint, *title;
+    char right[32];
+
+    if (visible < 1) visible = 1;
+    if (rows <= 0) {
+        a->settings_lib_focus = 0;
+        a->settings_lib_scroll = 0;
+    } else {
+        if (a->settings_lib_focus >= rows) a->settings_lib_focus = rows - 1;
+        if (a->settings_lib_focus < 0) a->settings_lib_focus = 0;
+    }
+    first = a->settings_lib_scroll;
+    if (a->settings_lib_focus < first) first = a->settings_lib_focus;
+    if (rows > 0 && a->settings_lib_focus >= first + visible)
+        first = a->settings_lib_focus - visible + 1;
+    if (first > rows - visible) first = rows - visible;
+    if (first < 0) first = 0;
+    a->settings_lib_scroll = first;
+
+    snprintf(right, sizeof(right), "%d shown",
+             menu == 1 ? settings_visible_libraries(a)
+                       : settings_recent_libraries(a));
+    title = menu == 1 ? "Visible libraries" : "Home: recently added";
+    hint = menu == 1
+        ? "Hidden libraries are removed from Home, including their Recently added lane."
+        : "Choose which libraries get a Recently added lane on Home.";
+    ui_header(t, title, right);
+
+    if (rows <= 0)
+        text_draw_center(UI_MARGIN, y0 + row_h,
+                         PORT_SCREEN_W - UI_MARGIN * 2,
+                         menu == 1 ? "No libraries found"
+                                   : "No visible libraries", 1, t->text_dim);
+    for (i = 0; i < visible && first + i < rows; i++) {
+        const Item *lib = &a->home.libraries[idx[first + i]];
+        int y = y0 + i * row_h;
+        int ty = y + (row_h - text_line_height(1)) / 2;
+        int focused = first + i == a->settings_lib_focus;
+        int on = menu == 1 ? settings_library_visible(&a->cfg, lib->id)
+                           : settings_library_recent_shown(&a->cfg, lib->id);
+        const char *val = on ? "Shown" : "Hidden";
+        int vw = text_width(val, 1);
+        int maxw = TOGGLE_X - 18 - 12 - text_width("Hidden", 1);
+        char name[PF_NAME_MAX];
+        if (maxw < 8) maxw = 8;
+        text_ellipsize(name, sizeof(name), lib->name, maxw, 1);
+        if (focused)
+            ui_row_focus(t, 6, y, PORT_SCREEN_W - 12, row_h - 2, 1);
+        text_draw(18, ty, name, 1, focused ? t->text : t->text_dim);
+        text_draw(TOGGLE_X - 8 - vw, ty, val, 1,
+                  focused ? t->accent : t->text_dim);
+        settings_draw_toggle(t, TOGGLE_X,
+                             y + (row_h - ui_metrics()->toggle_h) / 2,
+                             on, focused);
+        port_rect_alpha(16, y + row_h - 1, PORT_SCREEN_W - 32, 1, t->text, 22);
+    }
+    if (rows > visible)
+        ui_scrollbar(t, PORT_SCREEN_W - 4, y0, visible * row_h, first,
+                     rows, visible);
+    if (rows > 0) {
+        list_rows = rows < visible ? rows : visible;
+        text_draw_wrapped(18, y0 + list_rows * row_h + 10,
+                          PORT_SCREEN_W - 36, 1, t->text_dim, hint, 2);
+        ui_footer2(t, UI_BTN_CROSS " Toggle  " UI_BTN_UP UI_BTN_DOWN " Move",
+                   UI_BTN_CIRCLE " Back");
+    } else {
+        ui_footer2(t, UI_BTN_CIRCLE " Back", NULL);
+    }
+}
+
 void page_settings_draw(App *a)
 {
     const Theme *t = app_theme(a);
@@ -933,6 +1054,10 @@ void page_settings_draw(App *a)
     int i, first, tab, rows, row_h, visible, rows_y;
     char right[128];
     if (!p) return;
+    if (a->settings_lib_menu) {
+        settings_draw_lib_menu(a, t);
+        return;
+    }
 
     snprintf(right, sizeof(right), "%s%s%s",
              a->cfg.conn.user[0] ? a->cfg.conn.user : "no account",
@@ -1032,6 +1157,39 @@ void page_settings_input(App *a, PfKey key)
     Page *p = app_page(a);
     int rows;
     if (!p) return;
+    if (a->settings_lib_menu) {
+        int idx[PF_HOME_ITEMS];
+        int menu = a->settings_lib_menu;
+        int count = settings_lib_menu_rows(a, menu, idx, PF_HOME_ITEMS);
+        if (key == PFK_CIRCLE) {
+            a->settings_lib_menu = 0;
+            return;
+        }
+        if (count <= 0) return;
+        if (a->settings_lib_focus >= count) a->settings_lib_focus = count - 1;
+        if (a->settings_lib_focus < 0) a->settings_lib_focus = 0;
+        if (key == PFK_UP) {
+            a->settings_lib_focus =
+                (a->settings_lib_focus + count - 1) % count;
+            return;
+        }
+        if (key == PFK_DOWN) {
+            a->settings_lib_focus = (a->settings_lib_focus + 1) % count;
+            return;
+        }
+        if (key == PFK_CROSS) {
+            const char *id =
+                a->home.libraries[idx[a->settings_lib_focus]].id;
+            if (menu == 1)
+                settings_library_set_visible(&a->cfg, id,
+                    !settings_library_visible(&a->cfg, id));
+            else
+                settings_library_set_recent(&a->cfg, id,
+                    !settings_library_recent_shown(&a->cfg, id));
+            return;
+        }
+        return;
+    }
     rows = active_rows(a);
     if (a->settings_tab_focus) {
         if (key == PFK_LEFT || key == PFK_L) {

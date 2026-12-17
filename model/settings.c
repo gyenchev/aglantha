@@ -213,10 +213,8 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("cpu_mhz",          cpu_mhz,           222),
     SETTINGS_INT("boost_mhz",        boost_mhz,         333),
     SETTINGS_INT("remember_password", remember_password, 1),
-    SETTINGS_INT("home_libraries",   home_libraries,    1),
     SETTINGS_INT("home_resume",      home_resume,       1),
     SETTINGS_INT("home_nextup",      home_nextup,       1),
-    SETTINGS_INT("home_latest",      home_latest,       1),
     SETTINGS_INT("sort_mode",        sort_mode,         PF_SORT_NAME),
     SETTINGS_INT("filter_mode",      filter_mode,       PF_FILTER_ALL),
     SETTINGS_INT("library_titles",   library_titles,    1),
@@ -335,6 +333,106 @@ void settings_recent_search_clear(Settings *s)
     s->dirty = 1;
 }
 
+/* ----------------------------------------------------- library visibility */
+static int lib_id_listed(const char list[][PF_LIBRARY_ID_MAX], const char *id)
+{
+    int i;
+    if (!list || !id || !id[0]) return 0;
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++)
+        if (!strcmp(list[i], id)) return 1;
+    return 0;
+}
+
+static void lib_id_list_add(char list[][PF_LIBRARY_ID_MAX], const char *id)
+{
+    int i;
+    if (!list || !id || !id[0] || lib_id_listed(list, id)) return;
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        if (!list[i][0]) {
+            pf_strlcpy(list[i], id, PF_LIBRARY_ID_MAX);
+            return;
+        }
+    }
+}
+
+static void lib_id_list_remove(char list[][PF_LIBRARY_ID_MAX], const char *id)
+{
+    int i, j;
+    if (!list || !id || !id[0]) return;
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        if (strcmp(list[i], id)) continue;
+        for (j = i; j + 1 < PF_LIBRARY_LIST_MAX; j++)
+            memcpy(list[j], list[j + 1], PF_LIBRARY_ID_MAX);
+        list[PF_LIBRARY_LIST_MAX - 1][0] = 0;
+        i--;
+    }
+}
+
+int settings_library_visible(const Settings *s, const char *id)
+{
+    if (!s || !id || !id[0]) return 1;
+    return !lib_id_listed(s->hidden_libraries, id);
+}
+
+int settings_library_recent_shown(const Settings *s, const char *id)
+{
+    if (!settings_library_visible(s, id)) return 0;
+    if (!s || !id || !id[0]) return 1;
+    return !lib_id_listed(s->hidden_recent_libraries, id);
+}
+
+void settings_library_set_visible(Settings *s, const char *id, int shown)
+{
+    if (!s || !id || !id[0]) return;
+    if (shown) lib_id_list_remove(s->hidden_libraries, id);
+    else lib_id_list_add(s->hidden_libraries, id);
+    s->dirty = 1;
+}
+
+void settings_library_set_recent(Settings *s, const char *id, int shown)
+{
+    if (!s || !id || !id[0]) return;
+    if (shown) lib_id_list_remove(s->hidden_recent_libraries, id);
+    else lib_id_list_add(s->hidden_recent_libraries, id);
+    s->dirty = 1;
+}
+
+static int lib_id_known(const char *const *ids, int count, const char *id)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (ids[i] && !strcmp(ids[i], id)) return 1;
+    return 0;
+}
+
+static void lib_id_list_prune(char list[][PF_LIBRARY_ID_MAX],
+                              const char *const *ids, int count, int *changed)
+{
+    int i, j;
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        int keep;
+        if (!list[i][0]) continue;
+        keep = lib_id_known(ids, count, list[i]);
+        for (j = 0; keep && j < i; j++)
+            if (!strcmp(list[j], list[i])) keep = 0;
+        if (keep) continue;
+        for (j = i; j + 1 < PF_LIBRARY_LIST_MAX; j++)
+            memcpy(list[j], list[j + 1], PF_LIBRARY_ID_MAX);
+        list[PF_LIBRARY_LIST_MAX - 1][0] = 0;
+        i--;
+        *changed = 1;
+    }
+}
+
+void settings_library_prune(Settings *s, const char *const *ids, int count)
+{
+    int changed = 0;
+    if (!s || !ids || count <= 0) return;
+    lib_id_list_prune(s->hidden_libraries, ids, count, &changed);
+    lib_id_list_prune(s->hidden_recent_libraries, ids, count, &changed);
+    if (changed) s->dirty = 1;
+}
+
 PfResult settings_load(Settings *s, const char *path)
 {
     PfPrefs p;
@@ -366,6 +464,15 @@ PfResult settings_load(Settings *s, const char *path)
         snprintf(key, sizeof(key), "sub_profile%u", (unsigned)i);
         pf_strlcpy(s->sub_profiles[i], pf_prefs_get(&p, key, ""),
                    sizeof(s->sub_profiles[i]));
+    }
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        char key[32];
+        snprintf(key, sizeof(key), "hidden_library_%u", (unsigned)i);
+        pf_strlcpy(s->hidden_libraries[i], pf_prefs_get(&p, key, ""),
+                   PF_LIBRARY_ID_MAX);
+        snprintf(key, sizeof(key), "hidden_recent_%u", (unsigned)i);
+        pf_strlcpy(s->hidden_recent_libraries[i],
+                   pf_prefs_get(&p, key, ""), PF_LIBRARY_ID_MAX);
     }
     if (!s->device_id[0]) settings_ensure_device_id(s);
     /* Migration reads this before the sealed file is considered: a password
@@ -440,6 +547,17 @@ PfResult settings_save(Settings *s, const char *path)
         snprintf(key, sizeof(key), "sub_profile%u", (unsigned)i);
         pf_prefs_set(&p, key, s->sub_profiles[i]);
     }
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        char key[32];
+        if (s->hidden_libraries[i][0]) {
+            snprintf(key, sizeof(key), "hidden_library_%u", (unsigned)i);
+            pf_prefs_set(&p, key, s->hidden_libraries[i]);
+        }
+        if (s->hidden_recent_libraries[i][0]) {
+            snprintf(key, sizeof(key), "hidden_recent_%u", (unsigned)i);
+            pf_prefs_set(&p, key, s->hidden_recent_libraries[i]);
+        }
+    }
     if (pf_prefs_save(&p, path) != PF_OK) return PF_E_IO;
     {
         char secpath[400];
@@ -495,10 +613,8 @@ void settings_sanitize(Settings *s)
     s->debug_overlay = s->debug_overlay ? 1 : 0;
     s->cpu_mhz       = sanitize_option(&settings_cpu_speeds, s->cpu_mhz);
     s->remember_password = s->remember_password ? 1 : 0;
-    s->home_libraries = s->home_libraries ? 1 : 0;
     s->home_resume   = s->home_resume ? 1 : 0;
     s->home_nextup   = s->home_nextup ? 1 : 0;
-    s->home_latest   = s->home_latest ? 1 : 0;
     s->sort_mode     = PF_CLAMP(s->sort_mode, 0, PF_SORT_COUNT - 1);
     s->filter_mode   = PF_CLAMP(s->filter_mode, 0, PF_FILTER_COUNT - 1);
     s->library_titles = s->library_titles ? 1 : 0;

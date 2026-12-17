@@ -10,7 +10,7 @@ built-in WireGuard client.
 
 ## Features
 
-- Home with libraries, Continue Watching, Next Up and Recently Added
+- Home with libraries, Continue Watching, Next Up and per-library Recently Added lanes, plus per-library Home visibility toggles
 - Movie, series, season and episode pages, with watched/favourite marks and
   resume points
 - Library grid or list, sorting, filters and global search across every library

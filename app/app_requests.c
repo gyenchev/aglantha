@@ -7,11 +7,11 @@
 
 static unsigned home_flags(const Settings *c)
 {
-    unsigned f = 0;
-    if (c->home_libraries || c->home_latest) f |= API_HOME_LIBS;
+    /* Libraries and per-library recent data load regardless of visibility
+     * toggles so changing them updates Home without another request. */
+    unsigned f = API_HOME_LIBS | API_HOME_LATEST;
     if (c->home_resume) f |= API_HOME_RESUME;
     if (c->home_nextup) f |= API_HOME_NEXTUP;
-    if (c->home_latest) f |= API_HOME_LATEST;
     return f;
 }
 
@@ -583,6 +583,12 @@ void app_take_home(App *a)
     HomeData h;
     int req;
     if (nw_take_home(a->worker, &req, &h) && req == a->home_req) {
+        const char *ids[PF_HOME_ITEMS];
+        int i;
+        for (i = 0; i < h.library_count && i < PF_HOME_ITEMS; i++)
+            ids[i] = h.libraries[i].id;
+        if (h.library_count > 0)
+            settings_library_prune(&a->cfg, ids, h.library_count);
         a->home = h;
         a->home_state = LOADED;
         a->vpn_home_retry_pending = 0;
