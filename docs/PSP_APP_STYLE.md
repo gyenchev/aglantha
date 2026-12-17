@@ -31,9 +31,9 @@ shortcut:
   tab pill; **L/R** still switches tabs.
 - With the tab bar focused, **Left/Right** moves between tab pills and selects
   the new tab; **Down** or **Cross** returns focus to the list rows.
-- The active tab with rows focused is a calmer blue glass pill with a short
-  cyan underline. With the tab bar focused it gets the bright focus halo and a
-  white shadowed label, and the rows lose their selected-row highlight.
+- The active tab with rows focused is a calmer blue glass pill. With the tab
+  bar focused it gets the bright focus halo and a white shadowed label, and the
+  rows lose their selected-row highlight.
 - Footer hints change with focus: **Up Tabs** from rows and **Left/Right
   Switch, Down Rows, Cross Open** from the tab bar.
 - Tabs, rows, toggles and sliders use the shared glass widgets at Default,

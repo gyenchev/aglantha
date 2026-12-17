@@ -479,8 +479,9 @@ void ui_header(const Theme *t, const char *title, const char *right)
     char tbuf[96];
     int pct = ui_ease(ui_anim_pct(g_page_enter_ms, 180));
     int line = PORT_SCREEN_W * pct / 100;
-    int vpn_w = g_status_vpn ? 36 : 0;
     int line_h = text_line_height(1);
+    int vpn_cw = g_status_vpn ? text_width("VPN", 1) + 24 : 0;
+    int vpn_w = vpn_cw ? vpn_cw + 4 : 0;
     int ty = (UI_HEADER_H - line_h) / 2;
     int y;
     for (y = 0; y < UI_HEADER_H; y++) {
@@ -499,15 +500,14 @@ void ui_header(const Theme *t, const char *title, const char *right)
     text_ellipsize(tbuf, sizeof(tbuf), title, PORT_SCREEN_W - 190 - vpn_w, 1);
     text_draw_shadow(UI_MARGIN, ty, tbuf, 1, t->text, 0x0000);
     if (g_status_vpn) {
-        int cw = 32;
         int mem = g_status_vpn == 2 ? t->good :
                   (g_status_vpn == 3 ? t->bad : t->warn);
-        int cx = PORT_SCREEN_W - UI_MARGIN - cw;
+        int cx = PORT_SCREEN_W - UI_MARGIN - vpn_cw;
         int ch = line_h + 6;
         int cy = (UI_HEADER_H - ch) / 2;
-        ui_glass_pill(t, cx, cy, cw, ch);
-        port_rect(cx + 5, cy + (ch - 4) / 2, 4, 4, mem);
-        text_draw(cx + 12, cy + (ch - line_h) / 2, "VPN", 1, t->text_dim);
+        ui_glass_pill(t, cx, cy, vpn_cw, ch);
+        port_rect(cx + 6, cy + (ch - 4) / 2, 4, 4, mem);
+        text_draw(cx + 14, cy + (ch - line_h) / 2, "VPN", 1, t->text_dim);
     }
     if (right && right[0]) {
         char rbuf[64];
@@ -859,8 +859,6 @@ void ui_tabs_ex(const Theme *t, int x, int y, int w, int h,
                               ui_mix(t->accent, t->text, 1, 3), 190);
                 ui_round_alpha(tx + 5, y + 3, tw - 10, (h - 4) / 2,
                                r > 1 ? r - 1 : 1, t->accent, 28);
-                port_rect_alpha(tx + tw / 2 - 10, y + h - 5, 20, 2,
-                                t->accent, 220);
             }
             if (focus) {
                 const char *name = labels[i] ? labels[i] : "";

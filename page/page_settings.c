@@ -106,18 +106,29 @@ static int settings_rows_y(void)
     return m->header_h + m->tab_h + 4;
 }
 
-static int settings_visible_rows(void)
-{
-    const UiMetrics *m = ui_metrics();
-    int avail = PORT_SCREEN_H - m->footer_h - settings_rows_y();
-    int rows = avail / m->row_h;
-    return rows > 0 ? rows : 1;
-}
-
 static int active_tab(const App *a)
 {
     int tab = a->settings_tab;
     return tab >= 0 && tab < TAB_COUNT ? tab : 0;
+}
+
+static int settings_vpn_stats_h(void)
+{
+    int title_h = text_line_height(1);
+    int line_h = title_h > 12 ? title_h - 4 : 8;
+    return title_h + line_h * 2 + 2;
+}
+
+static int settings_visible_rows(const App *a)
+{
+    const UiMetrics *m = ui_metrics();
+    int avail = PORT_SCREEN_H - m->footer_h - settings_rows_y();
+    if (active_tab(a) == TAB_NETWORK)
+        avail -= settings_vpn_stats_h() + 4;
+    {
+        int rows = avail / m->row_h;
+        return rows > 0 ? rows : 1;
+    }
 }
 
 /* Rows that depend on another option are left out of the tab entirely, so
@@ -860,7 +871,7 @@ static void settings_draw_slider(const Theme *t, int y, int row_h, int steps,
     ui_slider(t, SLIDER_X, y + row_h / 2, SLIDER_W, steps, index, focused);
 }
 
-static void settings_draw_vpn_stats(App *a, const Theme *t, int top)
+static void settings_draw_vpn_stats(App *a, const Theme *t)
 {
     NwStats st;
     int x = UI_MARGIN;
@@ -868,10 +879,11 @@ static void settings_draw_vpn_stats(App *a, const Theme *t, int top)
     int bottom = PORT_SCREEN_H - UI_FOOTER_H - 2;
     int title_h = text_line_height(1);
     int line_h = title_h > 12 ? title_h - 4 : 8;
-    int h = title_h + line_h * 2 + 2;
+    int h = settings_vpn_stats_h();
+    int top = bottom - h;
     char line[220], rx[32], tx[32];
     uint32_t now = port_now_ms();
-    if (top + h > bottom) return;
+    if (top < 0) return;
     memset(&st, 0, sizeof(st));
     if (a->worker) nw_get_stats(a->worker, &st);
     ui_panel(t, x, top, w, h, t->panel, t->accent_dim);
@@ -931,7 +943,7 @@ void page_settings_draw(App *a)
     rows = active_rows(a);
     settings_draw_tabs(a, tab);
     row_h = ui_metrics()->row_h;
-    visible = settings_visible_rows();
+    visible = settings_visible_rows(a);
     rows_y = settings_rows_y();
 
     if (p->detail_focus >= rows) p->detail_focus = rows - 1;
@@ -989,7 +1001,7 @@ void page_settings_draw(App *a)
         text_draw(PORT_SCREEN_W - 96, UI_HEADER_H + 4, "Signing in...", 1, t->accent);
     }
     if (tab == TAB_NETWORK)
-        settings_draw_vpn_stats(a, t, rows_y + rows * row_h + 4);
+        settings_draw_vpn_stats(a, t);
     if (a->settings_tab_focus) {
         ui_footer2(t, UI_BTN_LEFT UI_BTN_RIGHT " Switch  " UI_BTN_DOWN
                       " Rows  " UI_BTN_CROSS " Open",
