@@ -366,20 +366,46 @@ void ui_page_enter(void)
     port_clip_reset();
 }
 
+static int wave_sin(int phase)
+{
+    /* Quarter-wave LUT in 0..1024, linearly interpolated, so the animated
+     * backdrop needs no per-column libm calls on the PSP. */
+    static const int16_t quarter[65] = {
+           0,   25,   50,   75,  100,  125,  150,  175,
+         200,  224,  249,  273,  297,  321,  345,  369,
+         392,  415,  438,  460,  483,  505,  526,  548,
+         569,  590,  610,  630,  650,  669,  688,  706,
+         724,  742,  759,  775,  792,  807,  822,  837,
+         851,  865,  878,  891,  903,  915,  926,  936,
+         946,  955,  964,  972,  980,  987,  993,  999,
+        1004, 1009, 1013, 1016, 1019, 1021, 1023, 1024,
+        1024
+    };
+    int p, idx, frac, val, neg = 0;
+    p = phase & 1023;
+    if (p >= 512) {
+        p -= 512;
+        neg = 1;
+    }
+    if (p >= 256) p = 512 - p;
+    if (p >= 256) return neg ? -1024 : 1024;
+    idx = p >> 2;
+    frac = p & 3;
+    val = (quarter[idx] * (4 - frac) + quarter[idx + 1] * frac) / 4;
+    return neg ? -val : val;
+}
+
 void ui_background(const Theme *t, int frame)
 {
-    static const int base[3] = { 110, 158, 206 };
-    static const int thick[3] = { 16, 22, 14 };
-    static const int alpha[3] = { 18, 22, 16 };
-    static const int8_t wave[3][24] = {
-        { 3, 8, 12, 14, 15, 14, 12, 10, 9, 8, 8, 8,
-          7, 6, 4, 0, -4, -9, -14, -17, -18, -18, -15, -12 },
-        { 21, 20, 17, 13, 10, 8, 6, 5, 5, 4, 1, -3,
-          -8, -14, -19, -22, -24, -23, -19, -14, -8, -3, 2, 5 },
-        { 5, 3, 1, 1, 0, -1, -2, -4, -7, -10, -13, -15,
-          -16, -15, -12, -8, -4, 0, 4, 6, 7, 8, 7, 7 }
-    };
+    static const int base[4] = { 110, 154, 201, 233 };
+    static const int amp[4] = { 14, 17, 12, 9 };
+    static const int thick[4] = { 16, 22, 14, 11 };
+    static const int alpha[4] = { 20, 26, 20, 16 };
+    static const int8_t step1[4] = { 2, 2, 3, 3 };
+    static const int8_t step2[4] = { 4, 5, 4, 5 };
+    int16_t top[PORT_SCREEN_W + 1], bottom[PORT_SCREEN_W + 1];
     uint16_t ribbon;
+    uint32_t now = port_now_ms();
     int b, i, y;
     (void)frame;
     ui_gradient_v(0, 0, PORT_SCREEN_W, PORT_SCREEN_H,
@@ -387,14 +413,25 @@ void ui_background(const Theme *t, int frame)
     port_rect_alpha(0, 0, PORT_SCREEN_W, 72, t->accent, 6);
     port_rect_alpha(0, PORT_SCREEN_H - 76, PORT_SCREEN_W, 76, t->shadow, 42);
     ribbon = ui_mix(t->accent, t->text, 1, 2);
-    for (b = 0; b < 3; b++) {
-        int segs = 24, sw = (PORT_SCREEN_W + segs - 1) / segs;
-        for (i = 0; i < segs; i++) {
-            int x = i * sw;
-            int yy = base[b] + wave[b][i];
-            port_rect_alpha(x, yy, sw, thick[b], ribbon, (uint8_t)alpha[b]);
-            port_rect_alpha(x, yy + 2, sw, 2, t->text, 18);
+    for (b = 0; b < 4; b++) {
+        int ph1 = (int)((now * (uint32_t)(2 + b)) >> 5) + b * 97;
+        int ph2 = (int)((now * (uint32_t)(3 + b)) >> 6) + b * 53;
+        for (i = 0; i <= PORT_SCREEN_W; i++) {
+            int s = wave_sin(i * step1[b] + ph1) +
+                    wave_sin(i * step2[b] - ph2) / 3;
+            int yy = base[b] + (amp[b] * s) / 1024;
+            if (yy < 0) yy = 0;
+            if (yy > PORT_SCREEN_H - 2) yy = PORT_SCREEN_H - 2;
+            top[i] = (int16_t)yy;
+            bottom[i] = (int16_t)(yy + thick[b]);
         }
+        port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, ribbon,
+                          (uint8_t)alpha[b]);
+        for (i = 0; i <= PORT_SCREEN_W; i++) {
+            top[i] = (int16_t)(top[i] + 2);
+            bottom[i] = (int16_t)(top[i] + 2);
+        }
+        port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, t->text, 18);
     }
     for (i = 0; i < 20; i++) {
         int x = (i * 127 + 31) % PORT_SCREEN_W;

@@ -11,8 +11,10 @@ inherit them through the existing layout.
   focus halo/tile.
 - Slim dark glass header strip with a shadowed white title, right-aligned
   context and the VPN status pill; slim dark glass footer for button hints.
-- Static PSP-style wave backdrop (three translucent ribbons and sparse dust)
-  over the theme gradient; it is drawn cheaply and does not animate.
+- Animated PSP-style wave backdrop: four translucent ribbons drift and
+  undulate smoothly over the theme gradient with sparse dust. Ribbon edges are
+  sampled per screen column and rendered as a continuous triangle strip, driven
+  by a time-based quarter-wave lookup table (no per-column libm calls).
 - Semantic panel fills and rims keep their bad/warn/good/accent colours.
 - Selection uses the blue rounded glass halo and left accent bar for rows,
   cards and action tiles; focused posters get a glass halo/ring around the
@@ -39,7 +41,8 @@ shortcut:
 
 ## Implementation map
 
-- `view/widget.c`, `view/widget.h`: glass draw helpers, wave backdrop, header,
+- `view/widget.c`, `view/widget.h`, `port/`: glass draw helpers, animated wave
+  backdrop (`port_ribbon_alpha` draws smooth column-sampled ribbons), header,
   footers, panels, row focus, focus tile, posters, buttons/actions, toggles,
   sliders and tab bars (`ui_tabs_ex` for the focused/calm states).
 - `page/page_settings.c`, `app/app.h`: settings tab focus state, shared

@@ -323,6 +323,31 @@ void port_rect_alpha(int x, int y, int w, int h, uint16_t color, uint8_t alpha)
     draw_rect_color(x, y, w, h, pack_color(color, alpha));
 }
 
+void port_ribbon_alpha(int x, int w, const int16_t *top,
+                       const int16_t *bottom, uint16_t color, uint8_t alpha)
+{
+    uint32_t c;
+    GuVtx *v;
+    int i, count;
+    if (!top || !bottom || w <= 0 || alpha == 0) return;
+    count = (w + 1) * 2;
+    v = vtx_alloc(count);
+    c = pack_color(color, alpha);
+    for (i = 0; i <= w; i++) {
+        GuVtx *a = &v[i * 2];
+        GuVtx *b = a + 1;
+        a->u = 0; a->v = 0; a->color = c;
+        a->x = (float)(x + i); a->y = (float)top[i]; a->z = 0;
+        b->u = 0; b->v = 0; b->color = c;
+        b->x = (float)(x + i); b->y = (float)bottom[i]; b->z = 0;
+    }
+    vtx_flush(v, count);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDrawArray(GU_TRIANGLE_STRIP,
+                   GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF |
+                   GU_TRANSFORM_2D, count, NULL, v);
+}
+
 void port_set_font_smoothing(int on) { g_font_smooth = on ? 1 : 0; }
 
 void port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat fmt)

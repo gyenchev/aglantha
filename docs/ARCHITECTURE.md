@@ -81,7 +81,7 @@ the kernel reclaims the threads.
 ## Visual style
 
 The shell keeps the same layout metrics but uses a glassy, PS3-inspired
-surface: a static layered wave backdrop and vertical gradient, translucent
+surface: an animated layered wave backdrop and vertical gradient, translucent
 navy glass panels and pills with a thin ice rim and top sheen, a cyan/teal
 accent per theme, and a rounded blue focus halo on rows, cards, chips, tiles
 and tabs. Semantic panels keep their bad/warn/good tone. See
@@ -96,6 +96,7 @@ Navigation uses short, cheap transitions (no per-frame allocation):
 | List / settings row focus slide | 90 ms |
 | Menu pop-in (sort, filter, tracks) | 140 ms |
 | Page fade-in and header accent sweep | 160 / 180 ms |
+| Backdrop wave drift | continuous, time-based |
 
 All animations are time-based (`port_now_ms`) and run inside the normal frame
 loop.

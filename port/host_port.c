@@ -707,6 +707,22 @@ void port_rect_alpha(int x, int y, int w, int h, uint16_t color, uint8_t alpha)
             blend_pixel(xx, yy, r, g, b, alpha);
 }
 
+void port_ribbon_alpha(int x, int w, const int16_t *top,
+                       const int16_t *bottom, uint16_t color, uint8_t alpha)
+{
+    int r = c5to8((color >> 11) & 31);
+    int g = c6to8((color >> 5) & 63);
+    int b = c5to8(color & 31);
+    int i, yy;
+    if (!top || !bottom || w <= 0 || alpha == 0) return;
+    for (i = 0; i < w; i++) {
+        int y0 = ((int)top[i] + (int)top[i + 1]) / 2;
+        int y1 = ((int)bottom[i] + (int)bottom[i + 1]) / 2;
+        for (yy = y0; yy < y1; yy++)
+            blend_pixel(x + i, yy, r, g, b, alpha);
+    }
+}
+
 void port_tex_upload(int slot, const void *pixels, int w, int h, PortTexFormat fmt)
 {
     size_t bpp = fmt == PORT_FMT_RGBA8888 ? 4u : fmt == PORT_FMT_A8 ? 1u : 2u;
