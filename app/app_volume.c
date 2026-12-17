@@ -178,21 +178,24 @@ void app_volume_step(App *a, int dir)
 
 static void vol_speaker(int cx, int cy, uint16_t color)
 {
-    int i, dy, d;
-    port_rect(cx - 11, cy - 4, 6, 9, color);
-    for (i = 0; i < 9; i++) {
-        int half = 4 + i / 2;
+    int i, dy, x;
+    /* body */
+    ui_round_rect(cx - 10, cy - 3, 5, 7, 1, color);
+    /* cone */
+    for (i = 0; i < 8; i++) {
+        int half = 4 + (i * 3 + 3) / 8;
         port_rect(cx - 5 + i, cy - half, 1, half * 2 + 1, color);
     }
-    for (dy = -5; dy <= 5; dy++) {
-        for (d = 7; d >= 0; d--)
-            if (d * d + dy * dy <= 49) break;
-        port_rect(cx - 2 + d, cy + dy, 1, 2, color);
+    /* two curved sound waves, clear of the cone */
+    for (dy = -4; dy <= 4; dy++) {
+        int a = dy < 0 ? -dy : dy;
+        x = cx + 4 + (4 - a) / 2;
+        port_rect(x, cy + dy, 1, 1, color);
     }
-    for (dy = -8; dy <= 8; dy++) {
-        for (d = 11; d >= 0; d--)
-            if (d * d + dy * dy <= 121) break;
-        port_rect(cx - 2 + d, cy + dy, 1, 2, color);
+    for (dy = -6; dy <= 6; dy++) {
+        int a = dy < 0 ? -dy : dy;
+        x = cx + 8 + (6 - a) / 3;
+        port_rect(x, cy + dy, 1, 1, color);
     }
 }
 
@@ -204,6 +207,7 @@ void app_volume_draw(App *a, const Theme *t)
     int pct;
     int x, y, i;
     int w, h, bar_x, bar_w, bar_y, bar_h, filled, fill_w;
+    int pad, line, need;
     uint16_t fill, track;
 
     if (!a || !t) return;
@@ -214,8 +218,24 @@ void app_volume_draw(App *a, const Theme *t)
         (int32_t)(now - a->vol_osd_until) >= 0) return;
 
     pct = vol_percent(a->vol_osd_vol);
-    w = vol_px(236);
+    pad = vol_px(14);
+    if (pad < 8) pad = 8;
     h = vol_px(46);
+    line = text_line_height(1);
+    if (a->vol_muted) {
+        snprintf(level, sizeof(level), "Muted");
+        boost[0] = 0;
+    } else {
+        snprintf(level, sizeof(level), "%d%%", pct);
+        if (a->vol_osd_boost > 0)
+            snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
+        else boost[0] = 0;
+    }
+    need = pad * 2 + 28 + text_width("Volume", 1) + text_width(level, 1) +
+           8 + (boost[0] ? text_width(boost, 1) + vol_px(8) : 0);
+    w = vol_px(236);
+    if (w < need) w = need;
+    if (w > PORT_SCREEN_W - 16) w = PORT_SCREEN_W - 16;
     x = (PORT_SCREEN_W - w) / 2;
     y = vol_px(16);
     {
@@ -224,33 +244,32 @@ void app_volume_draw(App *a, const Theme *t)
         if (r > h / 2) r = h / 2;
         ui_glass_panel(t, x, y, w, h, r);
     }
-    vol_speaker(x + vol_px(22), y + vol_px(15), t->text);
-    text_draw(x + vol_px(38), y + vol_px(5), "Volume", 1, t->text);
+    {
+        int ty = y + vol_px(5);
+        int tx = x + pad + 28;
+        vol_speaker(x + pad + 11, ty + line / 2, t->text);
+        text_draw(tx, ty, "Volume", 1, t->text);
+    }
     if (a->vol_muted) {
-        i = x + w - vol_px(14) - text_width("Muted", 1);
-        text_draw(i, y + vol_px(5), "Muted", 1, t->warn);
+        i = x + w - pad - text_width(level, 1);
+        text_draw(i, y + vol_px(5), level, 1, t->warn);
     } else {
-        snprintf(level, sizeof(level), "%d%%", pct);
-        i = x + w - vol_px(14) - text_width(level, 1);
+        i = x + w - pad - text_width(level, 1);
         text_draw(i, y + vol_px(5), level, 1, t->text);
-        if (a->vol_osd_boost > 0) {
-            snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
+        if (boost[0]) {
             text_draw(i - vol_px(8) - text_width(boost, 1),
                       y + vol_px(5), boost, 1, t->accent);
         }
     }
 
-    bar_x = x + vol_px(14);
-    bar_w = w - vol_px(28);
+    bar_x = x + pad;
+    bar_w = w - pad * 2;
     bar_y = y + vol_px(28);
     bar_h = vol_px(7);
     if (bar_h < 4) bar_h = 4;
     filled = (a->vol_osd_vol * 30 + PF_VOLUME_ANCHOR / 2) / PF_VOLUME_ANCHOR;
     if (filled > 30) filled = 30;
-    if (a->vol_muted)
-        fill = t->warn;
-    else
-        fill = a->vol_osd_boost > 0 ? t->accent : t->text;
+    fill = a->vol_muted ? t->warn : t->accent;
     track = ui_mix(t->panel, t->bar_bg, 1, 2);
     ui_round_alpha(bar_x, bar_y, bar_w, bar_h, bar_h / 2, track, 220);
     fill_w = bar_w * pct / 100;
