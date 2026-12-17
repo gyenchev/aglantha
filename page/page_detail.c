@@ -800,12 +800,15 @@ void page_detail_draw(App *a)
         q.w = PORT_SCREEN_W;
         q.h = 140;
         q.u0 = 0;
-        q.v0 = 0;
+        /* The 480x256 artwork maps to a 480x140 banner: sample the middle
+         * 140 rows at 1:1 instead of squashing the whole backdrop vertically. */
+        q.v0 = (uint16_t)((NW_BACKDROP_H - 140) / 2 * 65536 / NW_BACKDROP_H);
         /* The artwork fills 480x256 of a 512x256 texture.  Stop half a texel
-         * short of the last artwork column/row so linear filtering never
-         * blends the zero padding into the edge. */
+         * short of the last artwork column so linear filtering never blends
+         * the zero padding into the edge. */
         q.u1 = (uint16_t)(480 * 65536 / 512 - 65536 / (512 * 2));
-        q.v1 = (uint16_t)(65536 - 65536 / (256 * 2));
+        q.v1 = (uint16_t)(((NW_BACKDROP_H - 140) / 2 + 140) * 65536 /
+                          NW_BACKDROP_H);
         q.color = 0xFFFF;
         q.alpha = 255;
         port_draw_quads(PORT_TEX_BACKDROP, &q, 1);
