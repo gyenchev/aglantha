@@ -7,11 +7,11 @@
 
 static unsigned home_flags(const Settings *c)
 {
-    unsigned f = 0;
-    if (c->home_libraries || c->home_latest) f |= API_HOME_LIBS;
+    /* Libraries and per-library recent data load regardless of visibility
+     * toggles so changing them updates Home without another request. */
+    unsigned f = API_HOME_LIBS | API_HOME_LATEST;
     if (c->home_resume) f |= API_HOME_RESUME;
     if (c->home_nextup) f |= API_HOME_NEXTUP;
-    if (c->home_latest) f |= API_HOME_LATEST;
     return f;
 }
 

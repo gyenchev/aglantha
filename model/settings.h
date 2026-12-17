@@ -7,6 +7,9 @@
 
 #define PF_RECENT_SEARCHES 5
 #define PF_RECENT_SEARCH_MAX 64
+/* Bounded per-library Home visibility lists; ids match PF_ID_MAX. */
+#define PF_LIBRARY_LIST_MAX 16
+#define PF_LIBRARY_ID_MAX 40
 
 typedef enum {
     PF_SORT_NAME = 0,
@@ -122,10 +125,10 @@ typedef struct Settings {
     int  boost_mhz;
     int  remember_password;
 
-    int  home_libraries;
     int  home_resume;
     int  home_nextup;
-    int  home_latest;
+    char hidden_libraries[PF_LIBRARY_LIST_MAX][PF_LIBRARY_ID_MAX];
+    char hidden_recent_libraries[PF_LIBRARY_LIST_MAX][PF_LIBRARY_ID_MAX];
 
     int  sort_mode;
     int  filter_mode;
@@ -173,6 +176,12 @@ PfResult settings_save(Settings *s, const char *path);
 void     settings_sanitize(Settings *s);
 void     settings_ensure_device_id(Settings *s);
 void     settings_set_conn(Settings *s, const PfConnConfig *c);
+/* Per-library Home visibility.  Visible libraries default on and also gate the
+ * Recently added lanes; the Recently added toggles only hide their own lane. */
+int  settings_library_visible(const Settings *s, const char *id);
+int  settings_library_recent_shown(const Settings *s, const char *id);
+void settings_library_set_visible(Settings *s, const char *id, int shown);
+void settings_library_set_recent(Settings *s, const char *id, int shown);
 const char *settings_sort_name(int mode);
 const char *settings_filter_name(int mode);
 const char *settings_theme_name(int theme);

@@ -391,9 +391,9 @@ wrong or down server.
 ## Navigation and state
 
 A fixed page stack owns navigation. Each page has bounded lists (`HomeData` 4×16
-items, `ListData` 96, one `ItemDetail`, `PF_SEASON_ITEMS` 24 and
-`PF_EPISODE_ITEMS` 64 for the detail lists). Results carry request ids; stale
-results
+items with per-library slices for Recently added, `ListData` 96, one `ItemDetail`,
+`PF_SEASON_ITEMS` 24 and `PF_EPISODE_ITEMS` 64 for the detail lists). Results
+carry request ids; stale results
 are discarded. Session events update the token and preferences on the UI thread.
 Settings are saved atomically at most every 500 ms and on exit.
 

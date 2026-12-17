@@ -415,8 +415,8 @@ static void q_user(ApiCtx *ctx, char *path, size_t cap, const char *suffix)
 
 /* Jellyfin applies Limit before grouping episodes into their parent series, so
  * one bulk season can fill the whole request and leave a single card.  The
- * official clients ask for latest per library (ParentId); do the same, then
- * share the home rail between libraries so one library cannot hide another. */
+ * official clients ask for latest per library (ParentId); Home keeps one
+ * Recently added rail per library, capped fairly across the fixed buffer. */
 static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
                            int cap, int *count, char *err, size_t errcap)
 {
@@ -437,29 +437,6 @@ static int home_latest_one(ApiCtx *ctx, const char *parent_id, Item *dst,
     if (!root) return 0;
     jelly_parse_items(root, dst, cap, count, NULL);
     return 1;
-}
-
-/* Merge one library's latest items into the rail, newest added first.  A
- * series reports the newest episode through DateLastMediaAdded, while movies,
- * seasons and episodes use DateCreated, so Item.date_added already carries the
- * date the server sorted by. */
-static void home_latest_merge(Item *dst, int *count, const Item *src, int n)
-{
-    int i;
-    for (i = 0; i < n; i++) {
-        const Item *it = &src[i];
-        int got = *count;
-        int pos = got;
-        if (got >= PF_HOME_ITEMS && it->date_added <= dst[got - 1].date_added)
-            continue;
-        while (pos > 0 && dst[pos - 1].date_added < it->date_added) pos--;
-        if (pos >= PF_HOME_ITEMS) continue;
-        if (got < PF_HOME_ITEMS) got++;
-        memmove(&dst[pos + 1], &dst[pos],
-                (size_t)(got - 1 - pos) * sizeof(Item));
-        dst[pos] = *it;
-        *count = got;
-    }
 }
 
 PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t errcap)
@@ -520,19 +497,45 @@ PfResult api_home(ApiCtx *ctx, HomeData *out, unsigned flags, char *err, size_t 
         int nlib = out->library_count;
         int i;
         out->latest_count = 0;
-        for (i = 0; i < (nlib > 0 ? nlib : 1); i++) {
+        if (nlib <= 0) {
             char latest_err[API_ERR_MAX] = "";
             int n = 0;
-            const char *parent = nlib > 0 ? out->libraries[i].id : NULL;
-            if (!home_latest_one(ctx, parent, scratch, PF_HOME_ITEMS, &n,
+            if (!home_latest_one(ctx, NULL, out->latest, PF_HOME_ITEMS, &n,
                                  latest_err, sizeof(latest_err))) {
                 fail++;
                 if (!first_err[0])
                     pf_strlcpy(first_err, latest_err, sizeof(first_err));
-                continue;
+            } else {
+                out->latest_count = n;
+                ok++;
             }
-            ok++;
-            home_latest_merge(out->latest, &out->latest_count, scratch, n);
+        } else {
+            int base = PF_HOME_ITEMS / nlib;
+            int extra = PF_HOME_ITEMS % nlib;
+            int pos = 0;
+            for (i = 0; i < nlib; i++) {
+                char latest_err[API_ERR_MAX] = "";
+                int n = 0;
+                int lim = base + (i < extra ? 1 : 0);
+                if (!home_latest_one(ctx, out->libraries[i].id, scratch,
+                                     PF_HOME_ITEMS, &n, latest_err,
+                                     sizeof(latest_err))) {
+                    fail++;
+                    if (!first_err[0])
+                        pf_strlcpy(first_err, latest_err, sizeof(first_err));
+                    continue;
+                }
+                ok++;
+                if (n > lim) n = lim;
+                out->latest_off[i] = (unsigned char)pos;
+                out->latest_n[i] = (unsigned char)n;
+                if (n > 0) {
+                    memcpy(&out->latest[pos], scratch,
+                           (size_t)n * sizeof(Item));
+                    pos += n;
+                }
+                out->latest_count = pos;
+            }
         }
     }
     if (ok == 0 && fail > 0) {

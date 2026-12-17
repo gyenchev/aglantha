@@ -854,6 +854,91 @@ static void test_app(void)
     CHECK_INT(app.home.latest_count, 5);
     CHECK(strlen(app.cfg.token) > 0);
 
+    /* Home lanes: Libraries, Continue watching, Next up, then one Recently
+     * added lane per library; the two visibility submenus are independent. */
+    {
+        const Item *items = NULL;
+        const char *label = NULL;
+        int i;
+        CHECK_INT(page_home_section_count(&app), 6);
+        CHECK_INT(page_home_section_items(&app, 0, &items, &label), 3);
+        CHECK_STR(label, "Libraries");
+        CHECK_INT(page_home_section_items(&app, 1, &items, &label), 2);
+        CHECK_STR(label, "Continue watching");
+        CHECK_INT(page_home_section_items(&app, 2, &items, &label), 1);
+        CHECK_STR(label, "Next up");
+        CHECK_INT(page_home_section_items(&app, 3, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Movies");
+        CHECK_STR(items[0].name, "Night Train");
+        CHECK_INT(page_home_section_items(&app, 4, &items, &label), 3);
+        CHECK_STR(label, "Recently added in Shows");
+        CHECK_STR(items[0].name, "Northern Lights");
+        CHECK_INT(page_home_section_items(&app, 5, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Music");
+        CHECK_STR(items[0].name, "Winter Signals");
+
+        /* Settings -> Library -> Visible libraries: hiding Shows removes its
+         * chip and its Recently added lane. */
+        app_tap(&app, PFK_SELECT);
+        CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+        app_tap(&app, PFK_R);
+        app_tap(&app, PFK_R);
+        CHECK_INT(app.settings_tab, 2);
+        CHECK_INT(app_page(&app)->detail_focus, 0);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(app.settings_lib_menu, 1);
+        app_tap(&app, PFK_DOWN);
+        CHECK_INT(app.settings_lib_focus, 1);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(settings_library_visible(&app.cfg, "lib-shows"), 0);
+        CHECK_INT(settings_library_recent_shown(&app.cfg, "lib-shows"), 0);
+        CHECK_INT(page_home_section_count(&app), 5);
+        CHECK_INT(page_home_section_items(&app, 3, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Movies");
+        CHECK_INT(page_home_section_items(&app, 4, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Music");
+
+        /* Circle closes the submenu back to Settings, not the page. */
+        app_tap(&app, PFK_CIRCLE);
+        CHECK_INT(app.settings_lib_menu, 0);
+        CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(app.settings_lib_menu, 1);
+        app_tap(&app, PFK_DOWN);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(settings_library_visible(&app.cfg, "lib-shows"), 1);
+        app_tap(&app, PFK_CIRCLE);
+        CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+
+        /* Home: recently added hides only the lane, leaving the Libraries
+         * chip and the library's visibility setting alone. */
+        for (i = 0; i < 3; i++) app_tap(&app, PFK_DOWN);
+        CHECK_INT(app_page(&app)->detail_focus, 3);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(app.settings_lib_menu, 2);
+        app_tap(&app, PFK_DOWN);
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(settings_library_recent_shown(&app.cfg, "lib-shows"), 0);
+        CHECK_INT(settings_library_visible(&app.cfg, "lib-shows"), 1);
+        CHECK_INT(page_home_section_count(&app), 5);
+        CHECK_INT(page_home_section_items(&app, 0, &items, &label), 3);
+        CHECK_STR(label, "Libraries");
+        CHECK_INT(page_home_section_items(&app, 3, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Movies");
+        CHECK_INT(page_home_section_items(&app, 4, &items, &label), 1);
+        CHECK_STR(label, "Recently added in Music");
+        app_tap(&app, PFK_CROSS);
+        CHECK_INT(settings_library_recent_shown(&app.cfg, "lib-shows"), 1);
+        app_tap(&app, PFK_CIRCLE);
+        CHECK_INT(app_page(&app)->id, PAGE_SETTINGS);
+        app_tap(&app, PFK_L);
+        app_tap(&app, PFK_L);
+        CHECK_INT(app.settings_tab, 0);
+        app_tap(&app, PFK_CIRCLE);
+        CHECK_INT(app_page(&app)->id, PAGE_HOME);
+        CHECK_INT(page_home_section_count(&app), 6);
+    }
+
     /* A dead link is a reconnect screen, not a Jellyfin failure: the failed
      * load enters the wait and the page reloads when the link returns. */
     host_net_set(PORT_NET_DOWN);

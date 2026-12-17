@@ -1,6 +1,6 @@
 # Home lanes and library visibility
 
-Proposed Home layout and dynamic per-library visibility controls.
+Home lane layout and dynamic per-library visibility controls.
 
 ## Home lane order
 
@@ -25,12 +25,14 @@ Settings → Library has two per-library controls:
   for every supported Jellyfin library. These are the defaults and the master
   control: hiding a library removes its chip from the Libraries lane and also
   removes its `Recently added in <Library>` lane.
-- **Home: recently added** (`3 shown >`) opens a submenu with its own
-  Shown/Hidden toggle per library. These toggles control only the
-  `Recently added in <Library>` lanes: a visible library can stay in the
-  Libraries lane while its Recently added lane is hidden.
+- **Home: recently added** (`3 shown >`) opens a submenu listing the visible
+  libraries, each with its own Shown/Hidden toggle. These toggles control only
+  the `Recently added in <Library>` lanes: a visible library can stay in the
+  Libraries lane while its Recently added lane is hidden. Hiding a library in
+  **Visible libraries** removes it from this submenu and its lane until the
+  library is shown again.
 
 By default all libraries are visible and all Recently added lanes are shown.
-The choices are stored per library; if every library is hidden, the
-corresponding Home lanes disappear. The libraries remain available to
-browse/search elsewhere.
+The choices are saved in `settings.txt` per library ID; if every library is
+hidden, the corresponding Home lanes disappear. The libraries remain available
+to browse/search elsewhere.

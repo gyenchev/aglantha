@@ -166,9 +166,14 @@ cannot turn the screen off while audio continues.
 |---|---|
 | Account | account, password, sign in/reconnect, device name |
 | Network | server address, port, PSP network dialog, VPN, VPN profile/details, bandwidth test |
-| Library | home rails, sort, filter, titles, grid/list |
+| Library | visible libraries, continue/next up toggles, recently added lanes, sort, filter, titles, grid/list |
 | Playback | video bitrate, RAM/SD buffer, SD cache size, autoplay, audio/subtitle language, volume boost, subtitle style and delay |
 | System | theme, UI size, button repeat, font, CPU clock, logging, debug overlay, poster cache, preload/clear cache, software update, diagnostics, quit |
+
+Under **Settings → Library**, **Visible libraries** selects the libraries shown
+on Home: hiding one removes its Libraries chip and its `Recently added in
+<Library>` lane. **Home: recently added** chooses which visible libraries get
+that Recently added lane. Both default to all shown and save per library.
 
 Useful defaults: 1000 kbps video, 32 MB poster cache, 512 MB SD cache, subtitles
 rendered by the server. The bandwidth test suggests a bitrate for your link.

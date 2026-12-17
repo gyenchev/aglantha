@@ -121,8 +121,11 @@ typedef struct HomeData {
     int resume_count;
     Item nextup[PF_HOME_ITEMS];
     int nextup_count;
+    /* Latest items are partitioned by library in library order. */
     Item latest[PF_HOME_ITEMS];
     int latest_count;
+    unsigned char latest_off[PF_HOME_ITEMS];
+    unsigned char latest_n[PF_HOME_ITEMS];
 } HomeData;
 
 typedef struct ListData {

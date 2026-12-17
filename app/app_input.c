@@ -106,6 +106,10 @@ void app_input(App *a, const PortInput *in)
         if (!(in->pressed & PFK_BIT(k))) continue;
         if (lr_refresh && (k == PFK_L || k == PFK_R)) continue;
         if (k == PFK_SELECT) {
+            if (p->id == PAGE_SETTINGS && a->settings_lib_menu) {
+                a->settings_lib_menu = 0;
+                continue;
+            }
             if (p->id == PAGE_PLAYER) { page_player_input(a, k); continue; }
             if (p->id == PAGE_NOW_PLAYING) { app_pop(a); continue; }
             if (app_music_active(a)) { app_music_open_now(a); continue; }
@@ -138,6 +142,10 @@ void app_input(App *a, const PortInput *in)
                 continue;
             }
             if (p->id == PAGE_VPN && p->vpn_modal) { p->vpn_modal = 0; continue; }
+            if (p->id == PAGE_SETTINGS && a->settings_lib_menu) {
+                a->settings_lib_menu = 0;
+                continue;
+            }
             if (p->desc_open) { p->desc_open = 0; continue; }
             if (p->desc_focus) { p->desc_focus = 0; continue; }
             if (p->lyrics_open) { p->lyrics_open = 0; continue; }
