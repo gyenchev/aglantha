@@ -849,15 +849,15 @@ void ui_tabs_ex(const Theme *t, int x, int y, int w, int h,
         int tx = x + i * tw;
         int ty = y + (h - line) / 2;
         if (i == active) {
-            int r = (h - 4) / 2;
+            int r = (h - 2) / 2;
             if (focus)
-                ui_focus_tile(t, tx + 4, y + 2, tw - 8, h - 4, r);
+                ui_focus_tile(t, tx + 4, y + 1, tw - 8, h - 2, r);
             else {
-                ui_round_alpha(tx + 4, y + 2, tw - 8, h - 4, r,
+                ui_round_alpha(tx + 4, y + 1, tw - 8, h - 2, r,
                                t->accent_dim, 185);
-                ui_ring_alpha(tx + 4, y + 2, tw - 8, h - 4, r, 1,
+                ui_ring_alpha(tx + 4, y + 1, tw - 8, h - 2, r, 1,
                               ui_mix(t->accent, t->text, 1, 3), 190);
-                ui_round_alpha(tx + 5, y + 3, tw - 10, (h - 4) / 2,
+                ui_round_alpha(tx + 5, y + 2, tw - 10, (h - 2) / 2,
                                r > 1 ? r - 1 : 1, t->accent, 28);
             }
             if (focus) {

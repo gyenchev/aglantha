@@ -515,8 +515,8 @@ void page_vpn_draw(App *a)
     snprintf(right, sizeof(right), "%s", st.vpn_profile[0] ? st.vpn_profile : "WireGuard");
     ui_header(t, "VPN", right);
     tab_h = ui_metrics()->tab_h;
-    ui_tabs(t, UI_MARGIN, UI_HEADER_H + 2, PORT_SCREEN_W - UI_MARGIN * 2,
-            tab_h, vpn_tab_names, VPN_TAB_COUNT, p->vpn_tab);
+    ui_tabs(t, UI_MARGIN, UI_HEADER_H + 1, PORT_SCREEN_W - UI_MARGIN * 2,
+            tab_h + 2, vpn_tab_names, VPN_TAB_COUNT, p->vpn_tab);
 
     switch (p->vpn_tab) {
     case VPN_TAB_STATUS: draw_status(a, &st); break;

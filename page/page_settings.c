@@ -921,9 +921,9 @@ static void settings_draw_tabs(App *a, int tab)
     int i;
     for (i = 0; i < TAB_COUNT; i++) names[i] = settings_tabs[i].name;
     ui_tabs_ex(t, UI_MARGIN, UI_HEADER_H + 1, PORT_SCREEN_W - UI_MARGIN * 2,
-               tab_h - 2, names, TAB_COUNT, tab,
+               tab_h + 2, names, TAB_COUNT, tab,
                a->settings_tab_focus ? 1 : 0);
-    port_rect(0, UI_HEADER_H + tab_h - 1, PORT_SCREEN_W, 1, t->panel);
+    port_rect(0, UI_HEADER_H + tab_h + 3, PORT_SCREEN_W, 1, t->panel);
 }
 
 void page_settings_draw(App *a)
