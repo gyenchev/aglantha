@@ -86,18 +86,14 @@ static void now_draw_queue(App *a, const Theme *t, Page *p)
         int idx = first + i;
         const Item *it = &a->music_queue[idx];
         int ry = y + 26 + i * 22;
-        if (idx == p->music_focus) {
-            ui_gradient_round(x + 5, ry, w - 10, 20, 3,
-                              ui_mix(t->accent, 0xFFFF, 1, 8), t->accent);
-        }
+        if (idx == p->music_focus)
+            ui_row_focus(t, x + 5, ry, w - 10, 20, 1);
         text_draw_max(x + 10, ry + 2, it->name, 1,
-                      idx == p->music_focus ? t->on_accent :
                       idx == a->music_queue_index ? t->accent : t->text,
                       w - 110);
         if (it->artist_name[0])
             text_draw_max(x + w - 100, ry + 2, it->artist_name, 1,
-                          idx == p->music_focus ? t->on_accent : t->text_dim,
-                          84);
+                          t->text_dim, 84);
     }
     text_draw(x + 10, y + h - 18,
               UI_BTN_CROSS " Play  " UI_BTN_SQUARE " Remove  "

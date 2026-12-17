@@ -104,17 +104,15 @@ void ui_ring_alpha(int x, int y, int w, int h, int r, int thick,
     }
 }
 
-void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r)
+static void glass_draw(const Theme *t, int x, int y, int w, int h, int r,
+                       uint16_t base, uint16_t rim)
 {
-    uint16_t base, rim, sheen;
+    uint16_t sheen = ui_mix(t->text, t->accent, 1, 2);
     int i, n;
-    if (!t || w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return;
     if (r < 2) r = 2;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
-    base = ui_mix(t->bg, t->panel, 1, 2);
-    rim = ui_mix(t->text, t->accent, 1, 3);
-    sheen = ui_mix(t->text, t->accent, 1, 2);
     ui_round_alpha(x + 2, y + 4, w, h, r, 0x0000, 85);
     ui_round_alpha(x + 1, y + 2, w, h, r, 0x0000, 95);
     ui_ring_alpha(x - 1, y - 1, w + 2, h + 2, r + 1, 1, rim, 95);
@@ -130,9 +128,78 @@ void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r)
     port_rect_alpha(x + r, y, w - 2 * r, 1, t->text, 70);
 }
 
+void ui_glass_panel(const Theme *t, int x, int y, int w, int h, int r)
+{
+    if (!t) return;
+    glass_draw(t, x, y, w, h, r, ui_mix(t->bg, t->panel, 1, 2),
+               ui_mix(t->text, t->accent, 1, 3));
+}
+
 void ui_glass_pill(const Theme *t, int x, int y, int w, int h)
 {
     ui_glass_panel(t, x, y, w, h, h / 2);
+}
+
+void ui_focus_tile(const Theme *t, int x, int y, int w, int h, int r)
+{
+    int i;
+    uint16_t rim;
+    if (!t || w <= 0 || h <= 0) return;
+    if (r < 2) r = 2;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    rim = ui_mix(t->accent, t->text, 1, 3);
+    for (i = 3; i >= 1; i--)
+        ui_round_alpha(x - i, y - i, w + i * 2, h + i * 2, r + i,
+                       t->accent, 16);
+    ui_round_alpha(x, y, w, h, r, ui_mix(t->bg, t->accent_dim, 2, 3), 165);
+    ui_ring_alpha(x, y, w, h, r, 2, rim, 235);
+    ui_round_alpha(x + 2, y + 2, w - 4, h / 2, r > 2 ? r - 2 : 1,
+                   t->accent, 30);
+    port_rect_alpha(x + r, y, w - r * 2, 1, t->text, 115);
+}
+
+void ui_toggle(const Theme *t, int x, int y, int w, int h, int on, int focused)
+{
+    int knob = h - 4;
+    uint16_t track, kcol;
+    if (!t || w <= 0 || h <= 0) return;
+    if (focused) ui_focus_tile(t, x - 2, y - 2, w + 4, h + 4, h / 2 + 2);
+    ui_glass_panel(t, x, y, w, h, h / 2);
+    track = on ? t->accent : ui_mix(t->panel, t->bar_bg, 1, 2);
+    ui_round_alpha(x + 2, y + 2, w - 4, h - 4, (h - 4) / 2, track,
+                   on ? 225 : 170);
+    kcol = on ? t->text : (focused ? t->accent : t->text_dim);
+    if (knob > 2) {
+        int kx = on ? x + w - knob - 2 : x + 2;
+        ui_round_alpha(kx + 1, y + 3, knob, knob, knob / 2, 0x0000, 80);
+        ui_round_rect(kx, y + 2, knob, knob, knob / 2, kcol);
+    }
+}
+
+void ui_slider(const Theme *t, int x, int y, int w, int steps, int index,
+               int focused)
+{
+    int i, tx, h = 4;
+    if (!t || w <= 1 || steps < 2) return;
+    if (index < 0) index = 0;
+    if (index >= steps) index = steps - 1;
+    tx = x + (w - 1) * index / (steps - 1);
+    ui_round_alpha(x, y - h / 2, w, h, h / 2, 0x0000, 110);
+    ui_round_alpha(x, y - h / 2, w, h, h / 2,
+                   ui_mix(t->panel, t->bar_bg, 1, 2), 220);
+    if (tx > x)
+        ui_round_rect(x, y - h / 2, tx - x, h, h / 2, t->accent);
+    if (steps <= 8) {
+        for (i = 0; i < steps; i++) {
+            int px = x + (w - 1) * i / (steps - 1);
+            port_rect_alpha(px, y + 3, 1, 2, t->text, 75);
+        }
+    }
+    ui_round_alpha(tx - 3, y - 2, 8, 8, 4, 0x0000, 70);
+    ui_round_rect(tx - 4, y - 4, 8, 8, 4, focused ? t->text : t->text_dim);
+    if (tx >= x + 3)
+        ui_round_rect(tx - 2, y - 2, 4, 4, 2, t->accent);
 }
 
 void ui_gradient_v(int x, int y, int w, int h, uint16_t top, uint16_t bottom)
@@ -214,10 +281,18 @@ void ui_focus_glow(const Theme *t, int x, int y, int w, int h, int spread)
  * over; four of the five row copies already use 1/10. */
 void ui_row_focus(const Theme *t, int x, int y, int w, int h, int focused)
 {
+    int r, i;
     if (!focused || w <= 0 || h <= 0) return;
-    ui_gradient_round(x, y + 1, w, h - 2, 3,
-                      ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-    ui_round_rect(x + 1, y + 2, 3, h - 4, 2, t->accent);
+    r = h >= 24 ? 5 : 4;
+    if (r * 2 > h) r = h / 2;
+    for (i = 2; i >= 1; i--)
+        ui_round_alpha(x - i, y - i, w + i * 2, h + i * 2, r + i,
+                       t->accent, 18);
+    ui_round_alpha(x, y, w, h - 1, r, ui_mix(t->bg, t->accent_dim, 2, 3),
+                   175);
+    ui_round_alpha(x + 1, y + 1, w - 2, (h - 1) / 2, r - 1, t->accent, 28);
+    ui_round_rect(x + 3, y + 4, 2, h > 10 ? h - 9 : 2, 1, t->accent);
+    port_rect_alpha(x + 5, y + 1, w - 10, 1, t->text, 70);
 }
 
 static uint32_t g_page_enter_ms;
@@ -291,13 +366,78 @@ void ui_page_enter(void)
     port_clip_reset();
 }
 
+static int wave_sin(int phase)
+{
+    /* Quarter-wave LUT in 0..1024, linearly interpolated, so the animated
+     * backdrop needs no per-column libm calls on the PSP. */
+    static const int16_t quarter[65] = {
+           0,   25,   50,   75,  100,  125,  150,  175,
+         200,  224,  249,  273,  297,  321,  345,  369,
+         392,  415,  438,  460,  483,  505,  526,  548,
+         569,  590,  610,  630,  650,  669,  688,  706,
+         724,  742,  759,  775,  792,  807,  822,  837,
+         851,  865,  878,  891,  903,  915,  926,  936,
+         946,  955,  964,  972,  980,  987,  993,  999,
+        1004, 1009, 1013, 1016, 1019, 1021, 1023, 1024,
+        1024
+    };
+    int p, idx, frac, val, neg = 0;
+    p = phase & 1023;
+    if (p >= 512) {
+        p -= 512;
+        neg = 1;
+    }
+    if (p >= 256) p = 512 - p;
+    if (p >= 256) return neg ? -1024 : 1024;
+    idx = p >> 2;
+    frac = p & 3;
+    val = (quarter[idx] * (4 - frac) + quarter[idx + 1] * frac) / 4;
+    return neg ? -val : val;
+}
+
 void ui_background(const Theme *t, int frame)
 {
+    static const int base[4] = { 110, 154, 201, 233 };
+    static const int amp[4] = { 14, 17, 12, 9 };
+    static const int thick[4] = { 9, 13, 8, 6 };
+    static const int alpha[4] = { 20, 26, 20, 16 };
+    static const int8_t step1[4] = { 2, 2, 3, 3 };
+    static const int8_t step2[4] = { 4, 5, 4, 5 };
+    int16_t top[PORT_SCREEN_W + 1], bottom[PORT_SCREEN_W + 1];
+    uint16_t ribbon;
+    uint32_t now = port_now_ms();
+    int b, i, y;
     (void)frame;
     ui_gradient_v(0, 0, PORT_SCREEN_W, PORT_SCREEN_H,
-                  ui_mix(t->bg_alt, 0xFFFF, 1, 12), t->bg);
+                  ui_mix(t->bg_alt, 0xFFFF, 1, 6), t->bg);
     port_rect_alpha(0, 0, PORT_SCREEN_W, 72, t->accent, 6);
     port_rect_alpha(0, PORT_SCREEN_H - 76, PORT_SCREEN_W, 76, t->shadow, 42);
+    ribbon = ui_mix(t->accent, t->text, 1, 2);
+    for (b = 0; b < 4; b++) {
+        int ph1 = (int)((now * (uint32_t)(2 + b)) >> 5) + b * 97;
+        int ph2 = (int)((now * (uint32_t)(3 + b)) >> 6) + b * 53;
+        for (i = 0; i <= PORT_SCREEN_W; i++) {
+            int s = wave_sin(i * step1[b] + ph1) +
+                    wave_sin(i * step2[b] - ph2) / 3;
+            int yy = base[b] + (amp[b] * s) / 1024;
+            if (yy < 0) yy = 0;
+            if (yy > PORT_SCREEN_H - 2) yy = PORT_SCREEN_H - 2;
+            top[i] = (int16_t)yy;
+            bottom[i] = (int16_t)(yy + thick[b]);
+        }
+        port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, ribbon,
+                          (uint8_t)alpha[b]);
+        for (i = 0; i <= PORT_SCREEN_W; i++) {
+            top[i] = (int16_t)(top[i] + 1);
+            bottom[i] = (int16_t)(top[i] + 1);
+        }
+        port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, t->text, 18);
+    }
+    for (i = 0; i < 20; i++) {
+        int x = (i * 127 + 31) % PORT_SCREEN_W;
+        y = (i * 73 + 17) % PORT_SCREEN_H;
+        port_rect_alpha(x, y, 2, 2, t->text, 30);
+    }
 }
 
 void ui_fill(const Theme *t, int x, int y, int w, int h, uint16_t color)
@@ -309,12 +449,21 @@ void ui_fill(const Theme *t, int x, int y, int w, int h, uint16_t color)
 void ui_panel(const Theme *t, int x, int y, int w, int h, uint16_t fill,
               uint16_t border)
 {
-    int r = w < 8 || h < 8 ? 2 : 3;
-    if (border) ui_round_rect(x, y, w, h, r, border);
-    if (w > 2 && h > 2) ui_round_rect(x + 1, y + 1, w - 2, h - 2, r - 1, fill);
-    if (w > 6 && h > 4) {
-        port_rect(x + 3, y + 1, w - 6, 1, ui_mix(fill, 0xFFFF, 1, 12));
-        port_rect(x + 3, y + h - 2, w - 6, 1, ui_mix(fill, t->shadow, 1, 8));
+    uint16_t base, rim;
+    int r;
+    if (!t || w <= 0 || h <= 0) return;
+    r = w < 12 || h < 12 ? 2 : (h < 32 ? 4 : 7);
+    base = ui_mix(t->bg, t->panel, 1, 2);
+    if (fill == t->bad) base = ui_mix(base, t->bad, 1, 4);
+    else if (fill == t->warn) base = ui_mix(base, t->warn, 1, 4);
+    else if (fill == t->good) base = ui_mix(base, t->good, 1, 4);
+    else if (fill == t->panel_hi) base = ui_mix(base, t->panel_hi, 1, 3);
+    rim = (border == t->bad || border == t->warn || border == t->good)
+          ? ui_mix(t->text, border, 1, 2)
+          : ui_mix(t->text, t->accent, 1, 3);
+    glass_draw(t, x, y, w, h, r, base, rim);
+    if (border == t->bad || border == t->warn || border == t->good) {
+        port_rect_alpha(x + r, y, w - r * 2, 2, border, 200);
     }
 }
 
@@ -331,49 +480,67 @@ void ui_header(const Theme *t, const char *title, const char *right)
     int pct = ui_ease(ui_anim_pct(g_page_enter_ms, 180));
     int line = PORT_SCREEN_W * pct / 100;
     int vpn_w = g_status_vpn ? 36 : 0;
-    int ty = (UI_HEADER_H - text_line_height(1)) / 2;
-    ui_gradient_v(0, 0, PORT_SCREEN_W, UI_HEADER_H,
-                  ui_mix(t->bg_alt, 0xFFFF, 1, 16), t->bg_alt);
-    port_rect(0, UI_HEADER_H - 1, PORT_SCREEN_W, 1, t->panel);
-    if (line > 0) {
-        port_rect_alpha(0, UI_HEADER_H - 4, line, 3, t->accent, 26);
-        port_rect(0, UI_HEADER_H - 2, line, 2, t->accent);
-        if (line > 18 && pct < 100)
-            port_rect(line - 18, UI_HEADER_H - 2, 18, 2, t->selection);
+    int line_h = text_line_height(1);
+    int ty = (UI_HEADER_H - line_h) / 2;
+    int y;
+    for (y = 0; y < UI_HEADER_H; y++) {
+        int a = 136 - y * 2;
+        port_rect_alpha(0, y, PORT_SCREEN_W, 1, 0x0000, (uint8_t)a);
+    }
+    port_rect_alpha(0, 0, PORT_SCREEN_W, 1, t->text, 28);
+    port_rect_alpha(0, UI_HEADER_H - 1, PORT_SCREEN_W, 1, t->accent, 46);
+    if (pct < 100 && line > 0) {
+        port_rect_alpha(0, UI_HEADER_H - 3, line, 2, t->accent, 90);
+        if (line > 18)
+            port_rect_alpha(line - 18, UI_HEADER_H - 3, 18, 2, t->selection,
+                            190);
     }
     if (!title) title = "";
     text_ellipsize(tbuf, sizeof(tbuf), title, PORT_SCREEN_W - 190 - vpn_w, 1);
-    text_draw_shadow(UI_MARGIN, ty, tbuf, 1, t->text, t->shadow);
+    text_draw_shadow(UI_MARGIN, ty, tbuf, 1, t->text, 0x0000);
     if (g_status_vpn) {
         int cw = 32;
         int mem = g_status_vpn == 2 ? t->good :
                   (g_status_vpn == 3 ? t->bad : t->warn);
         int cx = PORT_SCREEN_W - UI_MARGIN - cw;
-        int ch = text_line_height(1) + 6;
+        int ch = line_h + 6;
         int cy = (UI_HEADER_H - ch) / 2;
-        ui_round_rect(cx, cy, cw, ch, 3, t->panel);
+        ui_glass_pill(t, cx, cy, cw, ch);
         port_rect(cx + 5, cy + (ch - 4) / 2, 4, 4, mem);
-        text_draw(cx + 12, cy + 3, "VPN", 1, t->text_dim);
+        text_draw(cx + 12, cy + (ch - line_h) / 2, "VPN", 1, t->text_dim);
     }
     if (right && right[0]) {
         char rbuf[64];
         int w;
         text_ellipsize(rbuf, sizeof(rbuf), right, 170 - vpn_w, 1);
         w = text_width(rbuf, 1);
-        text_draw(PORT_SCREEN_W - UI_MARGIN - w - vpn_w, ty, rbuf, 1,
-                  t->text_dim);
+        text_draw_shadow(PORT_SCREEN_W - UI_MARGIN - w - vpn_w, ty, rbuf, 1,
+                         t->text_dim, 0x0000);
     }
+}
+
+static void footer_bg(const Theme *t)
+{
+    int y;
+    for (y = 0; y < UI_FOOTER_H; y++) {
+        int a = 82 + y * 3;
+        if (a > 158) a = 158;
+        port_rect_alpha(0, PORT_SCREEN_H - UI_FOOTER_H + y, PORT_SCREEN_W, 1,
+                        0x0000, (uint8_t)a);
+    }
+    port_rect_alpha(0, PORT_SCREEN_H - UI_FOOTER_H, PORT_SCREEN_W, 1,
+                    t->text, 30);
 }
 
 void ui_footer(const Theme *t, const char *hints)
 {
     int y = PORT_SCREEN_H - UI_FOOTER_H;
-    ui_gradient_v(0, y, PORT_SCREEN_W, UI_FOOTER_H, t->bg_alt, t->bg);
-    port_rect(0, y, PORT_SCREEN_W, 1, ui_mix(t->panel_hi, t->accent, 1, 8));
+    footer_bg(t);
     if (hints && hints[0]) {
         char buf[200];
+        int ty = y + (UI_FOOTER_H - text_line_height(1)) / 2;
         text_ellipsize(buf, sizeof(buf), hints, PORT_SCREEN_W - 20, 1);
-        text_draw(UI_MARGIN, y + (UI_FOOTER_H - text_line_height(1)) / 2, buf, 1, t->text_dim);
+        text_draw_center(0, ty, PORT_SCREEN_W, buf, 1, t->text_dim);
     }
 }
 
@@ -381,13 +548,13 @@ void ui_footer2(const Theme *t, const char *left, const char *right)
 {
     int y = PORT_SCREEN_H - UI_FOOTER_H;
     int lw = 0;
-    ui_gradient_v(0, y, PORT_SCREEN_W, UI_FOOTER_H, t->bg_alt, t->bg);
-    port_rect(0, y, PORT_SCREEN_W, 1, ui_mix(t->panel_hi, t->accent, 1, 8));
+    int ty = y + (UI_FOOTER_H - text_line_height(1)) / 2;
+    footer_bg(t);
     if (left && left[0]) {
         char buf[220];
         text_ellipsize(buf, sizeof(buf), left, 230, 1);
         lw = text_width(buf, 1);
-        text_draw(UI_MARGIN, y + (UI_FOOTER_H - text_line_height(1)) / 2, buf, 1, t->accent);
+        text_draw(UI_MARGIN, ty, buf, 1, t->accent);
     }
     if (right && right[0]) {
         char buf[200];
@@ -396,9 +563,7 @@ void ui_footer2(const Theme *t, const char *left, const char *right)
         if (max_w < 120) max_w = 120;
         text_ellipsize(buf, sizeof(buf), right, max_w, 1);
         w = text_width(buf, 1);
-        text_draw(PORT_SCREEN_W - UI_MARGIN - w,
-                  y + (UI_FOOTER_H - text_line_height(1)) / 2, buf, 1,
-                  t->text_dim);
+        text_draw(PORT_SCREEN_W - UI_MARGIN - w, ty, buf, 1, t->text_dim);
     }
 }
 
@@ -425,23 +590,18 @@ void ui_spinner(const Theme *t, int cx, int cy, int frame)
 void ui_button(const Theme *t, int x, int y, int w, int h, const char *label,
                int focused, int enabled)
 {
-    uint16_t top = focused ? ui_mix(t->accent, 0xFFFF, 1, 5)
-                           : ui_mix(t->panel_hi, 0xFFFF, 1, 10);
-    uint16_t bottom = focused ? t->accent : t->panel;
-    uint16_t fg = focused ? t->on_accent : (enabled ? t->text : t->text_faint);
     char buf[80];
-    int tw;
-    int pulse = ui_focus_pulse(40, 36);
-    if (focused) {
-        port_rect_alpha(x - 2, y - 2, w + 4, h + 4, t->accent, pulse);
-        port_rect_alpha(x - 1, y - 1, w + 2, h + 2, 0xFFFF, pulse / 3);
-    }
-    ui_round_rect(x, y, w, h, 3, focused ? t->selection : t->panel);
-    ui_gradient_round(x + 1, y + 1, w - 2, h - 2, 2, top, bottom);
-    port_rect(x + 3, y + 1, w - 6, 1, focused ? 0xFFFF : t->panel_hi);
+    int tw, r;
+    uint16_t fg;
+    if (!t || w <= 0 || h <= 0) return;
+    r = h < 28 ? 5 : 6;
+    if (r * 2 > h) r = h / 2;
+    if (focused) ui_focus_tile(t, x, y, w, h, r);
+    else ui_glass_panel(t, x, y, w, h, r);
+    fg = !enabled ? t->text_faint : (focused ? t->text : t->text_dim);
     text_ellipsize(buf, sizeof(buf), label ? label : "", w - 12, 1);
     tw = text_width(buf, 1);
-    text_draw(x + (w - tw) / 2, y + (h - text_line_height(1)) / 2 + 1,
+    text_draw(x + (w - tw) / 2, y + (h - text_line_height(1)) / 2,
               buf, 1, fg);
     (void)enabled;
 }
@@ -449,22 +609,20 @@ void ui_button(const Theme *t, int x, int y, int w, int h, const char *label,
 void ui_action(const Theme *t, int x, int y, int w, int h, const char *label,
                int focused, int enabled, int on, uint16_t tone)
 {
-    uint16_t top = focused ? ui_mix(tone, 0xFFFF, 1, 5)
-                           : (on ? ui_mix(t->panel_hi, 0xFFFF, 1, 10)
-                                 : ui_mix(t->panel, 0xFFFF, 1, 10));
-    uint16_t bottom = focused ? tone : (on ? t->panel_hi : t->panel);
-    uint16_t fg = focused ? t->on_accent : (enabled ? t->text : t->text_faint);
     char buf[80];
-    int tw;
+    int tw, r;
+    uint16_t fg;
+    if (!t || w <= 0 || h <= 0) return;
+    r = h < 28 ? 5 : 6;
+    if (r * 2 > h) r = h / 2;
     if (focused) {
-        int pulse = ui_focus_pulse(40, 36);
-        port_rect_alpha(x - 2, y - 2, w + 4, h + 4, tone, (uint8_t)pulse);
-        port_rect_alpha(x - 1, y - 1, w + 2, h + 2, 0xFFFF,
-                        (uint8_t)(pulse / 3));
+        ui_focus_tile(t, x, y, w, h, r);
+        fg = t->text;
+    } else {
+        ui_glass_panel(t, x, y, w, h, r);
+        if (on) port_rect_alpha(x + r, y, w - r * 2, 2, tone, 180);
+        fg = !enabled ? t->text_faint : (on ? tone : t->text_dim);
     }
-    ui_round_rect(x, y, w, h, 3, focused ? t->selection : t->panel);
-    ui_gradient_round(x + 1, y + 1, w - 2, h - 2, 2, top, bottom);
-    port_rect(x + 3, y + 1, w - 6, 1, focused ? 0xFFFF : t->panel_hi);
     text_ellipsize(buf, sizeof(buf), label ? label : "", w - 10, 1);
     tw = text_width(buf, 1);
     text_draw(x + (w - tw) / 2, y + (h - text_line_height(1)) / 2,
@@ -523,17 +681,15 @@ void ui_poster(const Theme *t, int slot, int x, int y, int w, int h,
         }
     }
     if (focused) {
-        int pulse = ui_focus_pulse(24, 34);
-        /* The glow is a frame around the card, so the artwork itself never
-         * gets washed out while the focus pulses. */
-        port_rect_alpha(x - 6, y - 6, w + 12, 3, t->accent, pulse);
-        port_rect_alpha(x - 6, y + h + 3, w + 12, 3, t->accent, pulse);
-        port_rect_alpha(x - 6, y - 6, 3, h + 12, t->accent, pulse);
-        port_rect_alpha(x + w + 3, y - 6, 3, h + 12, t->accent, pulse);
-        port_rect(x - 2, y - 2, w + 4, 2, t->accent);
-        port_rect(x - 2, y + h, w + 4, 2, t->accent);
-        port_rect(x - 2, y, 2, h, t->accent);
-        port_rect(x + w, y, 2, h, t->accent);
+        int pulse = ui_focus_pulse(15, 15);
+        int r = w < 40 || h < 40 ? 4 : 5;
+        int i;
+        for (i = 3; i >= 1; i--)
+            ui_round_alpha(x - i, y - i, w + i * 2, h + i * 2, r + i,
+                           t->accent, (uint8_t)(pulse + i * 4));
+        ui_ring_alpha(x - 2, y - 2, w + 4, h + 4, r, 2,
+                      ui_mix(t->accent, t->text, 1, 3), 235);
+        port_rect_alpha(x + r, y - 1, w - r * 2, 1, t->text, 120);
     }
     if (progress > 0) ui_progress(t, x, y + h - 3, w, 3, progress);
     if (played) {
@@ -681,25 +837,51 @@ void ui_link_lost(const Theme *t)
         port_rect(x + 2 + i, y + 13 - i, 3, 1, t->bad);
 }
 
+void ui_tabs_ex(const Theme *t, int x, int y, int w, int h,
+                const char *const *labels, int count, int active, int focus)
+{
+    int i, tw, line;
+    if (!t || count <= 0 || w <= 0 || h <= 0) return;
+    ui_glass_panel(t, x, y, w, h, h / 2);
+    tw = w / count;
+    line = text_line_height(1);
+    for (i = 0; i < count; i++) {
+        int tx = x + i * tw;
+        int ty = y + (h - line) / 2;
+        if (i == active) {
+            int r = (h - 4) / 2;
+            if (focus)
+                ui_focus_tile(t, tx + 4, y + 2, tw - 8, h - 4, r);
+            else {
+                ui_round_alpha(tx + 4, y + 2, tw - 8, h - 4, r,
+                               t->accent_dim, 185);
+                ui_ring_alpha(tx + 4, y + 2, tw - 8, h - 4, r, 1,
+                              ui_mix(t->accent, t->text, 1, 3), 190);
+                ui_round_alpha(tx + 5, y + 3, tw - 10, (h - 4) / 2,
+                               r > 1 ? r - 1 : 1, t->accent, 28);
+                port_rect_alpha(tx + tw / 2 - 10, y + h - 5, 20, 2,
+                                t->accent, 220);
+            }
+            if (focus) {
+                const char *name = labels[i] ? labels[i] : "";
+                int nw = text_width(name, 1);
+                text_draw_shadow(tx + (tw - nw) / 2, ty, name, 1, 0xFFFF,
+                                 0x0000);
+            } else {
+                text_draw_center(tx, ty, tw, labels[i] ? labels[i] : "", 1,
+                                 t->text);
+            }
+        } else {
+            text_draw_center(tx, ty, tw, labels[i] ? labels[i] : "", 1,
+                             t->text_dim);
+        }
+    }
+}
+
 void ui_tabs(const Theme *t, int x, int y, int w, int h,
              const char *const *labels, int count, int active)
 {
-    int i;
-    int tw;
-    if (count <= 0) return;
-    ui_round_rect(x, y, w, h, 3, t->panel);
-    tw = w / count;
-    for (i = 0; i < count; i++) {
-        int tx = x + i * tw;
-        int ty = y + (h - text_line_height(1)) / 2;
-        if (i == active) {
-            ui_gradient_round(tx + 1, y + 1, tw - 2, h - 2, 2,
-                              ui_mix(t->panel_hi, t->accent, 1, 22), t->panel_hi);
-            port_rect(tx + 8, y + h - 2, tw - 16, 2, t->accent);
-        }
-        text_draw_center(tx, ty, tw, labels[i] ? labels[i] : "", 1,
-                         i == active ? t->text : t->text_dim);
-    }
+    ui_tabs_ex(t, x, y, w, h, labels, count, active, 0);
 }
 
 void ui_stat_tile(const Theme *t, int x, int y, int w, int h,

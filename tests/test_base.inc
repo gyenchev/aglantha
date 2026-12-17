@@ -2245,6 +2245,33 @@ static void test_port(void)
         CHECK_INT((int)(unsigned char)back[19], 0xFF);
         port_fs_remove(path);
     }
+
+    /* --- ribbon alpha joins adjacent column samples -------------------- */
+    {
+        static const int16_t top[4] = { 2, 4, 6, 8 };
+        static const int16_t bottom[4] = { 6, 8, 10, 12 };
+        const char *path = test_path("ribbon.ppm");
+        static uint8_t raw[401000];
+        size_t len = 0;
+        int hdr = 15;                    /* P6\n480 272\n255\n */
+        int stride = 480 * 3;
+        CHECK_INT(port_gfx_init(), PF_OK);
+        port_clear(0x0000);
+        port_ribbon_alpha(0, 3, top, bottom, 0xF800, 255);
+        CHECK_INT(port_debug_capture(path), PF_OK);
+        CHECK_INT(port_fs_read_file(path, raw, sizeof(raw), &len), PF_OK);
+        CHECK_INT((long long)len, hdr + stride * 272);
+        CHECK_INT(memcmp(raw, "P6\n480 272\n255\n", (size_t)hdr), 0);
+        /* Column 0 covers rows 3-6, column 1 5-8, column 2 7-10. */
+        CHECK_INT(memcmp(raw + hdr + 2 * stride, "\0\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 3 * stride, "\xFF\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 6 * stride, "\xFF\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 7 * stride, "\0\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 5 * stride + 3, "\xFF\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 7 * stride + 6, "\xFF\0\0", 3), 0);
+        CHECK_INT(memcmp(raw + hdr + 11 * stride + 6, "\0\0\0", 3), 0);
+        port_fs_remove(path);
+    }
 }
 
 /* Playback clock and pacing policy that used to be inside psp_port.c. */

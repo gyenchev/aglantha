@@ -289,8 +289,7 @@ static void search_draw_recent(App *a, const Theme *t, Page *p)
         if (ry + row_h > m->body_y + m->body_h) break;
         if (focused) ui_row_focus(t, x, ry, w, row_h, 1);
         text_draw(x + 10, ry + (row_h - text_line_height(1)) / 2,
-                  a->cfg.recent_searches[i], 1,
-                  focused ? t->accent : t->text);
+                  a->cfg.recent_searches[i], 1, t->text);
     }
     ui_footer2(t, "",
                UI_BTN_CROSS " Open  " UI_BTN_SQUARE " Clear  " UI_BTN_CIRCLE " Back");
@@ -311,7 +310,6 @@ static void search_draw_row(App *a, const Theme *t, Page *p, int idx, int y)
     int name_x = tx + tw + 8;
     int meta_r = 430;
     int name_max;
-    int focused = idx == p->focus;
     int slot = app_poster_slot(a, it, (int)a->frame_no);
     char sub[120];
     char meta[96];
@@ -339,8 +337,7 @@ static void search_draw_row(App *a, const Theme *t, Page *p, int idx, int y)
 
     name_max = meta_r - text_width("0000", 1) - 8 - name_x;
     if (name_max < 20) name_max = 20;
-    text_draw_max(name_x, text_y, it->name, 1,
-                  focused ? t->accent : t->text, name_max);
+    text_draw_max(name_x, text_y, it->name, 1, t->text, name_max);
     if (sub[0]) {
         int nw = text_width(it->name, 1);
         if (nw + 24 < name_max)

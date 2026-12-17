@@ -842,73 +842,22 @@ void page_settings_enter(App *a)
     Page *p = app_page(a);
     settings_scan_fonts();
     a->settings_scroll = 0;
-    a->settings_tab_from = a->settings_tab;
-    a->settings_tab_at = 0;
+    a->settings_tab_focus = 0;
     a->settings_focus_from = p ? p->detail_focus : 0;
     a->settings_focus_at = 0;
-}
-
-static int circle_dx(int radius, int dy)
-{
-    int limit = radius * radius - dy * dy;
-    int dx = 0;
-    if (limit < 0) return 0;
-    while ((dx + 1) * (dx + 1) <= limit) dx++;
-    return dx;
-}
-
-static void settings_draw_pill(int x, int y, int w, int h, uint16_t color)
-{
-    /* Round the two ends so a short switch looks like an iOS/Android pill. */
-    static const uint8_t cap[8] = { 5, 3, 2, 1, 1, 0, 0, 0 };
-    int i;
-    for (i = 0; i < h; i++) {
-        int d = i < h / 2 ? i : h - 1 - i;
-        int inset = d < (int)PF_ARRAY_LEN(cap) ? cap[d] : 0;
-        port_rect(x + inset, y + i, w - inset * 2, 1, color);
-    }
 }
 
 static void settings_draw_toggle(const Theme *t, int x, int y, int on,
                                  int focused)
 {
-    uint16_t fill = on ? t->accent : t->bar_bg;
-    uint16_t knob = on ? t->on_accent : (focused ? t->accent : t->text_faint);
     int h = ui_metrics()->toggle_h;
-    int cx = on ? x + TOGGLE_W - 8 : x + 8;
-    int cy = y + h / 2;
-    int dy, radius = 6;
-    if (!on && focused)
-        settings_draw_pill(x - 1, y - 1, TOGGLE_W + 2, h + 2,
-                           t->accent_dim);
-    settings_draw_pill(x, y, TOGGLE_W, h, fill);
-    for (dy = -radius; dy < radius; dy++) {
-        int dx = circle_dx(radius, dy);
-        port_rect(cx - dx, cy + dy, dx * 2, 1, knob);
-    }
+    ui_toggle(t, x, y, TOGGLE_W, h, on, focused);
 }
 
 static void settings_draw_slider(const Theme *t, int y, int row_h, int steps,
                                  int index, int focused)
 {
-    int i, tx;
-    int x = SLIDER_X;
-    int w = SLIDER_W;
-    int cy = y + row_h / 2;
-    if (steps < 2) steps = 2;
-    if (index < 0) index = 0;
-    if (index >= steps) index = steps - 1;
-    tx = x + (w - 1) * index / (steps - 1);
-
-    port_rect(x, cy, w, 2, t->bar_bg);
-    port_rect(x, cy, tx - x + 1, 2, focused ? t->accent_dim : t->panel_hi);
-    if (steps <= 8) {
-        for (i = 0; i < steps; i++) {
-            int px = x + (w - 1) * i / (steps - 1);
-            port_rect(px, cy + 3, 1, 2, t->text_faint);
-        }
-    }
-    port_rect(tx - 2, cy - 3, 5, 7, focused ? t->accent : t->text_faint);
+    ui_slider(t, SLIDER_X, y + row_h / 2, SLIDER_W, steps, index, focused);
 }
 
 static void settings_draw_vpn_stats(App *a, const Theme *t, int top)
@@ -955,38 +904,13 @@ static void settings_draw_vpn_stats(App *a, const Theme *t, int top)
 static void settings_draw_tabs(App *a, int tab)
 {
     const Theme *t = app_theme(a);
-    int xs[TAB_COUNT], ws[TAB_COUNT];
-    int i, x = UI_MARGIN;
+    const char *names[TAB_COUNT];
     int tab_h = ui_metrics()->tab_h;
-    /* The pill has to fit the scaled line box, not a fixed inset: at the
-     * small scales tab_h - 4 is shorter than the text and the label hangs
-     * out of the bottom. */
-    int by = UI_HEADER_H + 1;
-    int bh = tab_h - 2;
-    int ty;
-    int from = a->settings_tab_from;
-    int pct = ui_ease(ui_anim_pct(a->settings_tab_at, 140));
-    int px, pw;
-
-    if (from < 0 || from >= TAB_COUNT) from = tab;
-    for (i = 0; i < TAB_COUNT; i++) {
-        ws[i] = text_width(settings_tabs[i].name, 1) + 22;
-        xs[i] = x;
-        x += ws[i];
-    }
-    px = xs[from] + (xs[tab] - xs[from]) * pct / 100;
-    pw = ws[from] + (ws[tab] - ws[from]) * pct / 100;
-    ty = by + (bh - text_line_height(1)) / 2;
-    ui_gradient_v(0, UI_HEADER_H, PORT_SCREEN_W, tab_h, t->bg_alt,
-                  ui_mix(t->bg_alt, t->bg, 1, 2));
-    ui_round_rect(px, by, pw, bh, 3, t->accent_dim);
-    ui_gradient_round(px + 1, by + 1, pw - 2, bh - 2, 2,
-                      ui_mix(t->panel_hi, 0xFFFF, 1, 8), t->panel);
-    port_rect(px + 5, by + bh - 3, pw - 10, 2, t->accent);
-    for (i = 0; i < TAB_COUNT; i++) {
-        text_draw(xs[i] + 11, ty, settings_tabs[i].name, 1,
-                  i == tab ? t->text : t->text_dim);
-    }
+    int i;
+    for (i = 0; i < TAB_COUNT; i++) names[i] = settings_tabs[i].name;
+    ui_tabs_ex(t, UI_MARGIN, UI_HEADER_H + 1, PORT_SCREEN_W - UI_MARGIN * 2,
+               tab_h - 2, names, TAB_COUNT, tab,
+               a->settings_tab_focus ? 1 : 0);
     port_rect(0, UI_HEADER_H + tab_h - 1, PORT_SCREEN_W, 1, t->panel);
 }
 
@@ -1017,7 +941,7 @@ void page_settings_draw(App *a)
     if (first < 0) first = 0;
     a->settings_scroll = first;
 
-    {
+    if (!a->settings_tab_focus) {
         int from = a->settings_focus_from;
         int pct = ui_ease(ui_anim_pct(a->settings_focus_at, 90));
         int fy;
@@ -1027,17 +951,17 @@ void page_settings_draw(App *a)
         else
             fy = from + (p->detail_focus - from) * pct / 100;
         hy = rows_y + (fy - first) * row_h;
-        ui_gradient_round(4, hy + 1, PORT_SCREEN_W - 8, row_h - 2, 3,
-                          ui_mix(t->panel_hi, t->accent, 1, 10), t->panel_hi);
-        ui_round_rect(4, hy + 2, 3, row_h - 4, 2, t->accent);
+        ui_row_focus(t, 6, hy, PORT_SCREEN_W - 12, row_h - 2, 1);
     }
     for (i = 0; i < visible && first + i < rows; i++) {
         int row = active_row(a, first + i);
         int y = rows_y + i * row_h;
+        int ty = y + (row_h - text_line_height(1)) / 2;
         char label[96], value[160];
-        int focused = first + i == p->detail_focus;
+        int focused = !a->settings_tab_focus &&
+                      first + i == p->detail_focus;
         settings_info(a, row, label, sizeof(label), value, sizeof(value));
-        text_draw(12, y + 4, label, 1, focused ? t->text : t->text_dim);
+        text_draw(18, ty, label, 1, focused ? t->text : t->text_dim);
         {
             int steps = 0, index = 0;
             int slider = settings_slider(a, row, &steps, &index);
@@ -1046,17 +970,18 @@ void page_settings_draw(App *a)
             text_ellipsize(v, sizeof(v), value, 200, 1);
             if (slider && steps == 2) {
                 int w = text_width(v, 1);
-                text_draw(TOGGLE_X - 8 - w, y + 4, v, 1, vcol);
+                text_draw(TOGGLE_X - 8 - w, ty, v, 1, vcol);
                 settings_draw_toggle(t, TOGGLE_X,
                                      y + (row_h - ui_metrics()->toggle_h) / 2,
                                      index, focused);
             } else {
                 int w = text_width(v, 1);
-                text_draw(468 - w, y + 4, v, 1, vcol);
+                text_draw(468 - w, ty, v, 1, vcol);
                 if (slider)
                     settings_draw_slider(t, y, row_h, steps, index, focused);
             }
         }
+        port_rect_alpha(16, y + row_h - 1, PORT_SCREEN_W - 32, 1, t->text, 22);
     }
     ui_scrollbar(t, PORT_SCREEN_W - 4, rows_y, visible * row_h, first,
                  rows, visible);
@@ -1065,13 +990,29 @@ void page_settings_draw(App *a)
     }
     if (tab == TAB_NETWORK)
         settings_draw_vpn_stats(a, t, rows_y + rows * row_h + 4);
-    if (active_row(a, p->detail_focus) == SR_BANDWIDTH)
+    if (a->settings_tab_focus) {
+        ui_footer2(t, UI_BTN_LEFT UI_BTN_RIGHT " Switch  " UI_BTN_DOWN
+                      " Rows  " UI_BTN_CROSS " Open",
+                   UI_BTN_CIRCLE " Back");
+    } else if (active_row(a, p->detail_focus) == SR_BANDWIDTH)
         ui_footer2(t, UI_BTN_CROSS " Run/Apply  " UI_BTN_SQUARE " Retest  "
-                      UI_BTN_L UI_BTN_R,
+                      UI_BTN_UP " Tabs  " UI_BTN_L UI_BTN_R,
                    UI_BTN_SELECT " Back");
     else
-        ui_footer2(t, UI_BTN_CROSS " Change  " UI_BTN_L UI_BTN_R " Tabs",
+        ui_footer2(t, UI_BTN_CROSS " Change  " UI_BTN_UP " Tabs  "
+                      UI_BTN_L UI_BTN_R " Tabs",
                    UI_BTN_SELECT " Back");
+}
+
+static void settings_switch_tab(App *a, Page *p, int dir)
+{
+    int tab = active_tab(a);
+    tab = (tab + dir + TAB_COUNT) % TAB_COUNT;
+    a->settings_tab = tab;
+    p->detail_focus = 0;
+    a->settings_focus_from = 0;
+    a->settings_focus_at = 0;
+    a->settings_scroll = 0;
 }
 
 void page_settings_input(App *a, PfKey key)
@@ -1080,17 +1021,29 @@ void page_settings_input(App *a, PfKey key)
     int rows;
     if (!p) return;
     rows = active_rows(a);
+    if (a->settings_tab_focus) {
+        if (key == PFK_LEFT || key == PFK_L) {
+            settings_switch_tab(a, p, -1);
+            return;
+        }
+        if (key == PFK_RIGHT || key == PFK_R) {
+            settings_switch_tab(a, p, 1);
+            return;
+        }
+        if (key == PFK_DOWN || key == PFK_CROSS) {
+            a->settings_tab_focus = 0;
+            if (rows > 0 && p->detail_focus >= rows) p->detail_focus = 0;
+            return;
+        }
+        if (key == PFK_CIRCLE) return;
+        return;
+    }
     if (key == PFK_L || key == PFK_R) {
-        int tab = active_tab(a);
-        a->settings_tab_from = tab;
-        a->settings_tab_at = port_now_ms();
-        tab = key == PFK_R ? (tab + 1) % TAB_COUNT
-                           : (tab + TAB_COUNT - 1) % TAB_COUNT;
-        a->settings_tab = tab;
-        p->detail_focus = 0;
-        a->settings_focus_from = 0;
-        a->settings_focus_at = 0;
-        a->settings_scroll = 0;
+        settings_switch_tab(a, p, key == PFK_R ? 1 : -1);
+        return;
+    }
+    if (key == PFK_UP && p->detail_focus == 0) {
+        a->settings_tab_focus = 1;
         return;
     }
     if (p->detail_focus >= rows) p->detail_focus = rows - 1;

@@ -42,6 +42,10 @@ void     port_gfx_end(void);
 void     port_clear(uint16_t color);
 void     port_rect(int x, int y, int w, int h, uint16_t color);
 void     port_rect_alpha(int x, int y, int w, int h, uint16_t color, uint8_t alpha);
+/* Translucent ribbon between top[] and bottom[] sampled at w + 1 screen
+ * columns starting at x; edges are connected smoothly across columns. */
+void     port_ribbon_alpha(int x, int w, const int16_t *top,
+                           const int16_t *bottom, uint16_t color, uint8_t alpha);
 void     port_clip(int x, int y, int w, int h);
 void     port_clip_reset(void);
 /* Uploads/replaces a texture.  Ownership differs: the host copies RGB565 and
