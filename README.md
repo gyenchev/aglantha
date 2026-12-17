@@ -1,5 +1,7 @@
 # Aglantha
 
+[![Get it on PSPStore](https://pspstore.baboonlabs.io/badge.svg)](https://pspstore.baboonlabs.io/app/aglantha)
+
 A Jellyfin client for the PlayStation Portable, written from scratch in C99.
 
 Aglantha browses a Jellyfin library and plays H.264/AAC video on the PSP's
