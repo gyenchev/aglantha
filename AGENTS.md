@@ -90,6 +90,7 @@ commits since the previous minor. It can also be started on demand:
 ```sh
 gh workflow run release.yml                       # patch, the default
 gh workflow run release.yml -f bump=minor         # force a minor bump
+gh workflow run release.yml -f bump=major         # force a major bump
 gh workflow run release.yml -f dry_run=true       # build/test only
 ```
 
@@ -106,8 +107,13 @@ The workflow needs `contents: write` through the repository `GITHUB_TOKEN`. It:
 - publishes the GitHub Release with the standard description structure:
   commit list since the previous tag, first-install steps, in-app updater and
   manual update steps, and the custom-firmware note;
-- after a minor release, deletes every patch release and its tag so only the
-  minor releases remain.
+- for minor and major releases, uploads `aglantha-psp.zip` to PSPStore through
+  its MCP endpoint (`tools/pspstore_release.py`) and submits the version for
+  PSPStore review; this needs the repository secret `PSPSTORE_TOKEN` (an
+  access token from PSPStore My apps). PSPStore review is asynchronous, so the
+  store version may not be live immediately;
+- after a minor or major release, deletes every patch release and its tag so
+  only the minor/major releases remain.
 
 Do not push release tags by hand. A manual dispatch with `dry_run=true` builds
 and tests the artifacts without tagging or publishing.
