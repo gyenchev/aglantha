@@ -467,6 +467,8 @@ typedef struct App {
     uint32_t page_anim_at;
     int  loading_shown;   /* the current page already shows a loading panel */
     int  diag_scroll;
+    int  diag_max_scroll;
+    int  diag_follow;
     int  quit_after_save;
     int  mark_req;
 

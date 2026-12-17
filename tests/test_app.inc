@@ -958,6 +958,37 @@ static void test_app(void)
         host_net_set_name("Home Wi-Fi");
     }
 
+    /* Diagnostics log follows the newest lines on open, pauses when the
+     * user scrolls up, and resumes following at the bottom. */
+    {
+        int i, bottom;
+        for (i = 0; i < 30; i++) pf_logf("diag scroll seed %d", i);
+        app_push(&app, PAGE_DIAGNOSTICS, "Diagnostics");
+        app_enter_page(&app, app_page(&app));
+        app_pump(&app, 1);
+        CHECK_INT(app.diag_follow, 1);
+        CHECK(app.diag_max_scroll > 0);
+        CHECK_INT(app.diag_scroll, app.diag_max_scroll);
+        bottom = app.diag_scroll;
+        app_tap(&app, PFK_UP);
+        CHECK_INT(app.diag_follow, 0);
+        CHECK_INT(app.diag_scroll, bottom - 1);
+        for (i = 0; i < 4; i++) pf_logf("diag scroll extra %d", i);
+        app_pump(&app, 1);
+        CHECK_INT(app.diag_follow, 0);
+        CHECK_INT(app.diag_scroll, bottom - 1);
+        CHECK(app.diag_max_scroll > bottom);
+        while (app.diag_scroll < app.diag_max_scroll)
+            app_tap(&app, PFK_DOWN);
+        CHECK_INT(app.diag_follow, 1);
+        CHECK_INT(app.diag_scroll, app.diag_max_scroll);
+        pf_logf("diag scroll latest");
+        app_pump(&app, 1);
+        CHECK_INT(app.diag_scroll, app.diag_max_scroll);
+        app_tap(&app, PFK_CIRCLE);
+        CHECK_INT(app_page(&app)->id, PAGE_HOME);
+    }
+
     /* A dead link is a reconnect screen, not a Jellyfin failure: the failed
      * load enters the wait and the page reloads when the link returns. */
     host_net_set(PORT_NET_DOWN);
