@@ -477,12 +477,12 @@ int nw_take_issue(NetWorker *w, NwIssueEvent *out)
     return got;
 }
 
-void nw_update_progress(NetWorker *w, int *active, unsigned long *bytes,
+void nw_update_progress(NetWorker *w, int *phase, unsigned long *bytes,
                         unsigned long *total)
 {
     if (!w) return;
     nw_lock(w);
-    if (active) *active = w->update_active;
+    if (phase) *phase = w->update_phase;
     if (bytes) *bytes = w->update_bytes;
     if (total) *total = w->update_total;
     nw_unlock(w);

@@ -92,7 +92,8 @@ static int write_all(int fd, const uint8_t *data, size_t len)
 static PfResult extract_data(int zip_fd, uint32_t data_off, uint16_t method,
                              uint32_t csize, uint32_t usize, uint32_t crc_expected,
                              const char *dest, uint32_t *total,
-                             char *err, size_t errcap)
+                             unsigned long zip_size, PfZipProgress progress,
+                             void *progress_ud, char *err, size_t errcap)
 {
     uint8_t in[8192];
     uint8_t out[8192];
@@ -138,6 +139,12 @@ static PfResult extract_data(int zip_fd, uint32_t data_off, uint16_t method,
             break;
         }
         remaining -= (uint32_t)n;
+        if (progress) {
+            unsigned long done = (unsigned long)data_off +
+                                 (unsigned long)(csize - remaining);
+            if (done > zip_size) done = zip_size;
+            progress(progress_ud, done, zip_size);
+        }
 
         if (method == 0) {
             if (!write_all(out_fd, in, (size_t)n)) {
@@ -207,7 +214,8 @@ static PfResult extract_data(int zip_fd, uint32_t data_off, uint16_t method,
 }
 
 PfResult pf_zip_extract(const char *zip_path, const char *dest_dir,
-                        const char *prefix, char *err, size_t errcap)
+                        const char *prefix, PfZipProgress progress, void *ud,
+                        char *err, size_t errcap)
 {
     int fd;
     uint32_t size = 0;
@@ -355,12 +363,18 @@ PfResult pf_zip_extract(const char *zip_path, const char *dest_dir,
             goto done;
         }
         ensure_parents(dest);
+        if (progress) {
+            unsigned long done = data_off;
+            if (done > size) done = size;
+            progress(ud, done, size);
+        }
         r = extract_data(fd, data_off, method, csize, usize, crc, dest,
-                         &total, err, errcap);
+                         &total, size, progress, ud, err, errcap);
         if (r != PF_OK) goto done;
     }
 
     r = PF_OK;
+    if (progress) progress(ud, size, size);
 done:
     if (tail) pf_mem_free(tail);
     port_fs_close(fd);

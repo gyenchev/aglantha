@@ -35,9 +35,9 @@ void page_diag_draw(App *a)
     pf_format_size(memfree, sizeof(memfree), freemem);
     pf_format_size(memmax, sizeof(memmax), maxblock);
 
-    if (a->cfg.ui_size >= 2) { lh = 12; log_lh = 10; }
-    else if (a->cfg.ui_size == 1) { lh = 14; log_lh = 12; }
-    else { lh = 16; log_lh = 14; }
+    if (a->cfg.ui_size >= 2) { lh = 12; log_lh = 12; }
+    else if (a->cfg.ui_size == 1) { lh = 14; log_lh = 14; }
+    else { lh = 16; log_lh = 16; }
     y = ui_metrics()->body_y + 2;
     {
         char size1[32], size2[32];

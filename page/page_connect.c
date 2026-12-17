@@ -94,18 +94,18 @@ void page_connect_draw(App *a)
         snprintf(buf, sizeof(buf), "Signing in to %s:%d...", a->cfg.conn.host,
                  a->cfg.conn.port);
         text_draw(18, 44, buf, 1, t->accent);
-        text_draw(18, 60, "One moment. The PSP stays responsive.", 1, t->text_dim);
+        text_draw(18, 62, "One moment. The PSP stays responsive.", 1, t->text_dim);
     } else if (a->auth_state == ERROR) {
         text_draw(18, 44, "Could not sign in", 1, t->bad);
-        text_draw_max(18, 60, a->auth_err, 1, t->text, PORT_SCREEN_W - 40);
+        text_draw_max(18, 62, a->auth_err, 1, t->text, PORT_SCREEN_W - 40);
     } else if (a->cfg.token[0]) {
         text_draw(18, 44, "Signed in", 1, t->good);
         snprintf(buf, sizeof(buf), "%s @ %s:%d", a->cfg.conn.user,
                  a->cfg.conn.host, a->cfg.conn.port);
-        text_draw_max(18, 60, buf, 1, t->text_dim, PORT_SCREEN_W - 40);
+        text_draw_max(18, 62, buf, 1, t->text_dim, PORT_SCREEN_W - 40);
     } else {
         text_draw(18, 44, "Enter your server details", 1, t->text);
-        text_draw(18, 60,
+        text_draw(18, 62,
                   "HTTP or HTTPS; HTTPS needs a trusted certificate.",
                   1, t->text_dim);
     }

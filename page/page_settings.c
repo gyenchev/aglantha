@@ -1038,7 +1038,7 @@ static void settings_draw_lib_menu(App *a, const Theme *t)
                      rows, visible);
     if (rows > 0) {
         list_rows = rows < visible ? rows : visible;
-        text_draw_wrapped(18, y0 + list_rows * row_h + 10,
+        text_draw_wrapped(18, y0 + list_rows * row_h + 6,
                           PORT_SCREEN_W - 36, 1, t->text_dim, hint, 2);
         ui_footer2(t, UI_BTN_CROSS " Toggle  " UI_BTN_UP UI_BTN_DOWN " Move",
                    UI_BTN_CIRCLE " Back");

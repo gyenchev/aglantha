@@ -554,15 +554,15 @@ static void detail_draw_season(App *a, const Theme *t, Page *p, ItemDetail *d)
         int act = acts[i];
         int f = zone == 0 && i == focus && !p->desc_focus;
         if (act == DA_PLAY) {
-            ui_action(t, 80, 98, 170, 22, play_label, f, 1, 0,
+            ui_action(t, 80, 102, 170, 20, play_label, f, 1, 0,
                       a->play_next_ok ? t->accent : t->panel_hi);
         } else if (act == DA_WATCHED) {
             char label[40];
             snprintf(label, sizeof(label), "%s Watched",
                      d->item.played ? "\xE2\x9C\x93" : "");
-            ui_action(t, 258, 98, 100, 22, label, f, 1, d->item.played, t->good);
+            ui_action(t, 258, 102, 100, 20, label, f, 1, d->item.played, t->good);
         } else if (act == DA_FAV) {
-            ui_action(t, 366, 98, 102, 22, "\xE2\x98\x85 Favourite", f, 1,
+            ui_action(t, 366, 102, 102, 20, "\xE2\x98\x85 Favourite", f, 1,
                       d->item.favorite, t->warn);
         }
     }

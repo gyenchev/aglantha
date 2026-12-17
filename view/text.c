@@ -140,7 +140,7 @@ int text_line_height(int scale)
 
 int text_wrap_line_height(int scale)
 {
-    return text_scale(FONT_LINE_H - 4, scale);
+    return text_scale(FONT_LINE_H - 2, scale);
 }
 
 int text_top_leading(int scale)

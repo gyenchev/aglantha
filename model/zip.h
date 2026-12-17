@@ -13,12 +13,18 @@
 
 #include "base/base.h"
 
+/* Optional progress callback; `done` and `total` are compressed archive
+ * bytes.  Called while entries are extracted and once at completion. */
+typedef void (*PfZipProgress)(void *ud, unsigned long done,
+                              unsigned long total);
+
 /* Extracts `zip_path` below `dest_dir`.  When `prefix` is non-empty, entry
  * names starting with it have it stripped; otherwise names are used as-is.
  * Absolute paths, `..` segments, backslashes and drive prefixes are rejected.
  * Returns PF_OK, PF_E_PARSE for a malformed/unsupported archive, PF_E_IO for
  * file errors, PF_E_MEM when the archive expands past the caps. */
 PfResult pf_zip_extract(const char *zip_path, const char *dest_dir,
-                        const char *prefix, char *err, size_t errcap);
+                        const char *prefix, PfZipProgress progress, void *ud,
+                        char *err, size_t errcap);
 
 #endif

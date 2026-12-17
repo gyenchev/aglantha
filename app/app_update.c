@@ -5,11 +5,11 @@
 #include "base/log.h"
 #include "port/port.h"
 
-#define UPDATE_LAUNCH_DELAY_MS 900
-
 static void update_reset_download(App *a)
 {
     a->update_dl_state = 0;
+    a->update_dl_phase = 0;
+    a->update_install_pct = 0;
     a->update_dl_bytes = 0;
     a->update_dl_total = 0;
     a->update_launch_pending = 0;
@@ -92,6 +92,8 @@ void app_update_install(App *a)
         return;
     }
     a->update_dl_state = 1;
+    a->update_dl_phase = 1;
+    a->update_install_pct = 0;
     a->update_dl_req = app_next_req(a);
     a->update_dl_bytes = 0;
     a->update_dl_total = rel->size;
@@ -135,17 +137,20 @@ void app_take_update(App *a)
         if (de.req != a->update_dl_req) continue;
         if (de.ok) {
             a->update_dl_state = 2;
+            a->update_dl_phase = 0;
+            a->update_install_pct = 100;
             a->update_dl_bytes = de.bytes;
             pf_strlcpy(a->update_staged, de.staged,
                        sizeof(a->update_staged));
             pf_strlcpy(a->update_version, de.version,
                        sizeof(a->update_version));
-            a->update_launch_at = port_now_ms() + UPDATE_LAUNCH_DELAY_MS;
+            a->update_launch_at = port_now_ms() + APP_UPDATE_LAUNCH_DELAY_MS;
             a->update_launch_pending = 1;
-            app_toast(a, "Update ready - installing...", 0);
+            app_toast(a, "Update ready - restarting soon...", 0);
             pf_logf("update: staged %s, launching from the UI", de.staged);
         } else {
             a->update_dl_state = 3;
+            a->update_dl_phase = 0;
             pf_strlcpy(a->update_err,
                        de.err[0] ? de.err : "The update download failed",
                        sizeof(a->update_err));
@@ -158,11 +163,24 @@ void app_update_tick(App *a)
 {
     if (!a || !a->worker) return;
     if (a->update_dl_state == 1) {
-        int active = 0;
+        int phase = NW_UPDATE_PHASE_IDLE;
         unsigned long bytes = 0, total = 0;
-        nw_update_progress(a->worker, &active, &bytes, &total);
-        a->update_dl_bytes = bytes;
-        if (total) a->update_dl_total = total;
+        nw_update_progress(a->worker, &phase, &bytes, &total);
+        if (phase == NW_UPDATE_PHASE_INSTALL) {
+            a->update_dl_phase = 2;
+            if (total > 0) {
+                int pct = (int)(bytes * 100ul / total);
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                a->update_install_pct = pct;
+            } else {
+                a->update_install_pct = 0;
+            }
+        } else if (phase == NW_UPDATE_PHASE_DOWNLOAD) {
+            a->update_dl_phase = 1;
+            a->update_dl_bytes = bytes;
+            if (total) a->update_dl_total = total;
+        }
     }
     if (a->update_dl_state != 2 || !a->update_launch_pending) return;
     if ((int32_t)(port_now_ms() - a->update_launch_at) < 0) return;
@@ -170,6 +188,7 @@ void app_update_tick(App *a)
     a->update_launch_pending = 0;
     if (!a->update_staged[0]) {
         a->update_dl_state = 3;
+        a->update_dl_phase = 0;
         pf_strlcpy(a->update_err, "The staged update path is empty",
                    sizeof(a->update_err));
         return;
@@ -191,6 +210,7 @@ void app_update_tick(App *a)
                 < sizeof(path))
             port_fs_remove(path);
         a->update_dl_state = 3;
+        a->update_dl_phase = 0;
         snprintf(a->update_err, sizeof(a->update_err),
                  "Automatic install did not start (error %d). Quit Aglantha, "
                  "then replace EBOOT.PBP with staging/EBOOT.PBP.",

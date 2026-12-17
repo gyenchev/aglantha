@@ -7,6 +7,15 @@ code first. If reproduction steps, button mappings, or expected behavior are
 ambiguous, ask concise clarifying questions in chat and wait for the answer
 before modifying files.
 
+## Text layout spacing
+
+There must always be visible vertical space between stacked text rows. Never
+place distinct rows closer than a readable line step (`text_line_height(1)` or
+the panel's row height), and keep wrapped-line leading (`text_wrap_line_height`)
+visible too. Before committing UI changes, check the panel/popup coordinates
+and rendered screenshots for touching or overlapping rows, not just the strings
+themselves.
+
 ## Build verification
 
 - This repository uses a `Makefile` (no CMake build).
