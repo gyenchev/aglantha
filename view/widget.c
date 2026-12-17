@@ -399,7 +399,7 @@ void ui_background(const Theme *t, int frame)
 {
     static const int base[4] = { 110, 154, 201, 233 };
     static const int amp[4] = { 14, 17, 12, 9 };
-    static const int thick[4] = { 16, 22, 14, 11 };
+    static const int thick[4] = { 9, 13, 8, 6 };
     static const int alpha[4] = { 20, 26, 20, 16 };
     static const int8_t step1[4] = { 2, 2, 3, 3 };
     static const int8_t step2[4] = { 4, 5, 4, 5 };
@@ -428,8 +428,8 @@ void ui_background(const Theme *t, int frame)
         port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, ribbon,
                           (uint8_t)alpha[b]);
         for (i = 0; i <= PORT_SCREEN_W; i++) {
-            top[i] = (int16_t)(top[i] + 2);
-            bottom[i] = (int16_t)(top[i] + 2);
+            top[i] = (int16_t)(top[i] + 1);
+            bottom[i] = (int16_t)(top[i] + 1);
         }
         port_ribbon_alpha(0, PORT_SCREEN_W, top, bottom, t->text, 18);
     }

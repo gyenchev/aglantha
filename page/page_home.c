@@ -21,7 +21,7 @@ static int home_pad_bottom(const App *a)
 static int home_label_gap(const App *a)
 {
     (void)a;
-    return 2;
+    return 8;       /* clear the pill shadow before cards start */
 }
 static int home_content_y(const App *a, int y)
 {
@@ -299,9 +299,9 @@ void page_home_draw(App *a)
             ui_glass_panel(t, UI_MARGIN, y + home_pad_top(a) - 2, chip_w,
                            lh + 4, (lh + 4) / 2);
             if (focused)
-                port_rect(UI_MARGIN + 6, y + home_pad_top(a) + 1, 2, lh - 2,
-                          t->accent);
-            text_draw(UI_MARGIN + (focused ? 13 : 12), y + home_pad_top(a),
+                port_rect(UI_MARGIN + 7, y + home_pad_top(a) + 2, 2,
+                          lh - 4, t->accent);
+            text_draw(UI_MARGIN + (focused ? 14 : 12), y + home_pad_top(a),
                       s->label, 1, focused ? t->text : t->text_dim);
         }
         if (s->kind == 0) {
