@@ -188,20 +188,30 @@ static void home_net_wait(App *a, const Theme *t, int y, int h)
         return;
     }
     ui_panel(t, x, y, w, h, t->bg_alt, t->warn);
-    text_draw_center(x, y + 14, w,
-                     wlan_off ? "Wi-Fi is off" : "No Wi-Fi connection", 2, t->warn);
-    text_draw_center(x, y + 44, w, "The PSP keeps trying to reconnect.", 1,
-                     t->text);
-    text_draw(x + 14, y + 72,
-              wlan_off ? "Turn on the WLAN switch on the left side."
-                       : "If it stays off:", 1, t->text);
-    if (!wlan_off)
-        text_draw(x + 14, y + 90, "- Check the WLAN switch on the left side.",
-                  1, t->text);
-    text_draw(x + 14, y + (wlan_off ? 90 : 106),
-              "- Press X to choose a Wi-Fi network.", 1, t->text);
-    text_draw(x + 14, y + (wlan_off ? 106 : 122),
-              "- Keep the PSP on the same network as Jellyfin.", 1, t->text);
+    {
+        int lh = text_line_height(1);
+        int row_y = y + 12 + text_line_height(2) + 6;
+        text_draw_center(x, y + 12, w,
+                         wlan_off ? "Wi-Fi is off" : "No Wi-Fi connection", 2,
+                         t->warn);
+        text_draw_center(x, row_y, w, "The PSP keeps trying to reconnect.", 1,
+                         t->text);
+        row_y += lh;
+        text_draw(x + 14, row_y,
+                  wlan_off ? "Turn on the WLAN switch on the left side."
+                           : "If it stays off:", 1, t->text);
+        row_y += lh;
+        if (!wlan_off) {
+            text_draw(x + 14, row_y,
+                      "- Check the WLAN switch on the left side.", 1, t->text);
+            row_y += lh;
+        }
+        text_draw(x + 14, row_y,
+                  "- Press X to choose a Wi-Fi network.", 1, t->text);
+        row_y += lh;
+        text_draw(x + 14, row_y,
+                  "- Keep the PSP on the same network as Jellyfin.", 1, t->text);
+    }
     text_draw_center(x, y + h - 22, w,
                      UI_BTN_CROSS " Wi-Fi   " UI_BTN_SQUARE " Retry   "
                      UI_BTN_SELECT " Settings", 1, t->text_dim);

@@ -208,9 +208,12 @@ static void draw_message(App *a, const Theme *t, int x, int y, int w, int h,
 static void draw_download(App *a, const Theme *t, int lh)
 {
     int w = PORT_SCREEN_W - 80;
-    int h = 92;
+    int h = 124;
     int x = (PORT_SCREEN_W - w) / 2;
     int y = (PORT_SCREEN_H - h) / 2;
+    int bar_y = y + 12 + lh + 6;
+    int detail_y = bar_y + 10 + 10;
+    int hint_y = y + h - lh - 6;
     char line[160];
     int pct;
 
@@ -224,12 +227,12 @@ static void draw_download(App *a, const Theme *t, int lh)
                  a->update_version[0] ? a->update_version : "the update",
                  pct);
         text_draw_max(x + 14, y + 12, line, 1, t->text, w - 28);
-        ui_progress(t, x + 14, y + 12 + lh + 6, w - 28, 10, pct);
-        text_draw_max(x + 14, y + 12 + lh * 2 + 12,
+        ui_progress(t, x + 14, bar_y, w - 28, 10, pct);
+        text_draw_max(x + 14, detail_y,
                       pct >= 100 ? "Finishing install..."
                                  : "Unpacking update files...",
                       1, t->text_dim, w - 28);
-        text_draw_max(x + 14, y + h - lh - 4,
+        text_draw_max(x + 14, hint_y,
                       "Keep the console on; the update installs itself.", 1,
                       t->text_faint, w - 28);
     } else if (a->update_dl_state == 1) {
@@ -241,13 +244,12 @@ static void draw_download(App *a, const Theme *t, int lh)
                  a->update_version[0] ? a->update_version : "the update",
                  pct);
         text_draw_max(x + 14, y + 12, line, 1, t->text, w - 28);
-        ui_progress(t, x + 14, y + 12 + lh + 6, w - 28, 10, pct);
+        ui_progress(t, x + 14, bar_y, w - 28, 10, pct);
         snprintf(line, sizeof(line), "%lu KB of %lu KB",
                  a->update_dl_bytes / 1024ul,
                  a->update_dl_total / 1024ul);
-        text_draw_max(x + 14, y + 12 + lh * 2 + 12, line, 1, t->text_dim,
-                      w - 28);
-        text_draw_max(x + 14, y + h - lh - 4,
+        text_draw_max(x + 14, detail_y, line, 1, t->text_dim, w - 28);
+        text_draw_max(x + 14, hint_y,
                       "Keep the console on; the update installs itself.", 1,
                       t->text_faint, w - 28);
     } else if (a->update_dl_state == 2) {
@@ -264,9 +266,8 @@ static void draw_download(App *a, const Theme *t, int lh)
         snprintf(line, sizeof(line), "Update ready - restarting in %d s...",
                  secs);
         text_draw_max(x + 14, y + 12, line, 1, t->good, w - 28);
-        ui_progress(t, x + 14, y + 12 + lh + 6, w - 28, 10, pct);
-        text_draw_wrapped(x + 14, y + 12 + lh * 2 + 12, w - 28, 1,
-                          t->text_dim,
+        ui_progress(t, x + 14, bar_y, w - 28, 10, pct);
+        text_draw_wrapped(x + 14, detail_y, w - 28, 1, t->text_dim,
                           "The new build starts from the staging folder and "
                           "replaces EBOOT.PBP. Aglantha will restart.", 2);
     } else {
@@ -274,7 +275,7 @@ static void draw_download(App *a, const Theme *t, int lh)
                       w - 28);
         text_draw_wrapped(x + 14, y + 10 + lh, w - 28, 1, t->text,
                           a->update_err, 3);
-        text_draw_max(x + 14, y + h - lh - 4,
+        text_draw_max(x + 14, hint_y,
                       UI_BTN_CROSS " Retry  " UI_BTN_CIRCLE " Back", 1,
                       t->text_dim, w - 28);
     }

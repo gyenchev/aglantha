@@ -144,9 +144,11 @@ static void test_util(void)
     {
         int wide = text_width("Small text", 1);
         int lh = text_line_height(1);
+        CHECK(text_line_height(1) - text_wrap_line_height(1) >= 2);
         text_set_scale(2, 3);
         CHECK(text_width("Small text", 1) < wide);
         CHECK(text_line_height(1) < lh);
+        CHECK(text_line_height(1) > text_wrap_line_height(1));
         text_set_scale(1, 1);
     }
     pf_strlcat(buf, " world", sizeof(buf));

@@ -1748,6 +1748,8 @@ void page_player_draw(App *a)
     char sub[160];
     char line[220];
     int slot;
+    int lh = text_line_height(1);
+    int panel_h = lh * 3 + 14;
 
     if (!p) return;
     if (a->video_state == 2 || a->video_state == 3 ||
@@ -1770,46 +1772,52 @@ void page_player_draw(App *a)
     if (buf[0]) text_draw_max(118, 84, buf, 1, t->text_dim, 348);
 
     if (a->playback_state == LOADING) {
-        ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+        ui_panel(t, 118, 106, 348, panel_h, t->panel, t->accent);
         if (a->video_restart_pending) {
             text_draw(130, 112, "Applying video settings...", 1, t->accent);
             clock_text(line, sizeof(line), a->video_restart_ticks);
             snprintf(buf, sizeof(buf), "Resuming at %s with the new stream.",
                      line);
-            text_draw_max(130, 130, buf, 1, t->text_dim, 324);
-            text_draw(130, 144, "The film continues from the same point.", 1,
+            text_draw_max(130, 112 + lh, buf, 1, t->text_dim, 324);
+            text_draw(130, 112 + lh * 2,
+                      "The film continues from the same point.", 1,
                       t->text_dim);
         } else {
             text_draw(130, 112, "Preparing the stream...", 1, t->accent);
-            text_draw(130, 128, "Asking Jellyfin for a PSP-compatible", 1, t->text_dim);
-            text_draw(130, 142, "H.264/AAC copy at 480x272.", 1, t->text_dim);
+            text_draw(130, 112 + lh,
+                      "Asking Jellyfin for a PSP-compatible", 1, t->text_dim);
+            text_draw(130, 112 + lh * 2, "H.264/AAC copy at 480x272.", 1,
+                      t->text_dim);
         }
     } else if (a->video_state == 1) {
         if (a->subtitle_pending) {
-            ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+            ui_panel(t, 118, 106, 348, panel_h, t->panel, t->accent);
             text_draw(130, 112, "Loading subtitles...", 1, t->accent);
-            text_draw(130, 128, "Fetching the selected text track.", 1,
+            text_draw(130, 112 + lh, "Fetching the selected text track.", 1,
                       t->text_dim);
-            text_draw(130, 142, "Playback starts next.", 1, t->text_dim);
+            text_draw(130, 112 + lh * 2, "Playback starts next.", 1,
+                      t->text_dim);
         } else {
-            ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
+            ui_panel(t, 118, 106, 348, panel_h, t->panel, t->accent);
             text_draw(130, 112, "Buffering video...", 1, t->accent);
-            text_draw(130, 128, "Fetching the first stream segments.", 1,
-                      t->text_dim);
-            text_draw(130, 142, "Playback starts as soon as they arrive.", 1,
+            text_draw(130, 112 + lh,
+                      "Fetching the first stream segments.", 1, t->text_dim);
+            text_draw(130, 112 + lh * 2,
+                      "Playback starts as soon as they arrive.", 1,
                       t->text_dim);
         }
     } else if (a->playback_state == LOADED && a->video_state == 0) {
         ui_panel(t, 118, 106, 348, 54, t->panel, t->accent);
         text_draw(130, 112, "Ready.", 1, t->accent);
     } else if (a->video_state == 4 || a->playback_state == ERROR) {
-        ui_panel(t, 118, 106, 348, 74, t->panel, t->warn);
+        ui_panel(t, 118, 106, 348, lh * 3 + 20, t->panel, t->warn);
         text_draw(130, 112, "Could not start playback", 1, t->warn);
-        text_draw_max(130, 130,
+        text_draw_max(130, 112 + lh,
                       a->video_err[0] ? a->video_err
                                       : (a->status[0] ? a->status : "Unknown error"),
                       1, t->text_dim, 324);
-        text_draw(130, 148, "Check the server log, then retry.", 1, t->text_dim);
+        text_draw(130, 112 + lh * 2, "Check the server log, then retry.", 1,
+                  t->text_dim);
     } else {
         ui_panel(t, 118, 106, 348, 54, t->panel, t->panel_hi);
         text_draw(130, 112, "No stream prepared.", 1, t->text_dim);

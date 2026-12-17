@@ -50,8 +50,7 @@ static int vpn_tile_h(const App *a)
 
 static int vpn_peer_row_h(const App *a)
 {
-    if (a->cfg.ui_size >= 2) return 31;
-    return a->cfg.ui_size == 1 ? 37 : 46;
+    return vpn_line_h(a) * 3 + 8;
 }
 
 static int vpn_content_y(void)
@@ -205,7 +204,7 @@ static void draw_status(App *a, const NwStats *st)
     }
 
     {
-        int py = y + card + gap * 3 + tile * 2;
+        int py = y + card + gap * 3 + tile * 2 - 4;
         if (st->vpn.peer_count == 1 && st->vpn.peers[0].public_key[0]) {
             snprintf(line, sizeof(line), "Peer 1 · %s · %s",
                      st->vpn.peers[0].up ? "up" :
@@ -400,8 +399,9 @@ static void draw_config(App *a, const NwStats *st)
 
     for (i = 0; i < count; i++) {
         int row = i - p->vpn_scroll;
+        int list_bottom = vpn_bottom() - (st->vpn_error[0] ? lh + 6 : 0);
         if (row < 0) continue;
-        if (y + row * lh + lh > vpn_bottom()) break;
+        if (y + row * lh + lh > list_bottom) break;
         text_draw(x, y + row * lh, labels[i], 1, t->text_dim);
         text_draw_max(x + label_w, y + row * lh + (lh > 14 ? 1 : 0),
                       values[i], 1, i == 8 ? t->accent : t->text, w - label_w);

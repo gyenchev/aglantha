@@ -33,7 +33,7 @@ static void now_draw_lyrics(App *a, const Theme *t, Page *p)
 {
     int x = 20, y = 42, w = PORT_SCREEN_W - 40, h = PORT_SCREEN_H - 76;
     int lh = text_line_height(1);
-    int rows = (h - 24) / lh;
+    int rows = (h - 26 - lh - 8) / lh;
     int total = a->lyrics.count;
     int first = 0, i;
     int cur = now_lyric_current(a);
