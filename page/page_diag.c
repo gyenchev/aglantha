@@ -12,6 +12,8 @@
 void page_diag_enter(App *a)
 {
     a->diag_scroll = 0;
+    a->diag_max_scroll = 0;
+    a->diag_follow = 1;
 }
 
 void page_diag_draw(App *a)
@@ -122,12 +124,22 @@ void page_diag_draw(App *a)
     if (nlines > 0) {
         int visible = (PORT_SCREEN_H - ui_metrics()->footer_h - y) / log_lh;
         int max_scroll = PF_MAXV(0, nlines - visible);
-        if (a->diag_scroll > max_scroll) a->diag_scroll = max_scroll;
+        a->diag_max_scroll = max_scroll;
+        if (a->diag_follow)
+            a->diag_scroll = max_scroll;
+        else if (a->diag_scroll > max_scroll)
+            a->diag_scroll = max_scroll;
         if (a->diag_scroll < 0) a->diag_scroll = 0;
+        if (!a->diag_follow && a->diag_scroll >= max_scroll)
+            a->diag_follow = 1;
         for (i = 0; i < visible && a->diag_scroll + i < nlines; i++) {
             text_draw_max(UI_MARGIN, y + i * log_lh, lines[a->diag_scroll + i], 1,
                           t->text_faint, PORT_SCREEN_W - 20);
         }
+    } else {
+        a->diag_scroll = 0;
+        a->diag_max_scroll = 0;
+        a->diag_follow = 1;
     }
     ui_footer2(t, UI_BTN_UP UI_BTN_DOWN " Scroll  " UI_BTN_TRIANGLE " VPN  "
                UI_BTN_SQUARE " Cache  " UI_BTN_L " Logs",
@@ -136,9 +148,19 @@ void page_diag_draw(App *a)
 
 void page_diag_input(App *a, PfKey key)
 {
-    if (key == PFK_UP) a->diag_scroll--;
-    else if (key == PFK_DOWN) a->diag_scroll++;
-    else if (key == PFK_SQUARE) {
+    if (key == PFK_UP) {
+        if (a->diag_follow) {
+            a->diag_follow = 0;
+            if (a->diag_scroll > 0) a->diag_scroll--;
+        } else if (a->diag_scroll > 0) {
+            a->diag_scroll--;
+        }
+    } else if (key == PFK_DOWN) {
+        if (!a->diag_follow) {
+            if (a->diag_scroll < a->diag_max_scroll) a->diag_scroll++;
+            if (a->diag_scroll >= a->diag_max_scroll) a->diag_follow = 1;
+        }
+    } else if (key == PFK_SQUARE) {
         if (a->worker) nw_request_clear_cache(a->worker);
         app_toast(a, "Poster cache cleared", 0);
     } else if (key == PFK_TRIANGLE) {
