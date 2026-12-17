@@ -179,22 +179,20 @@ void app_volume_step(App *a, int dir)
 static void vol_speaker(int cx, int cy, uint16_t color)
 {
     int i, dy, x;
-    /* body */
-    ui_round_rect(cx - 10, cy - 3, 5, 7, 1, color);
-    /* cone */
-    for (i = 0; i < 8; i++) {
-        int half = 4 + (i * 3 + 3) / 8;
-        port_rect(cx - 5 + i, cy - half, 1, half * 2 + 1, color);
+    /* Compact speaker: body, cone and two separated sound waves. */
+    ui_round_rect(cx - 8, cy - 2, 4, 5, 1, color);
+    for (i = 0; i < 6; i++) {
+        int half = 3 + (i * 2 + 3) / 6;
+        port_rect(cx - 4 + i, cy - half, 1, half * 2 + 1, color);
     }
-    /* two curved sound waves, clear of the cone */
-    for (dy = -4; dy <= 4; dy++) {
+    for (dy = -3; dy <= 3; dy++) {
         int a = dy < 0 ? -dy : dy;
-        x = cx + 4 + (4 - a) / 2;
+        x = cx + 3 + (3 - a) / 2;
         port_rect(x, cy + dy, 1, 1, color);
     }
-    for (dy = -6; dy <= 6; dy++) {
+    for (dy = -4; dy <= 4; dy++) {
         int a = dy < 0 ? -dy : dy;
-        x = cx + 8 + (6 - a) / 3;
+        x = cx + 6 + (4 - a) / 2;
         port_rect(x, cy + dy, 1, 1, color);
     }
 }
@@ -231,7 +229,7 @@ void app_volume_draw(App *a, const Theme *t)
             snprintf(boost, sizeof(boost), "+%d dB", a->vol_osd_boost);
         else boost[0] = 0;
     }
-    need = pad * 2 + 28 + text_width("Volume", 1) + text_width(level, 1) +
+    need = pad * 2 + 24 + text_width("Volume", 1) + text_width(level, 1) +
            8 + (boost[0] ? text_width(boost, 1) + vol_px(8) : 0);
     w = vol_px(236);
     if (w < need) w = need;
@@ -246,8 +244,8 @@ void app_volume_draw(App *a, const Theme *t)
     }
     {
         int ty = y + vol_px(5);
-        int tx = x + pad + 28;
-        vol_speaker(x + pad + 11, ty + line / 2, t->text);
+        int tx = x + pad + 24;
+        vol_speaker(x + pad + 10, ty + line / 2, t->text);
         text_draw(tx, ty, "Volume", 1, t->text);
     }
     if (a->vol_muted) {
