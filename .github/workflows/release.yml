@@ -11,6 +11,7 @@ on:
         description: Version bump
         type: choice
         options:
+          - major
           - minor
           - patch
         default: patch
@@ -79,7 +80,17 @@ jobs:
             mode=${BUMP:-patch}
           fi
 
-          if [ "$mode" = minor ]; then
+          if [ "$mode" = major ]; then
+            # Major is manual only; release when the tip moved past the latest tag.
+            since=$latest
+            new="$((major + 1)).0.0"
+            if [ -n "$latest" ] &&
+               [ "$(git rev-list -n 1 "$latest")" = "$sha" ]; then
+              count=0
+            else
+              count=1
+            fi
+          elif [ "$mode" = minor ]; then
             # Previous minor release: the newest vX.Y.0 tag.
             since=$(git tag --list 'v*' --sort=-v:refname |
               grep -E '^v[0-9]+\.[0-9]+\.0$' | head -n 1 || true)
@@ -197,10 +208,38 @@ jobs:
             "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=aglantha-psp.zip" >/dev/null
           echo "published v$NEW"
 
+      - name: Publish to PSPStore
+        if: >-
+          steps.check.outputs.changed == 'true' &&
+          steps.check.outputs.mode != 'patch' &&
+          inputs.dry_run != true
+        env:
+          PSPSTORE_TOKEN: ${{ secrets.PSPSTORE_TOKEN }}
+          NEW: ${{ steps.check.outputs.new }}
+          SINCE: ${{ steps.check.outputs.since }}
+        run: |
+          set -eu
+          if [ -z "${PSPSTORE_TOKEN:-}" ]; then
+            echo "PSPSTORE_TOKEN secret is not set; cannot publish $NEW to PSPStore" >&2
+            exit 1
+          fi
+          mkdir -p build
+          if [ -n "$SINCE" ]; then
+            git log --pretty='- %s' "$SINCE..HEAD" |
+              grep -Ev '^- release: v' > build/pspstore-notes.txt || true
+          else
+            git log --pretty='- %s' HEAD |
+              grep -Ev '^- release: v' > build/pspstore-notes.txt || true
+          fi
+          python3 tools/pspstore_release.py \
+            --version "$NEW" \
+            --package build/aglantha-psp.zip \
+            --notes-file build/pspstore-notes.txt
+
       - name: Remove the patch releases
         if: >-
           steps.check.outputs.changed == 'true' &&
-          steps.check.outputs.mode == 'minor' &&
+          steps.check.outputs.mode != 'patch' &&
           inputs.dry_run != true
         run: |
           set -eu

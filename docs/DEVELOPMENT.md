@@ -325,8 +325,8 @@ revoke or delete the device in Jellyfin's dashboard when done.
   when `main` gained non-release commits since the previous minor tag.
 
 It can also be started on demand with `gh workflow run release.yml`; the manual
-`bump` input defaults to `patch` and can be set to `minor`. A manual dispatch
-with `dry_run=true` builds and tests without tagging or publishing.
+`bump` input defaults to `patch` and can be set to `minor` or `major`. A manual
+dispatch with `dry_run=true` builds and tests without tagging or publishing.
 
 - checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
   runner, then resets to the current `origin/main` so a queued run releases the
@@ -343,8 +343,20 @@ with `dry_run=true` builds and tests without tagging or publishing.
   minor, every commit since the previous minor tag), first-install steps, the
   in-app updater and manual update steps, and the custom-firmware note,
 - attaches `aglantha-psp.zip` (EBOOT and `fonts/`) and the bare `EBOOT.PBP`,
-- after a minor release, deletes all patch releases and their tags, keeping the
-  release list to one entry per minor version.
+- for minor and major releases, uploads `aglantha-psp.zip` to PSPStore through
+  its MCP endpoint (`tools/pspstore_release.py`) and submits the version for
+  review. This step needs the repository secret `PSPSTORE_TOKEN`, an access
+  token created in PSPStore My apps; it is never committed. PSPStore publishes
+  after its admins review the version, so the store can lag the GitHub release.
+  Existing approved/pending versions are skipped and a draft with the same
+  version is resumed, so workflow reruns are safe;
+- after a minor or major release, deletes all patch releases and their tags,
+  keeping the release list to one entry per minor/major version.
 
 The job runs with the repository's `GITHUB_TOKEN` and only needs `contents:
-write`.
+write`; PSPStore access uses `PSPSTORE_TOKEN`. To check PSPStore state without
+uploading:
+
+```sh
+PSPSTORE_TOKEN=... python3 tools/pspstore_release.py --version 1.15.0 --check
+```
