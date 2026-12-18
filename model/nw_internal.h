@@ -208,6 +208,8 @@ struct NetWorker {
     int music_ready, music_req;
     ListData music;
     int audio_ready;
+    int audio_busy;
+    int audio_release_pending;
     NwAudioEvent audio;
     int lyrics_ready;
     NwLyricsEvent lyrics;
@@ -220,6 +222,8 @@ struct NetWorker {
     int stream_target;
     char stream_err[API_ERR_MAX];
     volatile int stream_abort;      /* pf_atomic_*: player closed the stream */
+    int stream_busy;        /* stream lane owns stream scratch */
+    int video_held;         /* UI/decoder owns psmf/abuf until nw_video_release */
     int detail_ready, detail_req;
     ItemDetail detail;
 

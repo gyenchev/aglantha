@@ -296,6 +296,8 @@ void nw_job_trickplay(NetWorker *w, NetJob *j)
             w->trick_buf = (uint8_t *)pf_mem_alloc(w->trick_buf_cap);
         }
         if (!w->trick_buf) {
+            pf_mem_free(w->trick_px);
+            w->trick_px = NULL;
             nw_post_trick(w, j->req, 0, j->tp_index, NULL, 0, 0, "No memory");
             return;
         }
@@ -342,6 +344,11 @@ void nw_job_trickplay(NetWorker *w, NetJob *j)
     nw_post_trick(w, j->req, ok, j->tp_index, ok ? w->trick_px : NULL,
                   ok ? PF_TRICK_PREVIEW_W : 0,
                   ok ? PF_TRICK_PREVIEW_H : 0, ok ? NULL : err);
+    pf_mem_free(w->trick_px);
+    pf_mem_free(w->trick_buf);
+    w->trick_px = NULL;
+    w->trick_buf = NULL;
+    w->trick_buf_cap = 0;
 }
 
 void nw_job_mark(NetWorker *w, NetJob *j)
@@ -474,6 +481,13 @@ void nw_job_audio(NetWorker *w, NetJob *j)
     size_t len = 0;
     PfResult r;
     int chapters = 0;
+    const char *fail = NULL;
+    uint8_t *free_buf = NULL;
+
+    nw_lock(w);
+    w->audio_busy = 1;
+    w->audio_release_pending = 0;
+    nw_unlock(w);
 
     memset(&item, 0, sizeof(item));
     pf_strlcpy(item.id, j->id, sizeof(item.id));
@@ -481,8 +495,8 @@ void nw_job_audio(NetWorker *w, NetJob *j)
                                 sizeof(err));
     if (r != PF_OK) {
         pf_logf("audio: playback info failed: %s", err);
-        nw_post_error(w, j->req, NJ_AUDIO, err);
-        return;
+        fail = err[0] ? err : "Could not load audio";
+        goto done;
     }
     memset(&detail, 0, sizeof(detail));
     if (api_detail(&w->api, j->id, &detail, err, sizeof(err)) == PF_OK)
@@ -490,8 +504,8 @@ void nw_job_audio(NetWorker *w, NetJob *j)
     if (!w->audio_file) {
         w->audio_file = (uint8_t *)port_mem_alloc_large(NW_AUDIO_FILE_CAP);
         if (!w->audio_file) {
-            nw_post_error(w, j->req, NJ_AUDIO, "No memory for the audio buffer");
-            return;
+            fail = "No memory for the audio buffer";
+            goto done;
         }
         w->audio_file_cap = NW_AUDIO_FILE_CAP;
     }
@@ -499,17 +513,26 @@ void nw_job_audio(NetWorker *w, NetJob *j)
     r = api_fetch_path(&w->api, src.url, w->audio_file, w->audio_file_cap - 1,
                        &len, err, sizeof(err));
     if (r == PF_E_MEM) {
-        nw_post_error(w, j->req, NJ_AUDIO,
-                      "Track is too large for the PSP audio buffer");
-        return;
+        fail = "Track is too large for the PSP audio buffer";
+        goto done;
     }
     if (r != PF_OK || len == 0) {
         pf_logf("audio: fetch failed: %s", err);
-        nw_post_error(w, j->req, NJ_AUDIO,
-                      err[0] ? err : "Could not fetch the track");
+        fail = err[0] ? err : "Could not fetch the track";
+        goto done;
+    }
+
+    nw_lock(w);
+    if (w->audio_release_pending) {
+        w->audio_release_pending = 0;
+        free_buf = w->audio_file;
+        w->audio_file = NULL;
+        w->audio_file_cap = 0;
+        w->audio_busy = 0;
+        nw_unlock(w);
+        port_mem_free_large(free_buf);
         return;
     }
-    nw_lock(w);
     memset(&w->audio, 0, sizeof(w->audio));
     w->audio.req = j->req;
     w->audio.ok = 1;
@@ -522,8 +545,23 @@ void nw_job_audio(NetWorker *w, NetJob *j)
         memcpy(w->audio.chapters, detail.chapters,
                (size_t)chapters * sizeof(Chapter));
     w->audio_ready = 1;
+    w->audio_busy = 0;
     nw_unlock(w);
     pf_logf("audio: %u KB ready", (unsigned)(len / 1024));
+    return;
+
+done:
+    nw_lock(w);
+    w->audio_release_pending = 0;
+    free_buf = w->audio_file;
+    w->audio_file = NULL;
+    w->audio_file_cap = 0;
+    memset(&w->audio, 0, sizeof(w->audio));
+    w->audio_ready = 0;
+    w->audio_busy = 0;
+    nw_unlock(w);
+    port_mem_free_large(free_buf);
+    nw_post_error(w, j->req, NJ_AUDIO, fail ? fail : "Could not play this track");
 }
 
 void nw_job_lyrics(NetWorker *w, NetJob *j)

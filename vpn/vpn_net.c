@@ -430,6 +430,21 @@ static void conn_reset(VpnConn *c)
     memset(c, 0, sizeof(*c));
 }
 
+/* Abandon a connection attempt and return its queued pbufs to lwIP. */
+static void conn_abort(VpnConn *c)
+{
+    if (!c) return;
+    if (c->pcb) {
+        tcp_arg(c->pcb, NULL);
+        tcp_recv(c->pcb, NULL);
+        tcp_err(c->pcb, NULL);
+        tcp_abort(c->pcb);
+        c->pcb = NULL;
+    }
+    conn_clear_rx(c);
+    conn_reset(c);
+}
+
 /* The tunnel cannot make progress while Wi-Fi is down (vpn_service() returns
  * early), so abort a wait after a short grace instead of polling to the
  * caller's deadline.  port_net_state() is sampled at most every 100 ms. */
@@ -779,9 +794,7 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
     r = tcp_connect(c->pcb, &ip, (u16_t)port, conn_connected_cb);
     pf_logf("vpn TCP: tcp_connect returned %d", (int)r);
     if (r != ERR_OK) {
-        tcp_abort(c->pcb);
-        c->pcb = NULL;
-        c->used = 0;
+        conn_abort(c);
         if (err) snprintf(err, errcap, "VPN TCP connect failed (%d)", (int)r);
         return PF_E_NET;
     }
@@ -792,9 +805,7 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
         if (c->connected) break;
         if (c->failed) break;
         if ((uint32_t)(port_now_ms() - start) >= (uint32_t)timeout_ms) {
-            tcp_abort(c->pcb);
-            c->pcb = NULL;
-            c->used = 0;
+            conn_abort(c);
             if (err) pf_strlcpy(err, "VPN TCP connect timed out", errcap);
             pf_logf("vpn TCP: connect timed out");
             return PF_E_TIMEOUT;
@@ -810,9 +821,10 @@ int vpn_tcp_connect(const char *host, int port, int timeout_ms,
         }
     }
     if (c->failed) {
-        if (c->pcb) { tcp_abort(c->pcb); c->pcb = NULL; }
-        c->used = 0;
-        if (err) pf_strlcpy(err, c->err[0] ? c->err : "VPN TCP error", errcap);
+        char msg[sizeof(c->err)];
+        pf_strlcpy(msg, c->err[0] ? c->err : "VPN TCP error", sizeof(msg));
+        conn_abort(c);
+        if (err) pf_strlcpy(err, msg, errcap);
         return PF_E_NET;
     }
     return idx;

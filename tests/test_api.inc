@@ -843,6 +843,47 @@ static void test_worker(void)
         }
     }
 
+    /* Audio fetch keeps the 6 MB track buffer only while the event is in
+     * use; releasing it returns the allocation to the user partition. */
+    {
+        NwAudioEvent ae;
+        int areq = ++req;
+        int agot = 0;
+        memset(&ae, 0, sizeof(ae));
+        nw_request_audio(w, areq, "t1", 0);
+        for (waited = 0; waited < 5000; waited += 20) {
+            if (nw_take_audio(w, &ae)) { agot = 1; break; }
+            port_sleep_ms(20);
+        }
+        CHECK_INT(agot, 1);
+        CHECK_INT(ae.req, areq);
+        CHECK_INT(ae.ok, 1);
+        CHECK(ae.data != NULL && ae.len > 0);
+        CHECK(w->audio_file != NULL);
+        nw_audio_release(w);
+        CHECK(w->audio_file == NULL);
+        CHECK(w->audio_file_cap == 0);
+
+        /* Releasing while a fetch is still in flight defers the free until
+         * the API lane returns, and drops the canceled result. */
+        areq = ++req;
+        agot = 0;
+        fake_set_delay(300);
+        nw_request_audio(w, areq, "t1", 0);
+        for (waited = 0; waited < 1000 && !w->audio_busy; waited += 10)
+            port_sleep_ms(10);
+        CHECK(w->audio_busy);
+        nw_audio_release(w);
+        CHECK_INT(w->audio_release_pending, 1);
+        fake_set_delay(0);
+        for (waited = 0; waited < 5000 && w->audio_busy; waited += 20)
+            port_sleep_ms(20);
+        CHECK(!w->audio_busy);
+        CHECK_INT(w->audio_release_pending, 0);
+        CHECK(w->audio_file == NULL);
+        CHECK(!nw_take_audio(w, &ae));
+    }
+
     /* Player extras: chapters and media segments (PLY-2/3/4). */
     {
         NwExtrasEvent ex;
@@ -886,6 +927,11 @@ static void test_worker(void)
             if (te.pixels[i]) { nonzero = 1; break; }
         CHECK_INT(nonzero, 1);
         CHECK_INT(fake_stat("trickplay_requests", 0), hits0 + 1);
+        for (waited = 0; waited < 1000 && (w->trick_px || w->trick_buf);
+             waited += 10)
+            port_sleep_ms(10);
+        CHECK(w->trick_px == NULL);
+        CHECK(w->trick_buf == NULL);
 
         /* The same tile now comes from cache/posters.pak, not the server. */
         treq = ++req;
@@ -900,6 +946,52 @@ static void test_worker(void)
         CHECK_INT(tgot, 1);
         CHECK_INT(te.ok, 1);
         CHECK_INT(fake_stat("trickplay_requests", 0), hits0 + 1);
+        for (waited = 0; waited < 1000 && (w->trick_px || w->trick_buf);
+             waited += 10)
+            port_sleep_ms(10);
+        CHECK(w->trick_px == NULL);
+        CHECK(w->trick_buf == NULL);
+    }
+
+    /* A stream job allocates its playlist/segment/video/audio scratch on
+     * demand and returns it when the job ends. */
+    {
+        NwVideoEvent ve;
+        int sreq = ++req;
+        int vgot = 0;
+        memset(&ve, 0, sizeof(ve));
+        nw_request_stream(w, sreq, "/missing-playlist.m3u8", 0);
+        for (waited = 0; waited < 5000; waited += 10) {
+            if (nw_take_video(w, &ve)) vgot = 1;
+            if (vgot && !w->stream_busy) break;
+            port_sleep_ms(10);
+        }
+        CHECK_INT(vgot, 1);
+        CHECK_INT(ve.req, sreq);
+        CHECK_INT(ve.ok, 0);
+        CHECK(!w->stream_busy);
+        CHECK(w->text == NULL);
+        CHECK(w->plist == NULL);
+        CHECK(w->seg == NULL);
+        CHECK(w->psmf == NULL);
+        CHECK(w->abuf == NULL);
+        CHECK(w->fseg == NULL);
+    }
+
+    /* Releasing the decoder rings also frees them when the stream lane is
+     * idle. */
+    {
+        w->psmf = (uint8_t *)port_mem_alloc_large(NW_VIDEO_CAP_MIN);
+        w->psmf_cap = NW_VIDEO_CAP_MIN;
+        w->abuf = (uint8_t *)pf_mem_alloc(NW_AUDIO_CAP);
+        w->abuf_cap = NW_AUDIO_CAP;
+        CHECK(w->psmf != NULL && w->abuf != NULL);
+        memset(w->psmf, 0, NW_VIDEO_CAP_MIN);
+        memset(w->abuf, 0, NW_AUDIO_CAP);
+        w->video_held = 1;
+        nw_video_release(w);
+        CHECK(w->psmf == NULL);
+        CHECK(w->abuf == NULL);
     }
 
     /* Settings edits from the UI must not alter ApiCtx during an active job. */

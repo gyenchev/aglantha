@@ -334,11 +334,22 @@ void nw_request_audio(NetWorker *w, int req, const char *item_id,
 
 void nw_audio_release(NetWorker *w)
 {
+    uint8_t *free_buf = NULL;
     if (!w) return;
     nw_lock(w);
     memset(&w->audio, 0, sizeof(w->audio));
     w->audio_ready = 0;
+    if (w->audio_busy) {
+        /* The API lane is still fetching into the buffer; let it finish and
+         * release it when it returns. */
+        w->audio_release_pending = 1;
+    } else if (w->audio_file) {
+        free_buf = w->audio_file;
+        w->audio_file = NULL;
+        w->audio_file_cap = 0;
+    }
     nw_unlock(w);
+    port_mem_free_large(free_buf);
 }
 
 void nw_request_lyrics(NetWorker *w, int req, const char *item_id)
