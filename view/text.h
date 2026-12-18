@@ -61,5 +61,8 @@ int  text_wrap_count_notes(int w, int scale, const char *s);
 void text_ellipsize(char *dst, size_t cap, const char *src, int max_w, int scale);
 void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,
                       uint16_t shadow);
+/* Draws only the text glyphs, advancing over controller icons without painting
+ * them.  Used for shadows of mixed icon/label hints. */
+int  text_draw_no_icons(int x, int y, const char *s, int scale, uint16_t color);
 
 #endif

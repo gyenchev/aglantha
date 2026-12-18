@@ -78,28 +78,15 @@ static void osd_text_shadow_center(const Theme *t, int x, int y, int w,
     osd_text_shadow(t, x + (w - text_width(s, 1)) / 2, y, s, color);
 }
 
-/* Controller glyphs carry their own colour, so they are omitted from the
- * shadow copy instead of being drawn twice. */
+/* Controller glyphs carry their own artwork, so the shadow pass advances
+ * over them without painting a second copy; text glyphs keep the exact same
+ * pen positions as the foreground hint. */
 static void osd_hint_shadow_center(const Theme *t, int y, const char *s,
                                    uint16_t color)
 {
-    char shadow[160];
-    size_t si = 0;
-    const unsigned char *p = (const unsigned char *)s;
-    while (*p && si + 4 < sizeof(shadow)) {
-        if (p[0] == 0xEE && p[1] == 0x80 && p[2] >= 0x80 && p[2] <= 0x8B) {
-            shadow[si++] = ' ';
-            shadow[si++] = ' ';
-            shadow[si++] = ' ';
-            p += 3;
-        } else {
-            shadow[si++] = (char)*p++;
-        }
-    }
-    shadow[si] = 0;
-    text_draw(1 + (PORT_SCREEN_W - text_width(s, 1)) / 2,
-              y + 2, shadow, 1, t->shadow);
-    text_draw((PORT_SCREEN_W - text_width(s, 1)) / 2, y, s, 1, color);
+    int x = (PORT_SCREEN_W - text_width(s, 1)) / 2;
+    text_draw_no_icons(x + 1, y + 2, s, 1, t->shadow);
+    text_draw(x, y, s, 1, color);
 }
 
 static int osd_chapter_target(const App *a, int dir, long long *target)
