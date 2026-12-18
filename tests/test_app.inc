@@ -387,10 +387,34 @@ static void test_player_osd(void)
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.video_paused, 1);
 
-    /* The deck reaches the new subtitle and video buttons with Right. */
+    /* Left/Right stay on the transport row and wrap; Up moves to the
+     * function row at the nearest column without changing the volume.
+     * Down returns to the nearest transport control. */
     page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_FWD10);
     page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_FWD30);
     page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_REW30);
+    page_player_input(&a, PFK_UP);
+    {
+        int boost0 = a.cfg.audio_boost_db;
+        page_player_input(&a, PFK_UP);
+        CHECK_INT(a.video_osd_sel, PF_OSD_SUBS);
+        CHECK_INT(a.cfg.audio_boost_db, boost0);
+        CHECK_INT(a.video_osd, 1);
+    }
+    page_player_input(&a, PFK_RIGHT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_VIDEO);
+    page_player_input(&a, PFK_DOWN);
+    CHECK_INT(a.video_osd_sel, PF_OSD_FWD10);
+    page_player_input(&a, PFK_UP);
+    CHECK_INT(a.video_osd_sel, PF_OSD_VIDEO);
+    page_player_input(&a, PFK_LEFT);
+    CHECK_INT(a.video_osd_sel, PF_OSD_SUBS);
+    page_player_input(&a, PFK_DOWN);
+    CHECK_INT(a.video_osd_sel, PF_OSD_REW10);
+    page_player_input(&a, PFK_UP);
     CHECK_INT(a.video_osd_sel, PF_OSD_SUBS);
     page_player_input(&a, PFK_CROSS);
     CHECK_INT(a.video_osd_panel, PF_OSD_PANEL_SUBS);
@@ -492,16 +516,19 @@ static void test_player_osd(void)
     a.cfg.audio_boost_db = 6;
     CHECK_INT(app_player_pending(&a), 0);
 
-    /* Up/Down change it in 3 dB steps up to +18 and raise the deck. */
+    /* With the panel hidden, Up/Down change the boost in 3 dB steps up to
+     * +18 (toast fallback here) and do not open the panel. */
     {
         int i;
         a.cfg.audio_boost_db = 0;
         a.video_boost_at = 0;
         a.video_osd = 0;
+        a.toast[0] = 0;
         page_player_input(&a, PFK_UP);
         CHECK_INT(a.cfg.audio_boost_db, 3);
-        CHECK_INT(a.video_osd, 1);
+        CHECK_INT(a.video_osd, 0);
         CHECK(a.video_boost_at != 0);
+        CHECK(a.toast[0] != 0);
         CHECK_INT(app_player_pending(&a), 0);
         for (i = 0; i < 10; i++) page_player_input(&a, PFK_UP);
         CHECK_INT(a.cfg.audio_boost_db, 18);

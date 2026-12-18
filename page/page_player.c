@@ -1834,10 +1834,57 @@ void page_player_draw(App *a)
         ui_footer2(t, UI_BTN_CIRCLE " Back", UI_BTN_SELECT " Settings");
 }
 
+static int osd_top_row(int sel)
+{
+    return sel == PF_OSD_SUBS || sel == PF_OSD_VIDEO;
+}
+
+/* Left/Right stay on the current row: the two function icons, or the five
+ * transport controls, wrapping at the row ends. */
+static int osd_move_col(int sel, int dir)
+{
+    if (osd_top_row(sel))
+        return sel == PF_OSD_SUBS ? PF_OSD_VIDEO : PF_OSD_SUBS;
+    if (dir < 0) {
+        switch (sel) {
+        case PF_OSD_REW30: return PF_OSD_FWD30;
+        case PF_OSD_REW10: return PF_OSD_REW30;
+        case PF_OSD_PLAY: return PF_OSD_REW10;
+        case PF_OSD_FWD10: return PF_OSD_PLAY;
+        case PF_OSD_FWD30: return PF_OSD_FWD10;
+        default: return sel;
+        }
+    }
+    switch (sel) {
+    case PF_OSD_REW30: return PF_OSD_REW10;
+    case PF_OSD_REW10: return PF_OSD_PLAY;
+    case PF_OSD_PLAY: return PF_OSD_FWD10;
+    case PF_OSD_FWD10: return PF_OSD_FWD30;
+    case PF_OSD_FWD30: return PF_OSD_REW30;
+    default: return sel;
+    }
+}
+
+/* Up/Down switch between the transport row and the function row at the
+ * nearest column: Rew10/Rew30/Play sit left of centre under Subtitles, while
+ * Fwd10/Fwd30 sit under Video & audio. */
+static int osd_move_row(int sel, int dir)
+{
+    if (dir < 0) {
+        if (osd_top_row(sel)) return sel;
+        return (sel == PF_OSD_FWD10 || sel == PF_OSD_FWD30)
+                   ? PF_OSD_VIDEO : PF_OSD_SUBS;
+    }
+    if (!osd_top_row(sel)) return sel;
+    return sel == PF_OSD_SUBS ? PF_OSD_REW10 : PF_OSD_FWD10;
+}
+
 /* Fallback for firmware without the console volume API: Up/Down adjust the
- * PCM boost and raise the deck so the level is visible. */
+ * PCM boost and show a toast.  Do not open the control panel here; opening it
+ * would turn the next Up/Down into panel navigation instead of volume. */
 static void player_adjust_boost(App *a, int dir)
 {
+    char msg[48];
     int db = a->cfg.audio_boost_db + (dir > 0 ? 3 : -3);
     if (db < 0) db = 0;
     if (db > 18) db = 18;
@@ -1845,8 +1892,9 @@ static void player_adjust_boost(App *a, int dir)
     a->cfg.dirty = 1;
     port_audio_set_boost_db(db);
     a->video_boost_at = port_now_ms();
-    a->video_osd = 1;
-    a->video_osd_at = a->video_boost_at;
+    if (db > 0) snprintf(msg, sizeof(msg), "Volume boost +%d dB", db);
+    else pf_strlcpy(msg, "Volume boost off", sizeof(msg));
+    app_toast(a, msg, 0);
 }
 
 void page_player_input(App *a, PfKey key)
@@ -1876,9 +1924,10 @@ void page_player_input(App *a, PfKey key)
         if (key == PFK_SQUARE && a->video_segment >= 0 &&
             app_player_skip_segment(a))
             return;
-        if (key == PFK_UP || key == PFK_DOWN) {
-            /* The console volume is the same control as the hardware keys;
-             * the old boost-only path remains for firmware without it. */
+        if ((key == PFK_UP || key == PFK_DOWN) && !a->video_osd) {
+            /* With the panel down, Up/Down is the console volume (the same
+             * control as the hardware keys; the old boost-only path remains
+             * for firmware without it). */
             if (a->vol_ratchet.ok)
                 app_volume_step(a, key == PFK_UP ? 1 : -1);
             else
@@ -1891,15 +1940,16 @@ void page_player_input(App *a, PfKey key)
             return;
         }
         if (a->video_osd) {
-            if (key == PFK_LEFT) {
+            if (key == PFK_UP || key == PFK_DOWN) {
                 a->video_boost_at = 0;
-                a->video_osd_sel = (a->video_osd_sel + PF_OSD_COUNT - 1) %
-                                   PF_OSD_COUNT;
+                a->video_osd_sel = osd_move_row(a->video_osd_sel,
+                                                key == PFK_UP ? -1 : 1);
                 return;
             }
-            if (key == PFK_RIGHT) {
+            if (key == PFK_LEFT || key == PFK_RIGHT) {
                 a->video_boost_at = 0;
-                a->video_osd_sel = (a->video_osd_sel + 1) % PF_OSD_COUNT;
+                a->video_osd_sel = osd_move_col(a->video_osd_sel,
+                                                key == PFK_LEFT ? -1 : 1);
                 return;
             }
             if (key == PFK_CIRCLE) {
