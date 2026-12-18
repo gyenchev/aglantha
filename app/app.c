@@ -489,6 +489,7 @@ void app_frame(App *a, const PortInput *in)
             port_clear(t->bg);
             ui_background(t, frame);
             ui_status_vpn(a->vpn_enabled ? (a->vpn_up ? 2 : (a->vpn_error ? 3 : 1)) : 0);
+            ui_status_offline(a->net_down);
         }
         a->loading_shown = 0;
         if (p) {
@@ -521,12 +522,9 @@ void app_frame(App *a, const PortInput *in)
         } else {
             a->toast[0] = 0;
         }
-        if (a->net_down || (a->vpn_enabled && !a->vpn_up)) {
-            if (p && p->id == PAGE_PLAYER && a->video_state == 2)
-                ui_link_lost(t);
-            else if (a->net_down)
-                ui_offline(t);
-        }
+        if ((a->net_down || (a->vpn_enabled && !a->vpn_up)) &&
+            p && p->id == PAGE_PLAYER && a->video_state == 2)
+            ui_link_lost(t);
         if (a->auth_state == LOADING && !a->loading_shown) {
             int w = 220;
             int y = PORT_SCREEN_H - UI_FOOTER_H - 28;
