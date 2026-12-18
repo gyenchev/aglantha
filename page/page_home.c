@@ -130,11 +130,15 @@ int page_home_section_count(const App *a)
 int page_home_section_items(const App *a, int section, const Item **items,
                             const char **label)
 {
+    static char label_buf[HOME_LABEL_MAX];
     HomeSec secs[HOME_SEC_MAX];
     int n = home_sections(a, secs);
     if (section < 0 || section >= n) return 0;
     if (items) *items = secs[section].items;
-    if (label) *label = secs[section].label;
+    if (label) {
+        pf_strlcpy(label_buf, secs[section].label, sizeof(label_buf));
+        *label = label_buf;
+    }
     return secs[section].count;
 }
 
