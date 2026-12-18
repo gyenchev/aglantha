@@ -195,8 +195,10 @@ back/play/forward transport row, a selected-action caption and the bottom
 status strip with title, play/pause and chapter pills, `current / total`, the
 buffered seek rail with chapter notches. While playing it hides after four
 seconds of inactivity; pausing, seeking and an open panel keep it visible.
-Left/Right move focus when the control panel is up and seek 10 seconds when it
-is down; L/R always seek 30 seconds. The two outer transport buttons are
+When the control panel is up, Left/Right move focus within the current row and
+Up/Down switch between the transport row and the Subtitles/Video row. When it
+is down, Left/Right seek 10 seconds and Up/Down drive volume; L/R always seek
+30 seconds. The two outer transport buttons are
 chapter-aware: they jump to the previous/next chapter (`|◀` / `▶|`) when one
 exists in that direction and fall back to −30/+30 seconds otherwise.
 The control panel, status strip, panels, skip chip, volume pill, autoplay card,

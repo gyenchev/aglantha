@@ -92,7 +92,7 @@ retry.
 | Library | D-pad: move through the grid/list. Cross: open. Square: sort. Triangle: filter, including **Search this library**. Start: search; on music/playlist tabs it creates or renames as labelled. L/R: jump a screen |
 | Search | Start/Cross: type. D-pad: results or recent searches. Cross: open. Square: edit (or clear history). Triangle: switch all libraries / this library. L/R: page. Circle: back |
 | Detail | Arrows: actions; Up again selects the description, Cross expands it. Series: Down reaches the season posters. Season: Down reaches the episode list. Square: watched. Triangle: favourite. Start: search |
-| Player | Triangle/Start/Select: control panel. Cross: pause/play. Up/Down: console volume. Left/Right: ±10 s, L/R: ±30 s. With the panel up, Left/Right pick a control (outer buttons skip chapters when available, otherwise ±30 s) and Cross opens it. Square: skip intro/credits when shown, otherwise subtitles. Circle: close panel, then control panel, then player |
+| Player | Triangle/Start/Select: control panel. Cross: pause/play. With the panel down, Up/Down: console volume and Left/Right: ±10 s. With the panel up, Up/Down switch between the transport and Subtitles/Video rows, Left/Right move within the row, and Cross opens the control (outer buttons skip chapters when available, otherwise ±30 s). L/R: ±30 s. Square: skip intro/credits when shown, otherwise subtitles. Circle: close panel, then control panel, then player |
 | Chapters | From Video → Chapters: Up/Down pick a chapter, Cross jumps, Left/Right step one chapter |
 | Settings | Up/down: row. Left/right: change a value. L/R: switch tabs. Cross: change/open. Square: rerun the bandwidth test. Circle: back |
 | Connect | Up/down: field/button. Cross: edit with the PSP keyboard. Square: sign in |
@@ -129,13 +129,14 @@ same position instead of failing.
 
 ## Volume
 
-The console volume keys and the player's Up/Down are the same control. At the
-top of the console scale the keys extend into digital gain on the decoded
-audio, in +3 dB steps up to +18 dB, and drop the console to 29/30 so the next
-press is seen. Down takes the boost away before the console volume goes lower.
-The overlay shows `100%` plus the boost, or `Muted` when the console is muted.
-High boost can clip loud material. If the firmware does not accept the console
-volume write, the app logs it and Up/Down fall back to boost only.
+The console volume keys and the player's Up/Down with the control panel down
+are the same control. At the top of the console scale the keys extend into
+digital gain on the decoded audio, in +3 dB steps up to +18 dB, and drop the
+console to 29/30 so the next press is seen. Down takes the boost away before
+the console volume goes lower. The overlay shows `100%` plus the boost, or
+`Muted` when the console is muted. High boost can clip loud material. If the
+firmware does not accept the console volume write, the app logs it and Up/Down
+fall back to boost only.
 
 A `VPN` chip sits in the header when WireGuard is enabled: green when the
 tunnel is up, amber while connecting, red on error.

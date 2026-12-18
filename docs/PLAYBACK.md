@@ -21,9 +21,9 @@ episode list, not from the watched state.
 |---|---|
 | Triangle / Start / Select | Show or hide the control panel |
 | Cross | Pause / resume |
-| Left / Right | Seek −10 s / +10 s when the panel is down; select a control when it is up |
+| Left / Right | Seek −10 s / +10 s when the panel is down; move focus within the current row when it is up |
 | L / R | Seek −30 s / +30 s |
-| Up / Down | Console volume; +3 dB steps in the digital boost above 100% |
+| Up / Down | Move between the transport row and the Subtitles / Video row when the control panel is up; console volume with +3 dB steps in the digital boost above 100% when it is down |
 | Square | Skip the intro/credits chip when shown, otherwise subtitles on/off |
 | Circle | Close the panel, then the control panel, then leave the player |
 
@@ -85,13 +85,14 @@ Chapters appear as notches on the seek rail and as a list in Video → Chapters.
 
 ## Volume
 
-The console volume keys and Up/Down in the player are one control. At the top of
-the console scale, further presses apply digital gain to the decoded PCM in
-+3 dB steps up to +18 dB, setting the console to 29/30 so the next press is
-seen. Down removes the boost before lowering the console volume. The overlay
-shows `100% +N dB`, and `Muted` when the console is muted. High boost can clip
-loud material; use the smallest value that is enough. Settings → Playback keeps
-the boost for the next start only while the console is at 29/30.
+The console volume keys and Up/Down in the player with the control panel down
+are one control. At the top of the console scale, further presses apply
+digital gain to the decoded PCM in +3 dB steps up to +18 dB, setting the
+console to 29/30 so the next press is seen. Down removes the boost before
+lowering the console volume. The overlay shows `100% +N dB`, and `Muted` when
+the console is muted. High boost can clip loud material; use the smallest
+value that is enough. Settings → Playback keeps the boost for the next start
+only while the console is at 29/30.
 
 ## Limitations
 

@@ -19,7 +19,7 @@ and `app/app_volume.c`; the review mockups are attached to the PR.
 - Cyan-blue focus halo and progress fill; translucent navy glass pills and
   panels with a thin light rim and subtle top sheen.
 - Keep the existing button mapping (Triangle toggles the OSD, Cross selects,
-  L/R moves focus, Circle closes).
+  Left/Right move within a row, Up/Down switch rows, Circle closes).
 - Keep Jellyfin-specific items reachable through the same controls:
   Subtitles and Video & audio on the function row; Back 30/10, Play/Pause,
   Forward 10/30 on the transport row.
