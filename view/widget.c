@@ -468,10 +468,28 @@ void ui_panel(const Theme *t, int x, int y, int w, int h, uint16_t fill,
 }
 
 static int g_status_vpn;
+static int g_status_offline;
 
 void ui_status_vpn(int state)
 {
     g_status_vpn = state;
+}
+
+void ui_status_offline(int down)
+{
+    g_status_offline = down ? 1 : 0;
+}
+
+/* Wi-Fi arcs crossed by a red slash; shared by the header and video corner. */
+static void link_lost_badge(const Theme *t, int x, int y)
+{
+    int i;
+    ui_glass_panel(t, x, y, 16, 16, 3);
+    port_rect(x + 3, y + 4, 10, 2, t->text);
+    port_rect(x + 4, y + 7, 8, 2, t->text);
+    port_rect(x + 5, y + 10, 6, 2, t->text);
+    for (i = 0; i < 12; i++)
+        port_rect(x + 2 + i, y + 13 - i, 3, 1, t->bad);
 }
 
 void ui_header(const Theme *t, const char *title, const char *right)
@@ -482,6 +500,8 @@ void ui_header(const Theme *t, const char *title, const char *right)
     int line_h = text_line_height(1);
     int vpn_cw = g_status_vpn ? text_width("VPN", 1) + 24 : 0;
     int vpn_w = vpn_cw ? vpn_cw + 4 : 0;
+    int off_w = g_status_offline ? 20 : 0;
+    int right_w = vpn_w + off_w;
     int ty = (UI_HEADER_H - line_h) / 2;
     int y;
     for (y = 0; y < UI_HEADER_H; y++) {
@@ -497,24 +517,27 @@ void ui_header(const Theme *t, const char *title, const char *right)
                             190);
     }
     if (!title) title = "";
-    text_ellipsize(tbuf, sizeof(tbuf), title, PORT_SCREEN_W - 190 - vpn_w, 1);
+    text_ellipsize(tbuf, sizeof(tbuf), title, PORT_SCREEN_W - 190 - right_w, 1);
     text_draw_shadow(UI_MARGIN, ty, tbuf, 1, t->text, 0x0000);
     if (g_status_vpn) {
         int mem = g_status_vpn == 2 ? t->good :
                   (g_status_vpn == 3 ? t->bad : t->warn);
-        int cx = PORT_SCREEN_W - UI_MARGIN - vpn_cw;
+        int cx = PORT_SCREEN_W - UI_MARGIN - vpn_cw - off_w;
         int ch = line_h + 6;
         int cy = (UI_HEADER_H - ch) / 2;
         ui_glass_pill(t, cx, cy, vpn_cw, ch);
         port_rect(cx + 6, cy + (ch - 4) / 2, 4, 4, mem);
         text_draw(cx + 14, cy + (ch - line_h) / 2, "VPN", 1, t->text_dim);
     }
+    if (g_status_offline)
+        link_lost_badge(t, PORT_SCREEN_W - UI_MARGIN - 16,
+                        (UI_HEADER_H - 16) / 2);
     if (right && right[0]) {
         char rbuf[64];
         int w;
-        text_ellipsize(rbuf, sizeof(rbuf), right, 170 - vpn_w, 1);
+        text_ellipsize(rbuf, sizeof(rbuf), right, 170 - right_w, 1);
         w = text_width(rbuf, 1);
-        text_draw_shadow(PORT_SCREEN_W - UI_MARGIN - w - vpn_w, ty, rbuf, 1,
+        text_draw_shadow(PORT_SCREEN_W - UI_MARGIN - w - right_w, ty, rbuf, 1,
                          t->text_dim, 0x0000);
     }
 }
@@ -813,28 +836,11 @@ void ui_toast(const Theme *t, const char *msg, int bad)
                      bad ? 0xFFFF : t->text);
 }
 
-void ui_offline(const Theme *t)
-{
-    int y = PORT_SCREEN_H - UI_FOOTER_H - 20;
-    port_rect(0, y, PORT_SCREEN_W, 18, t->warn);
-    text_draw_center(0, y + 1, PORT_SCREEN_W,
-                     "Wi-Fi disconnected", 1, 0x0000);
-}
-
 /* Corner badge for a dropped link while the picture owns the screen: a small
  * Wi-Fi symbol under a red slash, so nothing covers the video. */
 void ui_link_lost(const Theme *t)
 {
-    int s = 16;
-    int x = PORT_SCREEN_W - UI_MARGIN - s;
-    int y = UI_MARGIN;
-    int i;
-    ui_glass_panel(t, x, y, s, s, 3);
-    port_rect(x + 3, y + 4, 10, 2, t->text);
-    port_rect(x + 4, y + 7, 8, 2, t->text);
-    port_rect(x + 5, y + 10, 6, 2, t->text);
-    for (i = 0; i < 12; i++)
-        port_rect(x + 2 + i, y + 13 - i, 3, 1, t->bad);
+    link_lost_badge(t, PORT_SCREEN_W - UI_MARGIN - 16, UI_MARGIN);
 }
 
 void ui_tabs_ex(const Theme *t, int x, int y, int w, int h,

@@ -43,6 +43,8 @@ void ui_panel(const Theme *t, int x, int y, int w, int h, uint16_t fill,
               uint16_t border);
 /* Header status chip: 0 hidden, 1 VPN enabled but not up, 2 VPN up. */
 void ui_status_vpn(int state);
+/* Header icon shown while Wi-Fi is disconnected. */
+void ui_status_offline(int down);
 void ui_header(const Theme *t, const char *title, const char *right);
 void ui_footer(const Theme *t, const char *hints);
 void ui_footer2(const Theme *t, const char *left, const char *right);
@@ -85,8 +87,7 @@ void ui_error(const Theme *t, int x, int y, int w, int h, const char *title,
 void ui_scrollbar(const Theme *t, int x, int y, int h, int offset, int total,
                   int visible);
 void ui_toast(const Theme *t, const char *msg, int bad);
-void ui_offline(const Theme *t);
-/* Corner glyph shown instead of the bar while a video is playing. */
+/* Corner glyph shown while the link is down during video playback. */
 void ui_link_lost(const Theme *t);
 void ui_key_hint(const Theme *t, int x, int y, const char *key, const char *label);
 
