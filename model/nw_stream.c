@@ -223,6 +223,7 @@ static int stream_feed_one(StreamFeedCtx *c)
         w->video.seek_ms = *c->pend_seek_ms;
         w->video.from_cache = 1;
         w->video_ready = 1;
+        w->video_held = 1;
         nw_unlock(w);
         *c->started = 1;
         pf_logf("stream: started from card at %lld ticks (+%d ms)",
@@ -245,6 +246,41 @@ static void stream_wait_feed(void *arg)
         return;
     for (i = 0; i < 4 && stream_feed_one(c); i++)
         ;
+}
+
+static void stream_cleanup(NetWorker *w)
+{
+    uint8_t *text, *plist, *seg, *fseg, *psmf = NULL, *abuf = NULL;
+    nw_lock(w);
+    w->stream_busy = 0;
+    text = w->text;
+    plist = w->plist;
+    seg = w->seg;
+    w->text = NULL;
+    w->plist = NULL;
+    w->plist_cap = 0;
+    w->seg = NULL;
+    if (!w->video_held) {
+        psmf = w->psmf;
+        abuf = w->abuf;
+        w->psmf = NULL;
+        w->psmf_cap = 0;
+        w->psmf_len = 0;
+        w->abuf = NULL;
+        w->abuf_cap = 0;
+    }
+    nw_unlock(w);
+    pf_mem_free(text);
+    pf_mem_free(plist);
+    pf_mem_free(seg);
+    while (__sync_lock_test_and_set(&w->fseg_lock, 1))
+        port_sleep_ms(1);
+    fseg = w->fseg;
+    w->fseg = NULL;
+    __sync_lock_release(&w->fseg_lock);
+    port_mem_free_large(fseg);
+    port_mem_free_large(psmf);
+    pf_mem_free(abuf);
 }
 
 void nw_job_stream(NetWorker *w, NetJob *j)
@@ -279,6 +315,10 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     nw_sync_lane_api(w, NW_LANE_STREAM);
     api = &w->stream_api;
     pf_strlcpy(base, j->url, sizeof(base));
+    nw_lock(w);
+    w->stream_busy = 1;
+    pf_atomic_store(&w->stream_abort, 0);
+    nw_unlock(w);
 
     if (!w->text) w->text = (uint8_t *)pf_mem_alloc(NW_TEXT_CAP);
     if (!w->plist) {
@@ -312,9 +352,8 @@ void nw_job_stream(NetWorker *w, NetJob *j)
                 (void *)w->psmf, (unsigned)(freemem / 1024),
                 (unsigned)(maxblock / 1024));
         nw_stream_fail(w, j->req, "out of memory for the video buffer");
-        return;
+        goto cleanup;
     }
-    pf_atomic_store(&w->stream_abort, 0);
 
     nw_stream_stage(w, 0, 0, "");
     ret = api_fetch_path_prefix(api, base, w->text, NW_TEXT_CAP - 1, &len,
@@ -322,7 +361,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     if (ret != PF_OK) {
         pf_logf("stream: playlist %s failed: %s", base, err);
         nw_stream_fail(w, j->req, err);
-        return;
+        goto cleanup;
     }
     if (truncated) len = trim_partial_line(w->text, len);
     w->text[len] = 0;
@@ -339,21 +378,21 @@ void nw_job_stream(NetWorker *w, NetJob *j)
                                  w->plist_cap, -1,
                                  want_ms > 0 ? (int)want_ms : -1, 0, err,
                                  sizeof(err));
-    if (ret == PF_E_CANCEL) return;
+    if (ret == PF_E_CANCEL) goto cleanup;
     if (ret != PF_OK) {
         pf_logf("stream: playlist %s failed: %s", base, err);
         nw_stream_fail(w, j->req, err);
-        return;
+        goto cleanup;
     }
     pf_logf("stream: window %d segments at %d%s", win.count, win.first_index,
             win.end ? " (endlist)" : "");
     if (!win.init_uri[0]) {
         nw_stream_fail(w, j->req, "the playlist has no init segment");
-        return;
+        goto cleanup;
     }
     if (win.count <= 0) {
         nw_stream_fail(w, j->req, "the playlist has no media segments");
-        return;
+        goto cleanup;
     }
 
     playlist_start = win.first_index;
@@ -368,11 +407,11 @@ void nw_job_stream(NetWorker *w, NetJob *j)
 
     pf_hls_resolve(base, win.init_uri, next, sizeof(next));
     ret = nw_stream_fetch_segment(w, NULL, next, &len, 0, err, sizeof(err));
-    if (ret != PF_OK) { nw_stream_fail(w, j->req, err); return; }
+    if (ret != PF_OK) { nw_stream_fail(w, j->req, err); goto cleanup; }
     if (pf_mp4_parse_init(w->seg, len, &video, &audio) != PF_OK ||
         video.track_id == 0) {
         nw_stream_fail(w, j->req, "the init segment has no H.264 video track");
-        return;
+        goto cleanup;
     }
     pf_logf("stream: %dx%d, timescale %d, SPS profile %d level %d", video.width,
             video.height, video.timescale,
@@ -382,7 +421,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
     stream = pf_vstream_init(w->psmf, w->psmf_cap, &video);
     if (!stream || stream->sps_len <= 0 || stream->pps_len <= 0) {
         nw_stream_fail(w, j->req, "the video track has no parameter sets");
-        return;
+        goto cleanup;
     }
     if (audio.track_id && audio.asc_len > 0 && w->abuf)
         astream = pf_astream_init(w->abuf, w->abuf_cap, &audio);
@@ -775,6 +814,7 @@ void nw_job_stream(NetWorker *w, NetJob *j)
             w->video.seek_ms = stream_seek_ms;
             w->video.from_cache = 0;
             w->video_ready = 1;
+            w->video_held = 1;
             nw_unlock(w);
             started = 1;
             pf_logf("stream: started after %d ms, %d samples",
@@ -811,15 +851,18 @@ void nw_job_stream(NetWorker *w, NetJob *j)
         nw_stream_fail(w, j->req,
                        interrupted && stream_err[0] ? stream_err
                                                     : "no video samples could be fetched");
-        return;
+        goto cleanup;
     }
     if (interrupted) {
         nw_stream_fail(w, j->req,
                        stream_err[0] ? stream_err : "playback interrupted");
-        return;
+        goto cleanup;
     }
     nw_stream_stage(w, 2, (int)pf_vstream_buffered_ms(stream), "");
     pf_logf("stream: end, %u samples, %u ms buffered",
             (unsigned)stream->write_samples,
             (unsigned)pf_vstream_buffered_ms(stream));
+
+cleanup:
+    stream_cleanup(w);
 }

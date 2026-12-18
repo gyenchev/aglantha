@@ -516,17 +516,28 @@ void nw_video_progress(NetWorker *w, int *ms, int *target, int *stage,
 
 void nw_video_release(NetWorker *w)
 {
+    uint8_t *psmf = NULL, *abuf = NULL;
     if (!w) return;
     nw_lock(w);
     pf_atomic_store(&w->stream_abort, 1);
     if (w->psmf) pf_vstream_abort((PfVideoStream *)w->psmf);
     if (w->abuf) pf_astream_abort((PfAudioStream *)w->abuf);
-    /* Keep the allocation for the next stream: a download may still be
-     * writing into it, and the worker is the only writer. */
-    w->psmf_len = 0;
+    w->video_held = 0;
+    if (!w->stream_busy) {
+        /* The stream lane is idle, so nobody else is writing these rings. */
+        psmf = w->psmf;
+        abuf = w->abuf;
+        w->psmf = NULL;
+        w->psmf_cap = 0;
+        w->psmf_len = 0;
+        w->abuf = NULL;
+        w->abuf_cap = 0;
+    }
     memset(&w->video, 0, sizeof(w->video));
     w->video_ready = 0;
     nw_unlock(w);
+    port_mem_free_large(psmf);
+    pf_mem_free(abuf);
 }
 
 int nw_take_image(NetWorker *w, NwImageEvent *out)
