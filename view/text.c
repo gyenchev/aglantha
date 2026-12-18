@@ -200,7 +200,7 @@ static void icon_quad(PortQuad *q, int x, int y, int scale, int icon,
 static int draw_text_n_impl(int x, int y, const char *s, size_t n, int scale,
                              uint16_t color, int max_w,
                              const uint8_t *style, const uint16_t *palette,
-                             int decorate)
+                             int decorate, int skip_icons)
 {
     PortQuad quads[128];
     int count = 0;
@@ -220,18 +220,20 @@ static int draw_text_n_impl(int x, int y, const char *s, size_t n, int scale,
         size_t off = (size_t)(before - start);
         used += (size_t)(s - before);
         if (icon >= 0) {
-            PortQuad q;
             adv_q8 = icon_advance_q8(cp, scale);
             if (limit && (int)(pen_q8 >> 8) + ((adv_q8 + 128) >> 8) - x > limit)
                 break;
-            if (count) {
-                port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
-                                quads, count);
-                count = 0;
-                batch = -1;
+            if (!skip_icons) {
+                PortQuad q;
+                if (count) {
+                    port_draw_quads(batch ? PORT_TEX_FONT_LARGE : PORT_TEX_FONT,
+                                    quads, count);
+                    count = 0;
+                    batch = -1;
+                }
+                icon_quad(&q, (int)(pen_q8 >> 8), y, scale, icon, color);
+                port_draw_quads(PORT_TEX_ICONS, &q, 1);
             }
-            icon_quad(&q, (int)(pen_q8 >> 8), y, scale, icon, color);
-            port_draw_quads(PORT_TEX_ICONS, &q, 1);
         } else {
             FontGlyph g;
             uint8_t sb = style ? style[off] : 0;
@@ -308,7 +310,8 @@ static int draw_text_n(int x, int y, const char *s, size_t n, int scale,
                        uint16_t color, int max_w,
                        const uint8_t *style, const uint16_t *palette)
 {
-    return draw_text_n_impl(x, y, s, n, scale, color, max_w, style, palette, 1);
+    return draw_text_n_impl(x, y, s, n, scale, color, max_w, style, palette,
+                            1, 0);
 }
 
 int text_draw(int x, int y, const char *s, int scale, uint16_t color)
@@ -600,7 +603,7 @@ static int draw_wrapped_outline(int x, int y, int max_w, int scale,
                          ox[d] * outline_radius;
                 draw_text_n_impl(lx, y + i * line_h + oy[d] * outline_radius,
                                  lines[i].start, lines[i].len, scale,
-                                 outline_color, max_w, NULL, NULL, 0);
+                                 outline_color, max_w, NULL, NULL, 0, 0);
             }
         }
     }
@@ -662,4 +665,10 @@ void text_draw_shadow(int x, int y, const char *s, int scale, uint16_t color,
 {
     text_draw(x + scale, y + scale, s, scale, shadow);
     text_draw(x, y, s, scale, color);
+}
+
+int text_draw_no_icons(int x, int y, const char *s, int scale, uint16_t color)
+{
+    return draw_text_n_impl(x, y, s, (size_t)-1, scale, color, 0, NULL, NULL,
+                            0, 1);
 }
