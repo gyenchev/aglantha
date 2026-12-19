@@ -851,6 +851,78 @@ static void test_refresh(void)
     CHECK_INT(a.detail_state, LOADING);
 }
 
+static void test_font_bundle(void)
+{
+    static App a;
+    char dir[400], path[400], src_path[400];
+    char buf[4096];
+    int in, out, n;
+
+    font_init();
+    memset(&a, 0, sizeof(a));
+    settings_defaults(&a.cfg);
+    a.depth = 1;
+    a.pages[0].id = PAGE_SETTINGS;
+    a.pages[0].load = LOADED;
+    a.settings_tab = 4;             /* System */
+    a.pages[0].detail_focus = 3;    /* Font */
+    snprintf(dir, sizeof(dir), "%s/fonts", port_data_dir());
+    port_fs_mkdir(dir);
+
+    /* A font file with the bundled default's name is hidden from the
+     * settings picker, even in a different case, so the default appears once. */
+    snprintf(path, sizeof(path), "%s/dejavusans.ttf", dir);
+    CHECK_INT(port_fs_write_file_atomic(path, "x", 1), PF_OK);
+    page_settings_enter(&a);
+    font_select("");
+    page_settings_input(&a, PFK_RIGHT);
+    CHECK_STR(a.cfg.ui_font, "");
+    CHECK_STR(font_selected(), font_default_name());
+    CHECK_INT(port_fs_remove(path), 0);
+
+    /* With no font files at all the only choice is the bundled default. */
+    a.pages[0].detail_focus = 3;
+    page_settings_enter(&a);
+    page_settings_input(&a, PFK_LEFT);
+    CHECK_STR(a.cfg.ui_font, "");
+    CHECK_STR(font_selected(), font_default_name());
+    CHECK(font_has_glyph('A'));
+
+    /* One optional face replaces the default and the next step returns to
+     * the bundled default, not a missing file. */
+    snprintf(path, sizeof(path), "%s/NotoSans-Regular.ttf", dir);
+    snprintf(src_path, sizeof(src_path),
+             "third_party/fonts/NotoSans-Regular.ttf");
+    in = port_fs_open(src_path, PORT_OPEN_READ, 0);
+    out = port_fs_open(path, PORT_OPEN_WRITE | PORT_OPEN_CREATE |
+                             PORT_OPEN_TRUNC, 0644);
+    CHECK(in >= 0 && out >= 0);
+    if (in >= 0 && out >= 0) {
+        while ((n = port_fs_read(in, buf, sizeof(buf))) > 0)
+            CHECK_INT(port_fs_write(out, buf, n), n);
+    }
+    if (in >= 0) port_fs_close(in);
+    if (out >= 0) port_fs_close(out);
+    a.pages[0].detail_focus = 3;
+    page_settings_enter(&a);
+    page_settings_input(&a, PFK_RIGHT);
+    CHECK_STR(a.cfg.ui_font, "NotoSans-Regular.ttf");
+    CHECK_STR(font_selected(), "NotoSans-Regular.ttf");
+    CHECK(font_has_glyph('A'));
+    page_settings_input(&a, PFK_RIGHT);
+    CHECK_STR(a.cfg.ui_font, "");
+    CHECK_STR(font_selected(), font_default_name());
+    CHECK(font_has_glyph('A'));
+
+    /* A selected face that disappeared falls back to the bundled default. */
+    CHECK_INT(font_select("missing-face.ttf"), -1);
+    CHECK_STR(font_selected(), font_default_name());
+
+    port_fs_remove(path);
+    port_fs_rmdir(dir);
+    font_select("");
+}
+
 static void test_app(void)
 {
     static App app;

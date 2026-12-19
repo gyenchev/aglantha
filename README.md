@@ -35,8 +35,9 @@ License: **GPL-3.0-or-later**. Third-party notices are at the end of this file.
 
 1. Download `aglantha-psp.zip` from a release, or build it yourself (below).
 2. Connect the PSP over USB (Settings → USB Connection) or use a card reader.
-3. Extract the zip inside `PSP/GAME/AGLANTHA/`. It contains `EBOOT.PBP` and the
-   `fonts/` folder the text renderer needs; keep them together.
+3. Extract the zip inside `PSP/GAME/AGLANTHA/`. `EBOOT.PBP` carries the
+   default DejaVu Sans face itself, so text renders even if `fonts/` is
+   missing; the zip also bundles `fonts/` with the extra selectable faces.
 4. On the PSP: **Game → Memory Stick → Aglantha**.
 
 Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME).

@@ -254,7 +254,7 @@ static void font_pick_cb(const char *name, void *ctx)
     /* macOS AppleDouble files (._Foo.ttf) are metadata, not faces. */
     if (name[0] == '.') return;
     /* The default face has its own row; listing the same file twice is noise. */
-    if (!strcmp(name, font_default_name())) return;
+    if (pf_streq_ci(name, font_default_name())) return;
     if (g_font_files_count >= FONT_PICK_MAX || !font_file_name(name)) return;
     pf_strlcpy(g_font_files[g_font_files_count], name, 64);
     g_font_files_count++;
@@ -292,7 +292,9 @@ static void settings_scan_fonts(void)
 static int settings_font_index(const App *a)
 {
     int i;
-    if (!a->cfg.ui_font[0]) return 0;
+    if (!a->cfg.ui_font[0] ||
+        pf_streq_ci(a->cfg.ui_font, font_default_name()))
+        return 0;
     for (i = 0; i < g_font_files_count; i++)
         if (!strcmp(g_font_files[i], a->cfg.ui_font)) return i + 1;
     return 0;
@@ -499,8 +501,10 @@ static void settings_info(App *a, int row, char *label, size_t lcap,
         break;
     case SR_FONT:
         pf_strlcpy(label, "Font", lcap);
-        if (a->cfg.ui_font[0]) font_label(a->cfg.ui_font, value, vcap);
-        else pf_strlcpy(value, "DejaVu Sans", vcap);
+        if (settings_font_index(a) > 0)
+            font_label(a->cfg.ui_font, value, vcap);
+        else
+            pf_strlcpy(value, "DejaVu Sans", vcap);
         break;
     case SR_HOME_LIBS:
         pf_strlcpy(label, "Visible libraries", lcap);

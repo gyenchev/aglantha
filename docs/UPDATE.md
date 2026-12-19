@@ -10,9 +10,9 @@ the stable releases that carry an update asset, newest first.
 - **Cross** asks for confirmation and installs the selected release.
 - **Square** checks again. **Circle** backs out.
 
-Aglantha prefers the full `aglantha-psp.zip`, so `fonts/` and any future loose
-files are updated too. Older releases that only attach a bare `EBOOT.PBP` still
-work. It downloads the asset with download progress, then shows install progress
+Aglantha prefers the full `aglantha-psp.zip`, so the extra `fonts/` and any
+future loose files are updated too. Older releases that only attach a bare
+`EBOOT.PBP` still work; the default font is bundled inside the executable. It downloads the asset with download progress, then shows install progress
 while unpacking and staging the update. The restart notice waits three seconds
 so it can be read before the new build starts. The new build replaces
 `EBOOT.PBP`, applies the bundled files, then deletes the staged copy. Settings,
@@ -25,8 +25,8 @@ Reboot once; the next start cleans up the unfinished staging.
 
 1. Download `aglantha-psp.zip` from the
    [releases page](https://github.com/gyenchev/aglantha/releases).
-2. Extract it inside `PSP/GAME/AGLANTHA/`, replacing `EBOOT.PBP` and `fonts/`.
-   The zip is rooted at the game folder.
+2. Extract it inside `PSP/GAME/AGLANTHA/`, replacing `EBOOT.PBP` and the
+   optional `fonts/` folder. The zip is rooted at the game folder.
 3. Keep your existing `settings.txt`, `settings.txt.secrets`,
    `wireguard.conf` and `cache/` files; only the program files need replacing.
 

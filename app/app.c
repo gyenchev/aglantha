@@ -190,6 +190,12 @@ PfResult app_init(App *a, const char *data_dir)
         }
     }
     font_init();
+    if (a->cfg.ui_font[0] &&
+        pf_streq_ci(a->cfg.ui_font, font_default_name())) {
+        /* Normalize an explicit default filename back to the bundled row. */
+        a->cfg.ui_font[0] = 0;
+        a->cfg.dirty = 1;
+    }
     if (a->cfg.ui_font[0] && font_select(a->cfg.ui_font) != 0) {
         /* A removed or macOS metadata face must not leave the UI with a
          * selected name it can no longer render. */

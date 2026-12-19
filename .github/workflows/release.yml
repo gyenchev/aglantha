@@ -174,10 +174,10 @@ jobs:
             echo
             echo "**First install**"
             echo
-            echo "1. Extract \`aglantha-psp.zip\` inside \`PSP/GAME/AGLANTHA/\` on the memory stick. It contains \`EBOOT.PBP\` and the \`fonts/\` folder the text renderer needs."
+            echo "1. Extract \`aglantha-psp.zip\` inside \`PSP/GAME/AGLANTHA/\` on the memory stick. It contains \`EBOOT.PBP\` and the optional \`fonts/\` folder with extra selectable faces."
             echo "2. Start **Game -> Memory Stick -> Aglantha** and sign in on the Connect screen."
             echo
-            echo "Keep \`fonts/\` next to \`EBOOT.PBP\`; without it the app has no text. Drop extra \`.ttf\`/\`.otf\` faces there and pick one in Settings -> System -> Font."
+            echo "The default DejaVu Sans face is bundled in \`EBOOT.PBP\`, so the app still shows text if \`fonts/\` is missing. Drop extra \`.ttf\`/\`.otf\` faces in \`fonts/\` and pick one in Settings -> System -> Font."
             echo
             echo "No config files are needed: \`settings.txt\` is created on first run and \`settings.txt.secrets\` once you sign in. \`jellyfin.txt\` (skip the Connect screen) and \`wireguard.conf\` (VPN) are optional extras."
             echo
@@ -187,7 +187,7 @@ jobs:
             echo
             echo "Alternatively, extract the new zip into \`PSP/GAME/AGLANTHA\` again (or copy only \`EBOOT.PBP\` there). \`settings.txt\`, \`settings.txt.secrets\`, \`wireguard.conf\` and the poster cache stay in place."
             echo
-            echo "The bare \`EBOOT.PBP\` is also attached; it is only useful when \`fonts/\` is already installed."
+            echo "The bare \`EBOOT.PBP\` is also attached and includes the default font."
             echo
             echo "Requires custom firmware (6.60/6.61 with ARK-4, PRO or LME). Unofficial homebrew, not affiliated with Jellyfin or Sony."
           } > release.md
