@@ -202,8 +202,9 @@ cache/playback.pak            SD read-ahead and seek cache
 ```
 
 Updating or replacing only `EBOOT.PBP` keeps settings, cache and credentials.
-`fonts/` is replaceable: add other `.ttf`/`.otf` faces and choose one in
-Settings → System → Font.
+The default DejaVu Sans face is bundled in `EBOOT.PBP`, so `fonts/` is
+optional. Add other `.ttf`/`.otf` faces there and choose one in
+Settings → System → Font; missing optional faces fall back to the default.
 
 ## Credentials
 

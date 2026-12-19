@@ -121,6 +121,7 @@ static TestCase g_tests[] = {
     { "update", test_update },
     { "report", test_report },
     { "volume", test_volume_ratchet },
+    { "fontbundle", test_font_bundle },
     { "app", test_app },
     { "musicplay", test_music_app },
     { "integration", test_integration },

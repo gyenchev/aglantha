@@ -48,6 +48,8 @@ static int        g_lead_px = -1;
 static int        g_lead;
 static char       g_default_name[FONT_NAME_CAP] = "DejaVuSans.ttf";
 static char       g_selected[FONT_NAME_CAP];
+extern const unsigned char pf_default_font[];
+extern const unsigned char pf_default_font_end[];
 
 static uint32_t hash_key(uint32_t cp, int font, int px)
 {
@@ -269,6 +271,30 @@ static int load_font(int slot, const char *path)
     return 0;
 }
 
+static int load_embedded_font(int slot)
+{
+    const uint8_t *data = pf_default_font;
+    size_t len = (size_t)((const uint8_t *)pf_default_font_end - data);
+    if (len < 12 || len > FONT_MAX_BYTES) return -1;
+    if (g_face[slot]) {
+        FT_Done_Face(g_face[slot]);
+        g_face[slot] = NULL;
+    }
+    if (FT_New_Memory_Face(g_ft, data, (FT_Long)len, 0, &g_face[slot]) ||
+        FT_Set_Pixel_Sizes(g_face[slot], 0, FONT_PIXEL_H)) {
+        if (g_face[slot]) {
+            FT_Done_Face(g_face[slot]);
+            g_face[slot] = NULL;
+        }
+        return -1;
+    }
+    if (g_data[slot]) {
+        pf_mem_free(g_data[slot]);
+        g_data[slot] = NULL;
+    }
+    return 0;
+}
+
 int font_ascent(int px)
 {
     FT_Face primary = g_face[g_order[0]];
@@ -305,43 +331,8 @@ int font_top_leading(int px)
     return g_lead;
 }
 
-static int has_ext(const char *name)
-{
-    size_t n = strlen(name);
-    if (n < 4) return 0;
-    return !strcmp(name + n - 4, ".ttf") || !strcmp(name + n - 4, ".TTF") ||
-           !strcmp(name + n - 4, ".otf") || !strcmp(name + n - 4, ".OTF");
-}
-
-typedef struct PickCtx {
-    char name[FONT_NAME_CAP];
-} PickCtx;
-
-static void pick_cb(const char *name, void *ctx)
-{
-    PickCtx *p = (PickCtx *)ctx;
-    /* macOS leaves AppleDouble metadata beside extracted files; names such as
-     * ._DejaVuSans.ttf pass the extension check but are not fonts. */
-    if (p->name[0] || name[0] == '.' || !has_ext(name)) return;
-    pf_strlcpy(p->name, name, sizeof(p->name));
-}
-
-static int default_path(char *buf, size_t cap)
-{
-    snprintf(buf, cap, "%s/fonts/%s", port_data_dir(), g_default_name);
-    if (port_fs_exists(buf)) return 0;
-    if (!port_on_psp()) {
-        snprintf(buf, cap, "third_party/fonts/%s", g_default_name);
-        if (port_fs_exists(buf)) return 0;
-    }
-    return -1;
-}
-
 int font_init(void)
 {
-    char path[512];
-    PickCtx pick;
-
     if (g_ready) return 0;
     /* A previous failed init may have left a library behind. */
     font_shutdown();
@@ -353,24 +344,8 @@ int font_init(void)
         return -1;
     }
     pf_strlcpy(g_default_name, "DejaVuSans.ttf", sizeof(g_default_name));
-    if (default_path(path, sizeof(path)) != 0) {
-        memset(&pick, 0, sizeof(pick));
-        snprintf(path, sizeof(path), "%s/fonts", port_data_dir());
-        port_fs_list_dir(path, pick_cb, &pick);
-        if (!pick.name[0]) {
-            pf_logf("font: no usable font in %s/fonts", port_data_dir());
-            font_shutdown();
-            return -1;
-        }
-        pf_strlcpy(g_default_name, pick.name, sizeof(g_default_name));
-        if (default_path(path, sizeof(path)) != 0) {
-            pf_logf("font: no usable font in %s/fonts", port_data_dir());
-            font_shutdown();
-            return -1;
-        }
-    }
-    if (load_font(0, path) != 0) {
-        pf_logf("font: cannot load %s", path);
+    if (load_embedded_font(0) != 0) {
+        pf_logf("font: bundled %s failed", g_default_name);
         font_shutdown();
         return -1;
     }
@@ -378,7 +353,7 @@ int font_init(void)
     g_ready = 1;
     pf_strlcpy(g_selected, g_default_name, sizeof(g_selected));
     cache_reset();
-    pf_logf("font: %s loaded", g_default_name);
+    pf_logf("font: %s bundled", g_default_name);
     return 0;
 }
 
@@ -413,7 +388,7 @@ int font_select(const char *file)
     char path[512];
 
     if (!g_ready) return -1;
-    if (!file || !file[0] || !strcmp(file, g_default_name)) {
+    if (!file || !file[0] || pf_streq_ci(file, g_default_name)) {
         if (g_font_count > 1 && g_data[1]) {
             if (g_face[1]) {
                 FT_Done_Face(g_face[1]);

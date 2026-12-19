@@ -85,7 +85,7 @@ else
     exit 4
 fi
 
-# The TTF renderer needs the fonts folder; keep user-added faces intact.
+# Optional extra faces; the default face is bundled in EBOOT.PBP.
 FONT_SRC="$ROOT/third_party/fonts"
 if [ -d "$FONT_SRC" ]; then
     mkdir -p "$DEST/fonts"

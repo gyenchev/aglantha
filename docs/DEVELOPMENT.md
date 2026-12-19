@@ -265,8 +265,10 @@ it is never enabled by default. The same seam exists on the host
 
 Text is rasterized at runtime by FreeType into two A8 glyph atlases (16 px and
 32 px cells) at the exact size the screen uses (`view/font.c`). The faces live
-in `third_party/fonts/` and are packaged by `make dist`; no generated font C
-files are committed. The zip is the install artifact:
+in `third_party/fonts/`. The default DejaVu Sans face is linked into the binary
+with `.incbin` in `view/font_default.c` so text renders without external font
+files; the extra selectable faces are packaged by `make dist`. No generated
+font C files are committed. The zip is the install artifact:
 
 ```sh
 export PATH="$HOME/pspdev/bin:$PATH"

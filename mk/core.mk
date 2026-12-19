@@ -28,7 +28,7 @@ PORTABLE_SRC := \
 	model/nw_stream_fetch.c model/nw_image.c model/nw_report.c \
 	model/nw_vpn.c model/nw_results.c model/nw_update.c model/nw_issue.c \
 	view/theme.c view/text.c view/widget.c view/font.c view/icons.c \
-	view/icon_data.c view/metrics.c view/list.c \
+	view/font_default.c view/icon_data.c view/metrics.c view/list.c \
 	page/page_home.c page/page_library.c page/page_detail.c \
 	page/page_now_playing.c \
 	page/page_player.c page/page_settings.c page/page_connect.c \
