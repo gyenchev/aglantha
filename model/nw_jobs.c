@@ -191,7 +191,7 @@ void nw_job_subtitle(NetWorker *w, NetJob *j)
      * time a film renders subtitles, and the playlist buffer must not be used
      * here because the running stream job still reads its HLS window from it.
      * The event carries a copy, so the buffer is released before returning. */
-    buf = (char *)port_mem_alloc_large(NW_SUBTEXT_CAP);
+    buf = (char *)port_mem_alloc_large(PORT_MEM_SUBTITLE, NW_SUBTEXT_CAP);
     if (!buf) {
         uint32_t freemem = 0, maxblock = 0;
         port_memory_info(&freemem, &maxblock);
@@ -502,7 +502,8 @@ void nw_job_audio(NetWorker *w, NetJob *j)
     if (api_detail(&w->api, j->id, &detail, err, sizeof(err)) == PF_OK)
         chapters = detail.chapter_count;
     if (!w->audio_file) {
-        w->audio_file = (uint8_t *)port_mem_alloc_large(NW_AUDIO_FILE_CAP);
+        w->audio_file = (uint8_t *)port_mem_alloc_large(PORT_MEM_MUSIC,
+                                                         NW_AUDIO_FILE_CAP);
         if (!w->audio_file) {
             fail = "No memory for the audio buffer";
             goto done;

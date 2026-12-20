@@ -999,7 +999,8 @@ static void test_worker(void)
     /* Releasing the decoder rings also frees them when the stream lane is
      * idle. */
     {
-        w->psmf = (uint8_t *)port_mem_alloc_large(NW_VIDEO_CAP_MIN);
+        w->psmf = (uint8_t *)port_mem_alloc_large(PORT_MEM_VIDEO_WINDOW,
+                                                   NW_VIDEO_CAP_MIN);
         w->psmf_cap = NW_VIDEO_CAP_MIN;
         w->abuf = (uint8_t *)pf_mem_alloc(NW_AUDIO_CAP);
         w->abuf_cap = NW_AUDIO_CAP;
