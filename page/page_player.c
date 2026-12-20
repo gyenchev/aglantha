@@ -25,8 +25,13 @@ static int osd_row_h(const App *a)
     return h < min ? min : h;
 }
 
-#define OSD_H(a)        osd_px(a, 88)
-#define OSD_Y(a)        (PORT_SCREEN_H - OSD_H(a))
+/* Top of the bottom status strip's pill row; subtitles sit just above it. */
+static int osd_strip_top(const App *a)
+{
+    int ph = osd_px(a, 24);
+    if (ph < 16) ph = 16;
+    return PORT_SCREEN_H - osd_px(a, 9) - osd_px(a, 7) - ph;
+}
 
 #define PANEL_X     36
 #define PANEL_W     (PORT_SCREEN_W - 72)
@@ -502,7 +507,7 @@ static void draw_status_overlay(App *a, const Theme *t)
     int y, battery_x, title_max;
     int ph = osd_px(a, 24);
     int rail_y = PORT_SCREEN_H - osd_px(a, 9);
-    int pill_y, sw, idx, ty;
+    int pill_y = osd_strip_top(a), sw, idx, ty;
 
     if (ph < 16) ph = 16;
     if (top_h < 24) top_h = 24;
@@ -526,7 +531,6 @@ static void draw_status_overlay(App *a, const Theme *t)
         if (alpha > 190) alpha = 190;
         port_rect_alpha(0, y, PORT_SCREEN_W, 1, 0x0000, (uint8_t)alpha);
     }
-    pill_y = rail_y - osd_px(a, 7) - ph;
     sw = osd_px(a, 46);
     if (sw < 30) sw = 30;
     ui_glass_pill(t, margin, pill_y, sw, ph);
@@ -1514,7 +1518,7 @@ static void draw_subtitles(App *a, const Theme *t)
     bh = lines * line_h;
 
     y = PORT_SCREEN_H - 12 - bh;
-    if (a->video_osd) y -= OSD_H(a);
+    if (a->video_osd) y = osd_strip_top(a) - osd_px(a, 4) - bh;
     if (cue_align == PF_SUB_ALIGN_MIDDLE) {
         y = (PORT_SCREEN_H - bh) / 2;
     } else if (cue_align == PF_SUB_ALIGN_TOP) {
@@ -1576,7 +1580,7 @@ static void draw_skip_chip(App *a, const Theme *t)
     w = text_width(label, 1) + osd_px(a, 34);
     if (w < osd_px(a, 150)) w = osd_px(a, 150);
     x = PORT_SCREEN_W - w - 12;
-    y = PORT_SCREEN_H - (a->video_osd ? OSD_H(a) : 0) - h - 12;
+    y = PORT_SCREEN_H - h - 12;
     ui_glass_pill(t, x, y, w, h);
     text_draw_center(x, y + (h - line) / 2, w, label, 1, t->text);
 }
