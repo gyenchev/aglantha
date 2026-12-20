@@ -26,6 +26,30 @@ themselves.
 - Build outputs are gitignored and must never be committed: `build/`, `*.o`,
   `*.d`, `*.elf`, `*.prx`, `*.pbp`, `EBOOT.PBP`, `PARAM.SFO`.
 
+## Local real-Jellyfin integration tests (every PR)
+
+Every PR must be tested locally against the real Jellyfin server before asking
+for review or sign-off, even if the change looks small. Local server
+credentials live in the gitignored file `run/real-jellyfin.env` so they are
+never committed or copied into tracked files, logs, scripts or PR text.
+
+```sh
+set -a
+. run/real-jellyfin.env
+set +a
+tools/real_jellyfin_integration.py --out /tmp/opencode/jellyfin-integration
+```
+
+- Run the suite on the PR branch at the commit you are about to push (or after
+  pushing, on the exact PR head), and keep its exit status at 0.
+- Run `make test`, `make test-asan` when host logic changed, and `make psp`
+  before opening/updating the PR as usual.
+- If `run/real-jellyfin.env` is missing, ask the user for the server
+  credentials; never invent them or hardcode them.
+- Remove `/tmp/opencode/jellyfin-integration*` artifacts after the run; do not
+  commit logs, screenshots or connection files.
+- When chaining PRs, test each PR branch/head, not only the top branch.
+
 ## Versioning
 
 - The version is not committed: the build sets `PF_VERSION` from the newest

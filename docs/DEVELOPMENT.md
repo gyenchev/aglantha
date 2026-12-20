@@ -142,6 +142,20 @@ port. `JELLYFIN_URL` can supply the address instead, and
 print usage and exit non-zero. Never commit credentials, connection files or
 generated logs; keep temporary test files under `/tmp/opencode/`.
 
+For repeated local runs, put the credentials in the gitignored file
+`run/real-jellyfin.env`:
+
+```sh
+set -a
+. run/real-jellyfin.env
+set +a
+tools/real_jellyfin_integration.py --out /tmp/opencode/jellyfin-integration
+```
+
+The file uses the variables above (`JELLYFIN_HOST`, `JELLYFIN_PORT`,
+`JELLYFIN_USER`, `JELLYFIN_PASSWORD`). Coding agents must run the suite for
+every PR before requesting review; see `AGENTS.md`.
+
 `--data DIR` selects the data directory (a temporary one outside the repository
 is used by default and removed afterwards) and `--out DIR` selects where the
 script, state dumps, PPM screenshots, simulator output and `aglantha.log` are
