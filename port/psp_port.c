@@ -100,7 +100,7 @@ typedef struct {
 static PspTex g_tex[PORT_MAX_TEX];
 static unsigned int g_list[16384] __attribute__((aligned(16)));
 static unsigned int g_capture_list[256] __attribute__((aligned(16)));
-static uint16_t g_capture_buf[PSP_FB_STRIDE * PSP_FB_HEIGHT] __attribute__((aligned(16)));
+static uint16_t *g_capture_buf;
 static uint32_t g_draw_off;
 /* psp_media.c blits decoded frames into the same draw buffer. */
 uint32_t psp_gfx_draw_offset(void) { return g_draw_off; }
@@ -109,9 +109,11 @@ static char g_capture_path[160];
 static int g_capture_request;
 /* The GE reads vertex data asynchronously, so a buffer must stay untouched
  * until the draw has been submitted and flushed.  One arena per frame, reset
- * after the previous frame's sceGuSync, is enough for the whole UI. */
+ * after the previous frame's sceGuSync, is enough for the whole UI.  It lives
+ * on the heap so the bundled font's .rodata does not shrink the user
+ * partition below what the aligned decoder block needs. */
 #define GFX_VTX_MAX 24576
-static GuVtx g_vtx[GFX_VTX_MAX] __attribute__((aligned(64)));
+static GuVtx *g_vtx;
 static int g_vtx_used;
 
 static GuVtx *vtx_alloc(int count)
@@ -182,6 +184,11 @@ PfResult port_av_ensure(void)
 
 PfResult port_gfx_init(void)
 {
+    if (!g_vtx) {
+        g_vtx = (GuVtx *)pf_mem_alloc_aligned(
+            (size_t)GFX_VTX_MAX * sizeof(GuVtx), 64);
+        if (!g_vtx) return PF_E_MEM;
+    }
     sceGuInit();
     sceGuStart(GU_DIRECT, g_list);
     sceGuDrawBuffer(GU_PSM_5650, (void *)0, PSP_FB_STRIDE);
@@ -208,6 +215,14 @@ void port_gfx_shutdown(void)
 {
     sceGuDisplay(0);
     sceGuTerm();
+    if (g_vtx) {
+        pf_mem_free_aligned(g_vtx);
+        g_vtx = NULL;
+    }
+    if (g_capture_buf) {
+        pf_mem_free_aligned(g_capture_buf);
+        g_capture_buf = NULL;
+    }
 }
 
 void port_gfx_begin(void)
@@ -250,15 +265,20 @@ void port_gfx_finish(void)
 void port_gfx_present(void)
 {
     if (g_capture_request && g_capture_path[0]) {
-        sceGuStart(GU_DIRECT, g_capture_list);
-        sceGuCopyImage(GU_PSM_5650, 0, 0, 480, 272, PSP_FB_STRIDE,
-                       (void *)(uintptr_t)(0x04000000u + g_draw_off),
-                       0, 0, PSP_FB_STRIDE, g_capture_buf);
-        sceGuFinish();
-        sceGuSync(0, 0);
-        capture_to_rgb565(g_capture_buf, PSP_FB_STRIDE * 272);
-        pf_ppm_write((const uint8_t *)g_capture_buf, PSP_FB_STRIDE, 480, 272,
-                     g_capture_path);
+        if (!g_capture_buf)
+            g_capture_buf = (uint16_t *)pf_mem_alloc_aligned(
+                (size_t)PSP_FB_STRIDE * PSP_FB_HEIGHT * sizeof(uint16_t), 16);
+        if (g_capture_buf) {
+            sceGuStart(GU_DIRECT, g_capture_list);
+            sceGuCopyImage(GU_PSM_5650, 0, 0, 480, 272, PSP_FB_STRIDE,
+                           (void *)(uintptr_t)(0x04000000u + g_draw_off),
+                           0, 0, PSP_FB_STRIDE, g_capture_buf);
+            sceGuFinish();
+            sceGuSync(0, 0);
+            capture_to_rgb565(g_capture_buf, PSP_FB_STRIDE * 272);
+            pf_ppm_write((const uint8_t *)g_capture_buf, PSP_FB_STRIDE, 480,
+                         272, g_capture_path);
+        }
         g_capture_request = 0;
     }
     sceDisplayWaitVblankStart();

@@ -598,6 +598,9 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
     /* sceMpegQueryMemSize needs sceMpegInit first. */
     v->dec_block = video_block_alloc(VID_DEC_BYTES);
     if (!v->dec_block) {
+        pf_logf("video: no aligned decoder block, free %u KB, largest %u KB",
+                (unsigned)(sceKernelTotalFreeMemSize() / 1024),
+                (unsigned)(sceKernelMaxFreeMemSize() / 1024));
         pf_strlcpy(v->err, "out of memory for the decoder block",
                    sizeof(v->err));
         goto fail;
