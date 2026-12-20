@@ -303,6 +303,16 @@ static int detail_actions(const Page *p, const ItemDetail *d, int *acts)
     return n;
 }
 
+int page_detail_action_count(const App *a)
+{
+    int acts[DA_MAX];
+    const Page *p;
+    if (!a || !a->detail.item.id[0]) return 0;
+    p = a->depth > 0 && a->depth <= APP_PAGE_MAX
+            ? &a->pages[a->depth - 1] : NULL;
+    return detail_actions(p, &a->detail, acts);
+}
+
 void page_detail_default_tracks(App *a, Page *p, ItemDetail *d)
 {
     p->audio_index = detail_audio_index(d, a->cfg.audio_lang);

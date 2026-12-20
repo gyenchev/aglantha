@@ -30,6 +30,8 @@ void page_search_set_query(App *a, const char *text);
 void page_detail_enter(App *a);
 void page_detail_draw(App *a);
 void page_detail_input(App *a, PfKey key);
+/* Number of action tiles on the current detail page (0 when not loaded). */
+int  page_detail_action_count(const App *a);
 
 void page_player_enter(App *a);
 void page_player_draw(App *a);
