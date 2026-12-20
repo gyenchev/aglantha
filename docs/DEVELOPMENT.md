@@ -46,6 +46,9 @@ state state.txt     # dump App, connection, settings, decoder/memory/log state
 shot out.ppm
 tap cross           # press+release for one frame
 hold right 30       # hold for N frames (repeat logic in the app applies)
+chord l r           # hold two buttons together (L+R page refresh)
+suspend             # run the suspend hook (stop report before sleep)
+resume              # signal resume (progress report, retry current page)
 analog 60 0 20      # push the nub for N frames
 osk night           # answer the next OSK with "night" (AGLANTHA_OSK_TEXT)
 sleep 500           # milliseconds
@@ -72,7 +75,15 @@ Predicates are `key<op>value` with `=`, `!=`, `<`, `<=`, `>`, `>=` or `~`
 `memory.heap.current`, `memory.heap.peak`, `connection.host`,
 `connection.port`, `connection.user`, `connection.server`,
 `settings.tab`, `settings.focus`, `settings.logging`, `settings.bitrate` and
-`settings.video_buffer`.
+`settings.video_buffer`. Newer diagnostic/player keys include
+`player.osd_sel`/`player.osd_panel` (named), `player.sub_local`,
+`player.sub_index`, `player.sub_loaded`, `player.sub_loaded_index`,
+`player.sub_cues`, `player.seeking`/`player.seek_pending`,
+`player.buffer_start`/`player.buffer_end`, `cache.used`/`cache.cap`,
+`detail.resume_prompt`/`detail.position_ticks`, `volume.level`/`volume.boost`,
+`diag.follow`/`diag.scroll`/`diag.max_scroll`, `connection.device_id`,
+`home.section.N.label`/`count` and `settings.hidden.N`/`settings.hidden_count`
+(plus the matching `hidden_recent` keys).
 
 `osk` feeds the same OSK seam the headless tests use. An empty `osk` (no text)
 makes the next keyboard return an empty string, which is how the recent-search
@@ -119,14 +130,83 @@ saved position and for a season whose next-up episode is partly watched.
 ## Real Jellyfin integration suite
 
 `tools/real_jellyfin_integration.py` runs the host simulator against a real
-Jellyfin server. It builds `build/aglantha-sim`, uses a disposable data
-directory, enables logging, sets `AGLANTHA_HOST_VIDEO=1`, discovers server
+Jellyfin server. It builds `build/aglantha-sim`, uses disposable data
+directories, enables logging, sets `AGLANTHA_HOST_VIDEO=1`, discovers server
 identity, libraries and a playable item through the Jellyfin API, then drives
-the app from sign-in through Home → library → detail → real stream playback
-(playing, OSD pause/resume, stop) → Settings → Diagnostics → Quit. It asserts
-the expected App states, real item/playback session, decoder/large-block
-reservation and release, heap accounting, settings defaults, Diagnostics memory
-summary, screenshots and absence of allocation/playback error strings.
+the app through several scripted passes. All server expectations are computed
+dynamically from the Jellyfin API; no item names, ids or library counts are
+hardcoded. Playback changes the item's resume position on the server, as any
+real client does.
+
+The main pass covers Home → library → detail → real stream playback, including:
+
+- OSD controls: Triangle opens the deck, Up/Down switch between transport and
+  function rows, Left/Right move the focused control, and Up/Down do not change
+  console volume while the deck is open (`--mock-volume 20`). Cross on Fwd10
+  triggers a seek and the stream resumes frames.
+- Pause/resume, a repeated `tap r` seek to past the server's resume threshold,
+  repeated playback from the detail page with the Resume/Start-over popup,
+  and an immediate stop while the next playback is still preparing.
+- After every stop: decoder reserved/active are 0, all owned large blocks
+  (`large.decoder`, `large.video`, `large.feed`, `large.subtitle`,
+  `large.music`, `large.total`, `large.blocks`) are 0, `large.summary` is
+  `large 0 B`, and heap live allocations return to the browsing baseline within
+  tolerance.
+- Suspend/resume reports through the host hook (`report: suspend stop seq` and
+  `lifecycle: resumed`), playback continuing across resume, and held Down with
+  the OSD closed producing repeated `volume: pad` steps.
+- Server checks through the Jellyfin API after the run:
+  `UserData.PlaybackPositionTicks` matches the last reported stop position, the position
+  advanced past the seeked point, and `/Sessions` has no active playing item
+  for the integration device.
+- Expected Home section labels/counts, library `min(96, total)` item count,
+  Settings tabs/defaults, and Diagnostics follow/scroll behavior: starts at the
+  bottom, Up pauses follow and scrolls one line, a new log line (`Square` cache
+  clear) leaves paused scroll alone, reaching the bottom re-enables follow,
+  and newer log lines follow the bottom again. Screenshots are checked as
+  valid 480x272 PPMs.
+
+The suite then runs these additional scripted passes against the same server:
+
+- **Exit while playing**: reuses the main data directory, reaches playback,
+  captures state and sends `quit`. After the process exits it verifies the
+  server's saved position advanced to the exit stop report, the stop report was
+  logged before the worker stopped, and no active playing `/Sessions` entry
+  remains for that device.
+- **SD buffer / playback cache**: a seeded disposable settings file selects
+  SD buffering with a 128 MB cache. During playback it asserts the SD feeder
+  (`large.feed`, within `limit.feed`), decoder and video blocks within their
+  limits, cache usage/cap, log evidence that `playback.pak` opened, and a seek
+  exercised inside the cached range (`cache: seek to …`). Stop asserts every
+  large block (including feed) is freed, heap returns to baseline, and
+  `playback.pak` is removed.
+- **Local subtitles**: discovers a playable item with a text subtitle track
+  (SRT/ASS/WebVTT, skipping bitmap-only codecs). If none exists in the bounded
+  library scan it prints an explicit `SKIP` message and does not fail. When
+  found it seeds local rendering with that track's language, asserts the track
+  fetch, fetched bytes, parsed cue count and released `large.subtitle` block,
+  switches to another text track through the OSD while the stream runs (the
+  old deferred-fetch/HLS-buffer-borrow path), toggles subtitles off/on with
+  Square while playback stays alive, and checks clean stop/heap/large-block
+  cleanup and absence of unavailable-track/fetch errors.
+- **Stale-token re-auth and token reuse**: seeds a disposable `settings.txt`
+  with a deliberately stale token plus valid plaintext credentials (the app
+  migrates them to `settings.txt.secrets`). The first run must transparently
+  re-authenticate exactly once (`api: got 401, re-authenticating once`), load
+  Home with a token, and leave no plaintext secrets in settings or artifacts.
+  A second run on the same data directory must load Home directly with
+  `connection.token=1` and no 401/re-auth/sign-in log line.
+- **Navigation / refresh / stale prune**: seeds stale and valid hidden library
+  and recent ids, verifies the home load prunes stale ids while keeping valid
+  ones, checks per-library section labels/counts against server API data, and
+  uses the L+R chord to refresh Home, Library and Detail (checking request
+  counts and stable loaded/selection state). It also returns Home twice to
+  catch stale section-label state after repeated navigation.
+
+The full pass takes roughly 1–2 minutes on a LAN and prints all check counts,
+plus an explicit skip summary if the subtitle pass is unavailable. Do not
+commit credentials, connection files, generated logs, state dumps or
+screenshots; keep temporary test files under `/tmp/opencode/`.
 
 ```sh
 JELLYFIN_HOST=192.168.1.10 JELLYFIN_PORT=8096 \
@@ -159,11 +239,12 @@ every PR before requesting review; see `AGENTS.md`.
 `--data DIR` selects the data directory (a temporary one outside the repository
 is used by default and removed afterwards) and `--out DIR` selects where the
 script, state dumps, PPM screenshots, simulator output and `aglantha.log` are
-kept. Artifacts are preserved on failure, and the command exits `0` only when
-every check passes. The host simulator cannot decode video pixels, so the
-player screenshot is dark, but playback state, stream timestamps/frames and
-memory accounting are real. PPSSPP/real-hardware Media Engine playback still
-needs a manual console run (see `docs/HARDWARE-CHECKLIST.md`).
+kept. Additional passes write into subdirectories of `--out`. Artifacts are
+preserved on failure, and the command exits `0` only when every check passes.
+The host simulator cannot decode video pixels, so the player screenshot is
+dark, but playback state, stream timestamps/frames, cache/feed blocks and memory
+accounting are real. PPSSPP/real-hardware Media Engine playback still needs a
+manual console run (see `docs/HARDWARE-CHECKLIST.md`).
 
 ## Fake Jellyfin server
 
