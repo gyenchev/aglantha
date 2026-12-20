@@ -121,6 +121,7 @@ CHECK_FORMAT ?= 1
 
 DIST_ZIP := build/aglantha-psp.zip
 DIST_DIR := build/dist
+PSP_STATIC_BUDGET_KB ?= 9600
 
 .PHONY: all test test-asan sim psp psp-eboot dist clean icons \
         strict analyze format-check check
@@ -209,6 +210,7 @@ psp: psp-eboot dist
 
 psp-eboot:
 	$(MAKE) -C psp
+	$(PYTHON) tools/psp_mem_check.py psp/aglantha.elf $(PSP_STATIC_BUDGET_KB)
 
 dist: psp-eboot | build
 	rm -rf $(DIST_DIR)

@@ -124,6 +124,9 @@ make psp      # psp/EBOOT.PBP + build/aglantha-psp.zip
 
 Install by extracting `build/aglantha-psp.zip` inside
 `PSP/GAME/AGLANTHA/`; the zip is rooted there (`EBOOT.PBP` and `fonts/`).
+The PSP build also reports the ELF's static `.text`/`.rodata`/`.bss` footprint
+and fails if it exceeds `PSP_STATIC_BUDGET_KB` (default 9600 KiB) so new
+static assets cannot silently take partition memory from video playback.
 PPSSPP on macOS uses `~/.config/ppsspp/PSP` as the memory stick.
 
 ## Real PSP test through PSPLINK

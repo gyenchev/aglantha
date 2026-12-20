@@ -9,6 +9,12 @@
 
 #include "base/base.h"
 
+/* Reserves the decoder's aligned partition block before the playback window
+ * is allocated, so later layout/fragmentation cannot block video open.
+ * port_video_open consumes the reservation. */
+PfResult port_video_reserve_decoder(void);
+void     port_video_release_reserved(void);
+
 /* Opens a PfVideoStream (raw AVC samples streamed by the network worker) and
  * starts decoding.  The buffer must stay valid until port_video_close(). */
 PfResult port_video_open(const void *window, const void *audio, size_t len,
