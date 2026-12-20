@@ -223,10 +223,14 @@ PfResult app_init(App *a, const char *data_dir)
     port_set_suspend_hook(app_suspend_hook, a);
     {
         uint32_t freemem = 0, maxblock = 0;
-        port_memory_info(&freemem, NULL);
-        pf_logf("memory: free %u KB, largest %u KB, heap %llu KB",
+        char memsum[160];
+        port_memory_info(&freemem, &maxblock);
+        port_mem_summary(memsum, sizeof(memsum));
+        pf_logf("memory: free %u KB, largest %u KB, static %u KB, "
+                "heap %llu KB, %s",
                 (unsigned)(freemem / 1024), (unsigned)(maxblock / 1024),
-                pf_mem_stats().peak_bytes / 1024ull);
+                (unsigned)(port_mem_static_bytes() / 1024),
+                pf_mem_stats().peak_bytes / 1024ull, memsum);
     }
     a->home_state = LOAD_IDLE;
     a->list_state = LOAD_IDLE;
@@ -287,11 +291,15 @@ PfResult app_init(App *a, const char *data_dir)
 void app_shutdown(App *a)
 {
     uint32_t freemem = 0, maxblock = 0;
+    char memsum[160];
     if (!a) return;
-    port_memory_info(&freemem, NULL);
-    pf_logf("memory at exit: free %u KB, largest %u KB, heap peak %llu KB",
+    port_memory_info(&freemem, &maxblock);
+    port_mem_summary(memsum, sizeof(memsum));
+    pf_logf("memory at exit: free %u KB, largest %u KB, static %u KB, "
+            "heap peak %llu KB, %s",
             (unsigned)(freemem / 1024), (unsigned)(maxblock / 1024),
-            pf_mem_stats().peak_bytes / 1024ull);
+            (unsigned)(port_mem_static_bytes() / 1024),
+            pf_mem_stats().peak_bytes / 1024ull, memsum);
     pf_logf("exit: saving settings");
     pf_log_flush();
     app_save_settings(a);

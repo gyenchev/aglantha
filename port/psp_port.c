@@ -10,6 +10,7 @@
 #include "base/netprofile.h"
 
 #include <pspkernel.h>
+#include <pspmacros.h>
 #include <pspinit.h>
 #include <systemctrl.h>
 #include <pspdisplay.h>
@@ -2030,10 +2031,18 @@ int port_osk_poll(char *out, size_t cap)
 }
 
 /* -------------------------------------------------------------- diagnostics */
+extern unsigned char _end[];
+
 void port_memory_info(uint32_t *free_bytes, uint32_t *max_block)
 {
     if (free_bytes) *free_bytes = (uint32_t)sceKernelTotalFreeMemSize();
     if (max_block) *max_block = (uint32_t)sceKernelMaxFreeMemSize();
+}
+
+uint32_t port_mem_static_bytes(void)
+{
+    uintptr_t end = (uintptr_t)&_end;
+    return end > USER_BASE ? (uint32_t)(end - USER_BASE) : 0;
 }
 
 const char *port_platform_name(void) { return "PSP"; }

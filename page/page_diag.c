@@ -27,7 +27,7 @@ void page_diag_draw(App *a)
     int nlines = 0, i, y;
     int lh, log_lh;
     uint32_t freemem = 0, maxblock = 0;
-    char memfree[32], memmax[32];
+    char memfree[32], memmax[32], memstatic[32], memsum[200];
 
     if (!p) return;
     ui_header(t, "Diagnostics", port_platform_name());
@@ -36,6 +36,8 @@ void page_diag_draw(App *a)
     port_memory_info(&freemem, &maxblock);
     pf_format_size(memfree, sizeof(memfree), freemem);
     pf_format_size(memmax, sizeof(memmax), maxblock);
+    pf_format_size(memstatic, sizeof(memstatic), port_mem_static_bytes());
+    port_mem_summary(memsum, sizeof(memsum));
 
     if (a->cfg.ui_size >= 2) { lh = 12; log_lh = 12; }
     else if (a->cfg.ui_size == 1) { lh = 14; log_lh = 14; }
@@ -57,6 +59,8 @@ void page_diag_draw(App *a)
         text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
         snprintf(line, sizeof(line), "RAM free %s (largest %s) · heap peak %llu KB",
                  memfree, memmax, pf_mem_stats().peak_bytes / 1024ull);
+        text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
+        snprintf(line, sizeof(line), "Static %s · %s", memstatic, memsum);
         text_draw_max(UI_MARGIN, y, line, 1, t->text_dim, PORT_SCREEN_W - 20); y += lh;
         snprintf(line, sizeof(line), "Poster cache %s / %s · %d entries · %d hits · %d misses",
                  size1, size2, st.cache_entries, st.cache_hits, st.cache_misses);

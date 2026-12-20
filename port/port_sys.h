@@ -93,14 +93,37 @@ static inline const char *port_mem_kind_name(PortMemKind kind)
     switch (kind) {
     case PORT_MEM_VIDEO_WINDOW: return "video";
     case PORT_MEM_DECODER:      return "decoder";
-    case PORT_MEM_SD_FEED:      return "sd-feed";
+    case PORT_MEM_SD_FEED:      return "feed";
     case PORT_MEM_SUBTITLE:     return "subtitle";
     case PORT_MEM_MUSIC:        return "music";
     default:                    return "large";
     }
 }
 
+static inline size_t port_mem_kind_limit(PortMemKind kind)
+{
+    switch (kind) {
+    case PORT_MEM_VIDEO_WINDOW: return 4u * 1024u * 1024u;
+    case PORT_MEM_DECODER:      return 2u * 1024u * 1024u;
+    case PORT_MEM_SD_FEED:      return 1u * 1024u * 1024u;
+    case PORT_MEM_SUBTITLE:     return 256u * 1024u;
+    case PORT_MEM_MUSIC:        return 6u * 1024u * 1024u;
+    default:                    return 0;
+    }
+}
+
+typedef struct PortMemUse {
+    PortMemKind kind;
+    uint32_t    bytes;
+} PortMemUse;
+
 void *port_mem_alloc_large(PortMemKind kind, size_t bytes);
 void  port_mem_free_large(void *ptr);
+/* Fills the active large-block list (count may exceed cap). */
+int   port_mem_blocks(PortMemUse *out, int cap);
+/* One-line summary such as "large 4.5 MB: decoder 2.0 MB · video 2.5 MB". */
+int   port_mem_summary(char *buf, size_t cap);
+/* Bytes occupied by the static ELF image. */
+uint32_t port_mem_static_bytes(void);
 
 #endif
