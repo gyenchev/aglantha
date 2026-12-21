@@ -300,6 +300,20 @@ static int settings_font_index(const App *a)
     return 0;
 }
 
+int page_settings_font_choice_count(void)
+{
+    settings_scan_fonts();
+    return g_font_files_count + 1;
+}
+
+const char *page_settings_font_choice(int index)
+{
+    if (index <= 0) return "";
+    settings_scan_fonts();
+    if (index > g_font_files_count) return "";
+    return g_font_files[index - 1];
+}
+
 /* Enumerated rows are drawn as a slider and adjusted with left/right. */
 static int settings_slider(const App *a, int row, int *steps, int *index)
 {

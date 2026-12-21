@@ -10,6 +10,7 @@
 #include "page/page.h"
 #include "port/host_api.h"
 #include "port/port.h"
+#include "view/font.h"
 #include "view/text.h"
 
 #include <ctype.h>
@@ -24,6 +25,7 @@ static const char *g_mock_player;
 typedef struct Cmd {
     char op[16];
     char key[16];
+    char key2[16];
     char path[256];
     char text[128];
     char pred[160];
@@ -71,6 +73,10 @@ static int load_script(const char *path)
             if (sscanf(p, "%*s %15s", c->key) != 1) continue;
         } else if (!strcmp(c->op, "hold")) {
             if (sscanf(p, "%*s %15s %d", c->key, &c->n) != 2) c->n = 1;
+        } else if (!strcmp(c->op, "chord")) {
+            if (sscanf(p, "%*s %15s %15s", c->key, c->key2) != 2) continue;
+        } else if (!strcmp(c->op, "suspend") || !strcmp(c->op, "resume")) {
+            /* handled in the runner */
         } else if (!strcmp(c->op, "shot")) {
             if (sscanf(p, "%*s %255s", c->path) != 1) continue;
         } else if (!strcmp(c->op, "state")) {
@@ -126,6 +132,32 @@ static const char *video_name(int s)
     case 2: return "playing";
     case 3: return "finished";
     case 4: return "failed";
+    default: return "unknown";
+    }
+}
+
+static const char *osd_sel_name(int s)
+{
+    switch (s) {
+    case PF_OSD_REW30: return "rew30";
+    case PF_OSD_REW10: return "rew10";
+    case PF_OSD_PLAY: return "play";
+    case PF_OSD_FWD10: return "fwd10";
+    case PF_OSD_FWD30: return "fwd30";
+    case PF_OSD_SUBS: return "subs";
+    case PF_OSD_VIDEO: return "video";
+    default: return "unknown";
+    }
+}
+
+static const char *osd_panel_name(int p)
+{
+    switch (p) {
+    case PF_OSD_PANEL_NONE: return "none";
+    case PF_OSD_PANEL_SUBS: return "subs";
+    case PF_OSD_PANEL_VIDEO: return "video";
+    case PF_OSD_PANEL_INFO: return "info";
+    case PF_OSD_PANEL_CHAPTERS: return "chapters";
     default: return "unknown";
     }
 }
@@ -225,7 +257,35 @@ static int state_value(App *a, const char *key, char *out, size_t cap)
     if (!strcmp(key, "player.start_ticks")) S("%lld", a->playback.start_ticks);
     if (!strcmp(key, "player.paused")) S("%d", a->video_paused);
     if (!strcmp(key, "player.osd")) S("%d", a->video_osd);
+    if (!strcmp(key, "player.osd_sel")) S("%s", osd_sel_name(a->video_osd_sel));
+    if (!strcmp(key, "player.osd_panel"))
+        S("%s", osd_panel_name(a->video_osd_panel));
+    if (!strcmp(key, "player.sub_local")) S("%d", a->sub_local_active);
+    if (!strcmp(key, "player.sub_index")) S("%d", app_player_active_sub(a));
+    if (!strcmp(key, "player.sub_loaded")) S("%d", a->subtitle_loaded);
+    if (!strcmp(key, "player.sub_loaded_index")) S("%d", a->subtitle_index);
+    if (!strcmp(key, "player.sub_cues")) S("%d", a->subtitle.count);
+    if (!strcmp(key, "player.sub_pending")) S("%d", a->subtitle_pending);
     if (!strcmp(key, "player.seeking")) S("%d", a->video_seeking);
+    if (!strcmp(key, "player.seek_pending")) S("%d", a->video_seek_pending);
+    if (!strcmp(key, "player.buffer_valid")) S("%d", a->buffer_valid);
+    if (!strcmp(key, "player.buffer_start")) S("%lld", a->buffer_start_ticks);
+    if (!strcmp(key, "player.buffer_end")) S("%lld", a->buffer_end_ticks);
+    if (!strcmp(key, "cache.used")) S("%u", a->cache_used_bytes);
+    if (!strcmp(key, "cache.cap")) S("%u", a->cache_cap_bytes);
+    if (!strcmp(key, "detail.resume_prompt"))
+        S("%d", p && p->id == PAGE_DETAIL ? p->resume_prompt : 0);
+    if (!strcmp(key, "detail.resume_focus"))
+        S("%d", p && p->id == PAGE_DETAIL ? p->resume_focus : 0);
+    if (!strcmp(key, "detail.position_ticks"))
+        S("%lld", d->item.position_ticks);
+    if (!strcmp(key, "volume.level")) S("%d", port_volume_get());
+    if (!strcmp(key, "volume.boost")) S("%d", a->cfg.audio_boost_db);
+    if (!strcmp(key, "volume.muted")) S("%d", a->vol_muted);
+    if (!strcmp(key, "volume.ratchet")) S("%d", a->vol_ratchet.ok);
+    if (!strcmp(key, "diag.follow")) S("%d", a->diag_follow);
+    if (!strcmp(key, "diag.scroll")) S("%d", a->diag_scroll);
+    if (!strcmp(key, "diag.max_scroll")) S("%d", a->diag_max_scroll);
     if (!strcmp(key, "player.buffered_ms")) S("%d", a->video_ms);
     if (!strcmp(key, "player.buffer_target")) S("%d", a->video_target);
     if (!strcmp(key, "player.report_active")) S("%d", a->report_active);
@@ -291,8 +351,60 @@ static int state_value(App *a, const char *key, char *out, size_t cap)
     if (!strcmp(key, "connection.server")) S("%s", a->cfg.conn.server_name);
     if (!strcmp(key, "connection.version")) S("%s", a->cfg.server_version);
     if (!strcmp(key, "connection.device")) S("%s", a->cfg.conn.device_name);
+    if (!strcmp(key, "connection.device_id")) S("%s", a->cfg.device_id);
     if (!strcmp(key, "connection.token")) S("%d", a->cfg.token[0] != 0);
+    if (!strcmp(key, "settings.hidden_count")) {
+        int i, n = 0;
+        for (i = 0; i < PF_LIBRARY_LIST_MAX; i++)
+            if (a->cfg.hidden_libraries[i][0]) n++;
+        S("%d", n);
+    }
+    if (!strcmp(key, "settings.hidden_recent_count")) {
+        int i, n = 0;
+        for (i = 0; i < PF_LIBRARY_LIST_MAX; i++)
+            if (a->cfg.hidden_recent_libraries[i][0]) n++;
+        S("%d", n);
+    }
+    if (!strncmp(key, "settings.hidden.", 16) ||
+        !strncmp(key, "settings.hidden_recent.", 23)) {
+        int idx = -1;
+        if (!strncmp(key, "settings.hidden.", 16)) {
+            if (sscanf(key + 16, "%d", &idx) == 1 && idx >= 0 &&
+                idx < PF_LIBRARY_LIST_MAX)
+                S("%s", a->cfg.hidden_libraries[idx]);
+        } else if (sscanf(key + 23, "%d", &idx) == 1 && idx >= 0 &&
+                   idx < PF_LIBRARY_LIST_MAX) {
+            S("%s", a->cfg.hidden_recent_libraries[idx]);
+        }
+    }
+    if (!strncmp(key, "home.section.", 13)) {
+        int idx = -1;
+        char kind[16];
+        if (sscanf(key + 13, "%d.%15s", &idx, kind) == 2) {
+            const Item *items = NULL;
+            const char *label = NULL;
+            int count = page_home_section_items(a, idx, &items, &label);
+            if (!strcmp(kind, "label")) S("%s", count > 0 && label ? label : "");
+            if (!strcmp(kind, "count")) S("%d", count);
+        }
+    }
     if (!strcmp(key, "settings.logging")) S("%d", a->cfg.logging);
+    if (!strcmp(key, "settings.ui_font")) S("%s", a->cfg.ui_font);
+    if (!strcmp(key, "font.selected")) S("%s", font_selected());
+    if (!strcmp(key, "font.default")) S("%s", font_default_name());
+    if (!strcmp(key, "font.ascii")) S("%d", font_has_glyph('A'));
+    if (!strcmp(key, "font.cyrillic")) S("%d", font_has_glyph(0x0416));
+    if (!strcmp(key, "font.choices"))
+        S("%d", page_settings_font_choice_count());
+    if (!strncmp(key, "font.choice.", 12)) {
+        int idx = -1;
+        const char *choice;
+        if (sscanf(key + 12, "%d", &idx) == 1 && idx >= 0 &&
+            idx < page_settings_font_choice_count()) {
+            choice = page_settings_font_choice(idx);
+            S("%s", choice ? choice : "");
+        }
+    }
     if (!strcmp(key, "settings.bitrate")) S("%d", a->cfg.bitrate_kbps);
     if (!strcmp(key, "settings.video_buffer"))
         S("%s", a->cfg.video_buffer == PF_BUFFER_SD ? "sd" : "ram");
@@ -472,7 +584,15 @@ static int write_state_file(App *a, const char *path)
         "player.media_source", "player.width", "player.height",
         "player.direct", "player.video_codec", "player.audio_codec",
         "player.frames", "player.position_ms", "player.position_ticks",
-        "player.start_ticks", "player.paused", "player.osd", "player.seeking",
+        "player.start_ticks", "player.paused", "player.osd", "player.osd_sel",
+        "player.osd_panel", "player.sub_local", "player.sub_index",
+        "player.sub_loaded", "player.sub_loaded_index", "player.sub_cues",
+        "player.sub_pending", "player.seeking", "player.seek_pending",
+        "player.buffer_valid", "player.buffer_start", "player.buffer_end",
+        "cache.used", "cache.cap", "detail.resume_prompt",
+        "detail.resume_focus", "detail.position_ticks", "volume.level",
+        "volume.boost", "volume.muted", "volume.ratchet", "diag.follow",
+        "diag.scroll", "diag.max_scroll",
         "player.buffered_ms", "player.buffer_target", "player.report_active",
         "player.report_started", "player.report_item", "player.error",
         "decoder.reserved", "decoder.active",
@@ -485,8 +605,12 @@ static int write_state_file(App *a, const char *path)
         "decode.calls", "audio.calls", "net", "net.down", "net.waiting",
         "connection.host", "connection.port", "connection.user",
         "connection.server", "connection.version", "connection.device",
-        "connection.token", "settings.logging", "settings.bitrate",
-        "settings.video_buffer", "settings.video_cache", "settings.sub_render",
+        "connection.device_id", "connection.token",
+        "settings.hidden_count", "settings.hidden_recent_count",
+        "settings.logging", "settings.ui_font", "font.selected",
+        "font.default", "font.ascii", "font.cyrillic", "font.choices",
+        "settings.bitrate", "settings.video_buffer", "settings.video_cache",
+        "settings.sub_render",
         "settings.autoplay", "settings.theme", "settings.ui_size",
         "settings.cpu", "settings.debug_overlay", "settings.tab",
         "settings.tab_focus", "settings.focus", "log.enabled", "log.dropped"
@@ -499,6 +623,25 @@ static int write_state_file(App *a, const char *path)
     for (i = 0; i < (int)PF_ARRAY_LEN(keys); i++) {
         if (!state_value(a, keys[i], buf, sizeof(buf))) continue;
         fprintf(f, "%s=%s\n", keys[i], buf);
+    }
+    for (i = 0; i < 12; i++) {
+        const Item *items = NULL;
+        const char *label = NULL;
+        int count = page_home_section_items(a, i, &items, &label);
+        if (count <= 0) break;
+        fprintf(f, "home.section.%d.label=%s\n", i, label ? label : "");
+        fprintf(f, "home.section.%d.count=%d\n", i, count);
+    }
+    for (i = 0; i < PF_LIBRARY_LIST_MAX; i++) {
+        fprintf(f, "settings.hidden.%d=%s\n", i, a->cfg.hidden_libraries[i]);
+        fprintf(f, "settings.hidden_recent.%d=%s\n", i,
+                a->cfg.hidden_recent_libraries[i]);
+    }
+    {
+        int fc = page_settings_font_choice_count();
+        for (i = 0; i < fc; i++)
+            fprintf(f, "font.choice.%d=%s\n", i,
+                    page_settings_font_choice(i));
     }
     n = port_mem_blocks(uses, PORT_MEM_KIND_COUNT);
     for (i = 0; i < n && i < PORT_MEM_KIND_COUNT; i++)
@@ -666,6 +809,22 @@ static int run_script(const char *fallback_shot, int fallback_frames)
             pump_frames(c->n);
             host_input_set_held(0);
             pump_frames(1);
+        } else if (!strcmp(c->op, "chord")) {
+            PfKey k1 = key_from_name(c->key);
+            PfKey k2 = key_from_name(c->key2);
+            uint32_t mask = 0;
+            if (k1 != PFK_COUNT) mask |= PFK_BIT(k1);
+            if (k2 != PFK_COUNT) mask |= PFK_BIT(k2);
+            host_input_set_held(mask);
+            pump_frames(2);
+            host_input_set_held(0);
+            pump_frames(1);
+        } else if (!strcmp(c->op, "suspend")) {
+            host_suspend_before();
+            pump_frames(1);
+        } else if (!strcmp(c->op, "resume")) {
+            host_suspend_simulate();
+            pump_frames(3);
         } else if (!strcmp(c->op, "analog")) {
             host_input_analog(c->mx, c->my);
             pump_frames(c->n);
