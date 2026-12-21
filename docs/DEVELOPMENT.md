@@ -506,7 +506,9 @@ revoke or delete the device in Jellyfin's dashboard when done.
 
 It can also be started on demand with `gh workflow run release.yml`; the manual
 `bump` input defaults to `patch` and can be set to `minor` or `major`. A manual
-dispatch with `dry_run=true` builds and tests without tagging or publishing.
+dispatch with `dry_run=true` builds and tests without tagging or publishing;
+`allow_empty=true` releases even when `main` has no new commits since the last
+release tag (default off).
 
 - checks out `main` inside the pinned `pspdev/pspdev` image on a GitHub-hosted
   runner, then resets to the current `origin/main` so a queued run releases the

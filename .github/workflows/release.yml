@@ -19,6 +19,10 @@ on:
         description: Build only, do not tag or publish
         type: boolean
         default: false
+      allow_empty:
+        description: Release even with no changes since the last tag
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -53,6 +57,7 @@ jobs:
         env:
           BUMP: ${{ inputs.bump }}
           EVENT: ${{ github.event_name }}
+          ALLOW_EMPTY: ${{ inputs.allow_empty }}
         run: |
           set -eu
           # A queued run must release whatever main is now, not its event commit.
@@ -118,7 +123,7 @@ jobs:
           echo "new=$new" >> "$GITHUB_OUTPUT"
           echo "since=$since" >> "$GITHUB_OUTPUT"
 
-          if [ "$count" -eq 0 ]; then
+          if [ "$count" -eq 0 ] && [ "${ALLOW_EMPTY:-false}" != "true" ]; then
             echo "nothing to release"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
