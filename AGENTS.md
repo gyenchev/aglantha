@@ -125,6 +125,7 @@ gh workflow run release.yml                       # patch, the default
 gh workflow run release.yml -f bump=minor         # force a minor bump
 gh workflow run release.yml -f bump=major         # force a major bump
 gh workflow run release.yml -f dry_run=true       # build/test only
+gh workflow run release.yml -f allow_empty=true   # release even with no new commits
 ```
 
 A patch run exits when `main`'s tip already carries the latest release tag. A
