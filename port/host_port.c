@@ -1115,7 +1115,11 @@ PfResult port_jpeg_decode(const uint8_t *data, size_t len,
 #endif
 
 /* ------------------------------------------------------------------- video */
-void *port_mem_alloc_large(size_t bytes) { return malloc(bytes); }
+void *port_mem_alloc_large(PortMemKind kind, size_t bytes)
+{
+    (void)kind;
+    return malloc(bytes);
+}
 void port_mem_free_large(void *ptr) { free(ptr); }
 
 static volatile int g_video_reserved;

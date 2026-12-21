@@ -41,7 +41,8 @@ int nw_stream_reserve_feed(NetWorker *w)
         ok = 1;
         goto done;
     }
-    w->fseg = (uint8_t *)port_mem_alloc_large(NW_SEG_CAP);
+    w->fseg = (uint8_t *)port_mem_alloc_large(PORT_MEM_SD_FEED,
+                                               NW_SEG_CAP);
     if (!w->fseg) {
         uint32_t freemem = 0, maxblock = 0;
         port_memory_info(&freemem, &maxblock);
@@ -344,7 +345,8 @@ void nw_job_stream(NetWorker *w, NetJob *j)
             cap = NW_VIDEO_CAP_MIN;
         else if (freemem < 20u * 1024u * 1024u)
             cap = NW_VIDEO_CAP_MID;
-        w->psmf = (uint8_t *)port_mem_alloc_large(cap);
+        w->psmf = (uint8_t *)port_mem_alloc_large(PORT_MEM_VIDEO_WINDOW,
+                                                   cap);
         w->psmf_cap = (uint32_t)cap;
         pf_logf("stream: video buffer %u KB (free %u KB)",
                 (unsigned)(cap / 1024), (unsigned)(freemem / 1024));

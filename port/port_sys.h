@@ -75,10 +75,32 @@ void        port_nickname(char *buf, size_t cap);
 int         port_hw_id(uint8_t *out, size_t cap);
 
 /* --------------------------------------------------------- large buffers */
-/* User-partition blocks for buffers too large for the C heap (the video
- * decode window, the SD feeder scratch buffer).  Allocate a few at a time;
- * free each with the pointer returned by port_mem_alloc_large(). */
-void *port_mem_alloc_large(size_t bytes);
+/* User-partition blocks too large for the fixed 6 MB C heap (the decoder
+ * block, playback window, SD feeder, subtitle fetch and music file).  Each
+ * allocation names its owner so the PSP manager can enforce per-owner limits
+ * and report what is live; free with the pointer returned by the allocator. */
+typedef enum {
+    PORT_MEM_VIDEO_WINDOW = 0,
+    PORT_MEM_DECODER,
+    PORT_MEM_SD_FEED,
+    PORT_MEM_SUBTITLE,
+    PORT_MEM_MUSIC,
+    PORT_MEM_KIND_COUNT
+} PortMemKind;
+
+static inline const char *port_mem_kind_name(PortMemKind kind)
+{
+    switch (kind) {
+    case PORT_MEM_VIDEO_WINDOW: return "video";
+    case PORT_MEM_DECODER:      return "decoder";
+    case PORT_MEM_SD_FEED:      return "sd-feed";
+    case PORT_MEM_SUBTITLE:     return "subtitle";
+    case PORT_MEM_MUSIC:        return "music";
+    default:                    return "large";
+    }
+}
+
+void *port_mem_alloc_large(PortMemKind kind, size_t bytes);
 void  port_mem_free_large(void *ptr);
 
 #endif

@@ -57,4 +57,4 @@ THIRD_PARTY_SRC := \
 TEST_ONLY_SRC := jelly/psmf.c
 
 PLATFORM_SRC_HOST := port/host_port.c
-PLATFORM_SRC_PSP  := port/psp_port.c port/psp_media.c port/psp_volume.c
+PLATFORM_SRC_PSP  := port/psp_port.c port/psp_media.c port/psp_mem.c port/psp_volume.c

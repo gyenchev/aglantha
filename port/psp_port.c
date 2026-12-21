@@ -3,6 +3,7 @@
  * kernel threads, sceJpeg, sceUtility dialogs and power management. */
 #include "port/port.h"
 #include "port/psp_internal.h"
+#include "port/psp_mem.h"
 #include "base/mem.h"
 #include "base/log.h"
 #include "base/ppm.h"
@@ -2071,66 +2072,12 @@ int port_hw_id(uint8_t *out, size_t cap)
 }
 
 /* --------------------------------------------------------- large buffers */
-/* The decoder window, the SD feeder buffer and the music file buffer can be
- * live at the same time, so keep a small table instead of a single block. */
-#define PORT_LARGE_SLOTS 4
-static SceUID g_large_uid[PORT_LARGE_SLOTS] = { -1, -1, -1, -1 };
-static void *g_large_ptr[PORT_LARGE_SLOTS];
-
-static volatile int g_large_lock;
-
-static void large_lock(void)
+void *port_mem_alloc_large(PortMemKind kind, size_t bytes)
 {
-    while (__sync_lock_test_and_set(&g_large_lock, 1))
-        port_sleep_ms(1);
-}
-
-static void large_unlock(void)
-{
-    __sync_lock_release(&g_large_lock);
-}
-
-void *port_mem_alloc_large(size_t bytes)
-{
-    int i;
-    void *p;
-    large_lock();
-    for (i = 0; i < PORT_LARGE_SLOTS; i++) {
-        if (g_large_uid[i] >= 0) continue;
-        g_large_uid[i] = sceKernelAllocPartitionMemory(
-            PSP_MEMORY_PARTITION_USER, "aglantha-large", PSP_SMEM_Low,
-            (SceSize)bytes, NULL);
-        if (g_large_uid[i] < 0) {
-            g_large_uid[i] = -1;
-            large_unlock();
-            return NULL;
-        }
-        p = sceKernelGetBlockHeadAddr(g_large_uid[i]);
-        if (!p) {
-            sceKernelFreePartitionMemory(g_large_uid[i]);
-            g_large_uid[i] = -1;
-            large_unlock();
-            return NULL;
-        }
-        g_large_ptr[i] = p;
-        large_unlock();
-        return p;
-    }
-    large_unlock();
-    return NULL;
+    return psp_mem_alloc(kind, bytes);
 }
 
 void port_mem_free_large(void *ptr)
 {
-    int i;
-    if (!ptr) return;
-    large_lock();
-    for (i = 0; i < PORT_LARGE_SLOTS; i++) {
-        if (g_large_ptr[i] != ptr) continue;
-        sceKernelFreePartitionMemory(g_large_uid[i]);
-        g_large_uid[i] = -1;
-        g_large_ptr[i] = NULL;
-        break;
-    }
-    large_unlock();
+    psp_mem_free(ptr);
 }
