@@ -538,6 +538,7 @@ void nw_video_release(NetWorker *w)
     nw_unlock(w);
     port_mem_free_large(psmf);
     pf_mem_free(abuf);
+    port_video_release_reserved();
 }
 
 int nw_take_image(NetWorker *w, NwImageEvent *out)

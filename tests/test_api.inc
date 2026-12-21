@@ -6,7 +6,7 @@
 #include "jelly/api.h"
 #include "base/log.h"
 #include "base/json.h"
-#include "io/http.h"
+#include "port/host_api.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -970,12 +970,30 @@ static void test_worker(void)
         CHECK_INT(ve.req, sreq);
         CHECK_INT(ve.ok, 0);
         CHECK(!w->stream_busy);
+        CHECK_INT(host_video_reserved(), 0);
         CHECK(w->text == NULL);
         CHECK(w->plist == NULL);
         CHECK(w->seg == NULL);
         CHECK(w->psmf == NULL);
         CHECK(w->abuf == NULL);
         CHECK(w->fseg == NULL);
+    }
+
+    /* Reserving the decoder is idempotent and released by close/release. */
+    {
+        CHECK_INT(port_video_reserve_decoder(), PF_OK);
+        CHECK_INT(host_video_reserved(), 1);
+        CHECK_INT(port_video_reserve_decoder(), PF_OK);
+        CHECK_INT(host_video_reserved(), 1);
+        CHECK_INT(port_video_open(NULL, NULL, 0, 0), PF_E_UNSUPPORTED);
+        CHECK_INT(host_video_reserved(), 0);
+        CHECK_INT(port_video_reserve_decoder(), PF_OK);
+        CHECK_INT(host_video_reserved(), 1);
+        port_video_release_reserved();
+        CHECK_INT(host_video_reserved(), 0);
+        CHECK_INT(port_video_reserve_decoder(), PF_OK);
+        port_video_close();
+        CHECK_INT(host_video_reserved(), 0);
     }
 
     /* Releasing the decoder rings also frees them when the stream lane is
@@ -989,9 +1007,12 @@ static void test_worker(void)
         memset(w->psmf, 0, NW_VIDEO_CAP_MIN);
         memset(w->abuf, 0, NW_AUDIO_CAP);
         w->video_held = 1;
+        CHECK_INT(port_video_reserve_decoder(), PF_OK);
+        CHECK_INT(host_video_reserved(), 1);
         nw_video_release(w);
         CHECK(w->psmf == NULL);
         CHECK(w->abuf == NULL);
+        CHECK_INT(host_video_reserved(), 0);
     }
 
     /* Settings edits from the UI must not alter ApiCtx during an active job. */

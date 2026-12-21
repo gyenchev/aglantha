@@ -93,6 +93,16 @@ static uint8_t *g_hold_frame;
 static int g_hold_w, g_hold_h, g_hold_valid;
 static SceUID g_dec_uid = -1;
 static void *g_dec_base;
+static int g_dec_reserved;
+static volatile int g_dec_lock;
+
+static void dec_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_dec_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void dec_unlock(void) { __sync_lock_release(&g_dec_lock); }
 
 /* A 4 MB block at a 4 MB boundary: sceMpegCreate takes it as the ME "ddrtop".
  * Try low memory first (usually aligned).  The old fallback reserved bytes +
@@ -189,7 +199,7 @@ static void *video_block_alloc(size_t bytes)
         return NULL;
     }
     g_dec_uid = uid;
-    g_dec_base = base;
+    g_dec_base = p;
     return p;
 }
 
@@ -200,6 +210,40 @@ static void video_block_free(void)
         g_dec_uid = -1;
         g_dec_base = NULL;
     }
+    g_dec_reserved = 0;
+}
+
+PfResult port_video_reserve_decoder(void)
+{
+    uint32_t freemem = 0, maxblock = 0;
+    void *base;
+    dec_lock();
+    if (g_dec_uid >= 0) {
+        dec_unlock();
+        return PF_OK;
+    }
+    if (!video_block_alloc(VID_DEC_BYTES)) {
+        port_memory_info(&freemem, &maxblock);
+        dec_unlock();
+        pf_logf("video: no aligned decoder block, free %u KB, largest %u KB",
+                (unsigned)(freemem / 1024u), (unsigned)(maxblock / 1024u));
+        return PF_E_MEM;
+    }
+    g_dec_reserved = 1;
+    base = g_dec_base;
+    port_memory_info(&freemem, &maxblock);
+    dec_unlock();
+    pf_logf("video: decoder block %u KB reserved at %p, free %u KB, "
+            "largest %u KB", (unsigned)(VID_DEC_BYTES / 1024u), base,
+            (unsigned)(freemem / 1024u), (unsigned)(maxblock / 1024u));
+    return PF_OK;
+}
+
+void port_video_release_reserved(void)
+{
+    dec_lock();
+    if (g_dec_reserved) video_block_free();
+    dec_unlock();
 }
 
 #define VID_SAMPLE_CAP (256u * 1024u)
@@ -555,6 +599,8 @@ static void video_thread(void *arg)
     }
 }
 
+static void video_close_active(void);
+
 PfResult port_video_open(const void *window, const void *audio, size_t len,
                          int seek_ms)
 {
@@ -563,21 +609,27 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
     SceMpegAvcMode mode;
     int mpeg_size;
 
-    port_video_close();
+    video_close_active();
     if (g_video_wedged) {
+        port_video_release_reserved();
         pf_logf("video: previous decoder wedged the Media Engine; reboot the PSP");
         return PF_E_UNSUPPORTED;
     }
     if (!stream || len < sizeof(*stream) || stream->magic != PF_VSTREAM_MAGIC ||
         stream->sps_len <= 0 || stream->pps_len <= 0 ||
-        stream->data_off > len)
+        stream->data_off > len) {
+        port_video_release_reserved();
         return PF_E_ARG;
+    }
 
     port_jpeg_shutdown();
     port_av_ensure();
 
     v = (VideoCtx *)pf_mem_calloc(1, sizeof(*v));
-    if (!v) return PF_E_MEM;
+    if (!v) {
+        port_video_release_reserved();
+        return PF_E_MEM;
+    }
     v->stream = stream;
     v->video_seek_ms = seek_ms > 0 ? seek_ms : 0;
     v->audio_seek_ms = seek_ms > 0 ? seek_ms : 0;
@@ -596,7 +648,14 @@ PfResult port_video_open(const void *window, const void *audio, size_t len,
     v->src_h = stream->height > 0 ? stream->height : 272;
 
     /* sceMpegQueryMemSize needs sceMpegInit first. */
-    v->dec_block = video_block_alloc(VID_DEC_BYTES);
+    dec_lock();
+    if (g_dec_reserved && g_dec_uid >= 0) {
+        v->dec_block = g_dec_base;
+        g_dec_reserved = 0;
+    } else {
+        v->dec_block = video_block_alloc(VID_DEC_BYTES);
+    }
+    dec_unlock();
     if (!v->dec_block) {
         pf_logf("video: no aligned decoder block, free %u KB, largest %u KB",
                 (unsigned)(sceKernelTotalFreeMemSize() / 1024),
@@ -673,7 +732,9 @@ fail:
     if (v->mpeg) sceMpegDelete(&v->mpeg);
     sceMpegFinish();
     free(v->work);
+    dec_lock();
     video_block_free();
+    dec_unlock();
     pf_mem_free(v);
     return PF_E_UNSUPPORTED;
 }
@@ -735,7 +796,7 @@ int port_video_finished(void) { return g_video ? g_video->finished : 0; }
 int port_video_failed(void) { return g_video ? g_video->failed : 0; }
 const char *port_video_error(void) { return g_video ? g_video->err : ""; }
 
-void port_video_close(void)
+static void video_close_active(void)
 {
     VideoCtx *v = g_video;
     if (!v) return;
@@ -767,8 +828,16 @@ void port_video_close(void)
     sceMpegFinish();
     audio_close(v);
     free(v->work);
+    dec_lock();
     video_block_free();
+    dec_unlock();
     pf_mem_free(v);
+}
+
+void port_video_close(void)
+{
+    video_close_active();
+    port_video_release_reserved();
 }
 
 /* ------------------------------------------------------- audio-only player */

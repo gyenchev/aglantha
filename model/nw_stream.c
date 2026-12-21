@@ -330,6 +330,12 @@ void nw_job_stream(NetWorker *w, NetJob *j)
         w->abuf_cap = NW_AUDIO_CAP;
     }
     if (!w->seg) w->seg = (uint8_t *)pf_mem_alloc(NW_SEG_CAP);
+    /* Claim the aligned decoder block before the 2560 KB playback window so
+     * partition layout and alignment can never make video open fail later. */
+    if (port_video_reserve_decoder() != PF_OK) {
+        nw_stream_fail(w, j->req, "out of memory for the decoder block");
+        goto cleanup;
+    }
     if (!w->psmf) {
         uint32_t freemem = 0, maxblock = 0;
         size_t cap = NW_VIDEO_CAP_MAX;
@@ -864,5 +870,6 @@ void nw_job_stream(NetWorker *w, NetJob *j)
             (unsigned)pf_vstream_buffered_ms(stream));
 
 cleanup:
+    if (!started) port_video_release_reserved();
     stream_cleanup(w);
 }

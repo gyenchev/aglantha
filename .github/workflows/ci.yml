@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install packages
-        run: apk add --no-cache make zip
+        run: apk add --no-cache make zip python3
       - name: Build EBOOT and zip
         run: |
           export PATH="/usr/local/pspdev/bin:$PATH"

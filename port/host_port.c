@@ -1118,10 +1118,20 @@ PfResult port_jpeg_decode(const uint8_t *data, size_t len,
 void *port_mem_alloc_large(size_t bytes) { return malloc(bytes); }
 void port_mem_free_large(void *ptr) { free(ptr); }
 
+static volatile int g_video_reserved;
+int host_video_reserved(void) { return g_video_reserved; }
+PfResult port_video_reserve_decoder(void)
+{
+    g_video_reserved = 1;
+    return PF_OK;
+}
+void port_video_release_reserved(void) { g_video_reserved = 0; }
+
 PfResult port_video_open(const void *window, const void *audio, size_t len,
                          int seek_ms)
 {
     (void)window; (void)audio; (void)len; (void)seek_ms;
+    g_video_reserved = 0;
     return PF_E_UNSUPPORTED;
 }
 const void *port_video_frame(int *src_w, int *src_h)
@@ -1139,7 +1149,7 @@ int port_video_frames(void) { return 0; }
 int port_video_finished(void) { return 0; }
 int port_video_failed(void) { return 0; }
 const char *port_video_error(void) { return ""; }
-void port_video_close(void) {}
+void port_video_close(void) { g_video_reserved = 0; }
 
 /* ----------------------------------------------------------- deferred ports */
 static unsigned g_audio_calls, g_decode_calls;

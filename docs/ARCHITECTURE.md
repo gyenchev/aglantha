@@ -344,7 +344,11 @@ window into that store.
 ## Memory
 
 The PSP build caps the user heap at 6 MB (`PSP_HEAP_SIZE_KB(6144)`) and sizes the
-decode window from whatever is free. Measured on a PSP-3000 (6.61, ARK-5):
+decode window from whatever is free. The 2 MB Media Engine decoder block is
+reserved from the user partition before the playback window is allocated, so a
+fragmented or tightly aligned later layout cannot block video open. `make psp`
+fails when the ELF's static footprint exceeds `PSP_STATIC_BUDGET_KB` (9600 KiB).
+Measured on a PSP-3000 (6.61, ARK-5):
 
 | Point | Value |
 |---|---|
