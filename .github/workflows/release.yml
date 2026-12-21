@@ -68,7 +68,8 @@ jobs:
           # The version comes from the tags, not from a file in main: nothing is
           # committed for a release.  Falls back to the checked-in default
           # before the first tag.
-          latest=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          latest=$(git tag --list 'v*' --sort=-v:refname |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           old=${latest#v}
           if [ -z "$old" ]; then
             old=$(sed -n 's/^#define PF_VERSION *"\(.*\)"/\1/p' base/base.h)
