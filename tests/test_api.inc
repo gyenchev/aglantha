@@ -4,6 +4,7 @@
 #include "model/worker.h"
 #include "model/nw_internal.h"
 #include "jelly/api.h"
+#include "jelly/videostream.h"
 #include "base/log.h"
 #include "base/json.h"
 #include "port/host_api.h"
@@ -1014,6 +1015,97 @@ static void test_worker(void)
         CHECK(w->psmf == NULL);
         CHECK(w->abuf == NULL);
         CHECK_INT(host_video_reserved(), 0);
+    }
+
+    /* The opt-in host video seam validates a real window, paces frames from
+     * wall time, pauses, finishes and releases the decoder block. */
+    {
+        static uint8_t payload[16] = { 0, 0, 0, 4, 0x65, 0, 0, 0 };
+        PfMp4Track vt;
+        PfMp4Sample sm;
+        PfVideoStream *vst;
+        uint8_t *win = (uint8_t *)port_mem_alloc_large(PORT_MEM_VIDEO_WINDOW,
+                                                       NW_VIDEO_CAP_MIN);
+        int vwaited;
+        int p0, f0;
+        CHECK(win != NULL);
+        memset(&vt, 0, sizeof(vt));
+        vt.width = 320;
+        vt.height = 180;
+        vt.timescale = 1000;
+        vt.sps_len = 4;
+        vt.pps_len = 4;
+        vt.sps[0] = 0x67;
+        vt.pps[0] = 0x68;
+        memset(&sm, 0, sizeof(sm));
+        sm.data = payload;
+        sm.size = sizeof(payload);
+        sm.duration = 400;
+        sm.keyframe = 1;
+        setenv("AGLANTHA_HOST_VIDEO", "1", 1);
+        vst = win ? pf_vstream_init(win, NW_VIDEO_CAP_MIN, &vt) : NULL;
+        CHECK(vst != NULL);
+        if (vst) {
+            CHECK_INT(pf_vstream_add(vst, &sm), PF_OK);
+            CHECK_INT(pf_vstream_add(vst, &sm), PF_OK);
+            pf_vstream_end(vst);
+            /* Invalid streams fail and release a staged reservation. */
+            CHECK_INT(port_video_reserve_decoder(), PF_OK);
+            CHECK_INT(host_video_reserved(), 1);
+            CHECK_INT(port_video_open(NULL, NULL, 0, 0), PF_E_ARG);
+            CHECK_INT(host_video_reserved(), 0);
+            CHECK_INT(port_video_open(vst, NULL, NW_VIDEO_CAP_MIN, 0), PF_OK);
+            CHECK_INT(host_video_active(), 1);
+            CHECK_INT(host_video_reserved(), 1);
+            {
+                PortMemUse uses[PORT_MEM_KIND_COUNT];
+                int blocks = port_mem_blocks(uses, PORT_MEM_KIND_COUNT);
+                int bi, decoders = 0, windows = 0;
+                for (bi = 0; bi < blocks && bi < PORT_MEM_KIND_COUNT; bi++) {
+                    if (uses[bi].kind == PORT_MEM_DECODER) decoders++;
+                    if (uses[bi].kind == PORT_MEM_VIDEO_WINDOW) windows++;
+                }
+                CHECK_INT(decoders, 1);
+                CHECK(windows >= 1);
+            }
+            port_sleep_ms(80);
+            CHECK(port_video_frames() >= 1);
+            CHECK(port_video_position_ms() >= 50);
+            port_video_pause(1);
+            p0 = port_video_position_ms();
+            f0 = port_video_frames();
+            port_sleep_ms(120);
+            CHECK_INT(port_video_position_ms(), p0);
+            CHECK_INT(port_video_frames(), f0);
+            port_video_pause(0);
+            for (vwaited = 0; vwaited < 2000 && !port_video_finished();
+                 vwaited += 10)
+                port_sleep_ms(10);
+            CHECK_INT(port_video_finished(), 1);
+            CHECK(port_video_frames() >= 2);
+            CHECK_INT(port_video_failed(), 0);
+            port_video_close();
+            CHECK_INT(host_video_active(), 0);
+            CHECK_INT(host_video_reserved(), 0);
+            CHECK_INT(port_mem_blocks(NULL, 0), 1);
+
+            /* A failed stream reports the error and close still cleans up. */
+            vst = pf_vstream_init(win, NW_VIDEO_CAP_MIN, &vt);
+            CHECK(vst != NULL);
+            if (vst) {
+                CHECK_INT(pf_vstream_add(vst, &sm), PF_OK);
+                CHECK_INT(port_video_open(vst, NULL, NW_VIDEO_CAP_MIN, 0), PF_OK);
+                pf_vstream_fail(vst);
+                CHECK_INT(port_video_failed(), 1);
+                CHECK(port_video_error()[0] != 0);
+                port_video_close();
+                CHECK_INT(host_video_active(), 0);
+                CHECK_INT(host_video_reserved(), 0);
+            }
+        }
+        unsetenv("AGLANTHA_HOST_VIDEO");
+        port_mem_free_large(win);
+        CHECK_INT(port_mem_blocks(NULL, 0), 0);
     }
 
     /* Settings edits from the UI must not alter ApiCtx during an active job. */

@@ -9,7 +9,9 @@
 #include <sys/select.h>
 
 #include "port/host_api.h"
+#include "base/log.h"
 #include "base/ppm.h"
+#include "jelly/videostream.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -1199,38 +1201,316 @@ int port_mem_blocks(PortMemUse *out, int cap)
 
 uint32_t port_mem_static_bytes(void) { return 0; }
 
-static volatile int g_video_reserved;
-int host_video_reserved(void) { return g_video_reserved; }
+/* The host has no Media Engine.  By default playback stays unsupported so the
+ * tests and old screenshot scripts see the historical stub.  With
+ * AGLANTHA_HOST_VIDEO=1 the integration suite opts into a small wall-clock
+ * decoder stand-in: it validates and consumes a real PfVideoStream window,
+ * advances position/frames from elapsed time, honors pause and reports
+ * end/error like the PSP decoder.  No pixels are produced. */
+#define HOST_DEC_BYTES (2u * 1024u * 1024u)
+#define HOST_SAMPLE_CAP (256u * 1024u)
+
+typedef struct HostVideo {
+    int         active;
+    PfVideoStream *stream;
+    int         src_w, src_h;
+    uint32_t    position_ms;
+    uint32_t    last_wall_ms;
+    int         paused;
+    int         seek_ms;
+    int         frames;
+    int         finished;
+    int         failed;
+    char        err[160];
+} HostVideo;
+
+static HostVideo g_host_video;
+static uint8_t g_host_sample[HOST_SAMPLE_CAP] __attribute__((aligned(64)));
+static char g_host_video_err[160];
+static void *g_dec_block;
+static int g_dec_reserved;
+static volatile int g_video_lock;
+
+static void video_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_video_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void video_unlock(void) { __sync_lock_release(&g_video_lock); }
+
+static int host_video_enabled(void)
+{
+    const char *env = getenv("AGLANTHA_HOST_VIDEO");
+    return env && *env && strcmp(env, "0") != 0;
+}
+
+static void host_close_active(void)
+{
+    void *block = NULL;
+    video_lock();
+    if (g_host_video.active) block = g_dec_block;
+    memset(&g_host_video, 0, sizeof(g_host_video));
+    if (block) {
+        g_dec_block = NULL;
+        g_dec_reserved = 0;
+    }
+    video_unlock();
+    port_mem_free_large(block);
+}
+
+int host_video_reserved(void)
+{
+    int held;
+    video_lock();
+    held = g_dec_block != NULL;
+    video_unlock();
+    return held;
+}
+
+int host_video_active(void)
+{
+    int active;
+    video_lock();
+    active = g_host_video.active;
+    video_unlock();
+    return active;
+}
+
 PfResult port_video_reserve_decoder(void)
 {
-    g_video_reserved = 1;
+    void *block;
+    video_lock();
+    if (g_dec_block) {
+        video_unlock();
+        return PF_OK;
+    }
+    block = port_mem_alloc_large(PORT_MEM_DECODER, HOST_DEC_BYTES);
+    if (!block) {
+        video_unlock();
+        pf_logf("video: cannot reserve %u KB decoder block",
+                (unsigned)(HOST_DEC_BYTES / 1024u));
+        return PF_E_MEM;
+    }
+    g_dec_block = block;
+    g_dec_reserved = 1;
+    video_unlock();
+    pf_logf("video: decoder block %u KB reserved at %p",
+            (unsigned)(HOST_DEC_BYTES / 1024u), block);
     return PF_OK;
 }
-void port_video_release_reserved(void) { g_video_reserved = 0; }
+
+void port_video_release_reserved(void)
+{
+    void *block = NULL;
+    video_lock();
+    if (g_dec_reserved && g_dec_block) {
+        block = g_dec_block;
+        g_dec_block = NULL;
+        g_dec_reserved = 0;
+    }
+    video_unlock();
+    port_mem_free_large(block);
+}
+
+static uint32_t host_video_now(void) { return port_now_ms(); }
+
+static void host_video_tick(void)
+{
+    HostVideo *v = &g_host_video;
+    PfVideoStream *s;
+    uint32_t now;
+    if (!v->active || v->finished || v->failed) return;
+    s = v->stream;
+    now = host_video_now();
+    if (v->paused) {
+        v->last_wall_ms = now;
+        return;
+    }
+    {
+        uint32_t elapsed = now - v->last_wall_ms;
+        if ((int32_t)elapsed > 0) v->position_ms += elapsed;
+        v->last_wall_ms = now;
+    }
+    for (;;) {
+        const PfVideoStreamSample *next;
+        PfVideoStreamSample meta;
+        const uint8_t *data = NULL;
+        size_t len = 0;
+        int taken;
+
+        if (!s || s->magic != PF_VSTREAM_MAGIC) {
+            v->failed = 1;
+            pf_strlcpy(v->err, "video stream is not valid", sizeof(v->err));
+            break;
+        }
+        if (s->failed) {
+            v->failed = 1;
+            pf_strlcpy(v->err, "playback interrupted", sizeof(v->err));
+            break;
+        }
+        if (s->abort) {
+            v->finished = 1;
+            break;
+        }
+        if (s->read_samples == s->write_samples) {
+            if (s->end) v->finished = 1;
+            break;
+        }
+        __sync_synchronize();
+        next = (const PfVideoStreamSample *)((const uint8_t *)s + s->table_off) +
+               (s->read_samples % s->table_cap);
+        if ((int32_t)(next->pts_ms - v->position_ms) > 0) break;
+        memset(&meta, 0, sizeof(meta));
+        taken = pf_vstream_take(s, g_host_sample, sizeof(g_host_sample),
+                                &data, &len, &meta);
+        if (taken == -3) {
+            v->failed = 1;
+            pf_strlcpy(v->err, "playback interrupted", sizeof(v->err));
+            break;
+        }
+        if (taken == -1) {
+            if (s->end) v->finished = 1;
+            break;
+        }
+        if (taken < 0) {
+            v->failed = 1;
+            pf_strlcpy(v->err, "video sample exceeds decoder buffer",
+                       sizeof(v->err));
+            break;
+        }
+        if (taken == 0) break;
+        if ((int)meta.pts_ms >= v->seek_ms) v->frames++;
+    }
+}
 
 PfResult port_video_open(const void *window, const void *audio, size_t len,
                          int seek_ms)
 {
-    (void)window; (void)audio; (void)len; (void)seek_ms;
-    g_video_reserved = 0;
-    return PF_E_UNSUPPORTED;
+    PfVideoStream *stream = (PfVideoStream *)(uintptr_t)window;
+    void *block = NULL;
+    (void)audio;
+
+    host_close_active();
+    if (!host_video_enabled()) {
+        port_video_release_reserved();
+        return PF_E_UNSUPPORTED;
+    }
+    if (!stream || len < sizeof(*stream) ||
+        stream->magic != PF_VSTREAM_MAGIC || stream->sps_len <= 0 ||
+        stream->pps_len <= 0 || stream->data_off > len) {
+        port_video_release_reserved();
+        pf_strlcpy(g_host_video_err, "invalid video stream",
+                   sizeof(g_host_video_err));
+        return PF_E_ARG;
+    }
+    video_lock();
+    if (g_dec_block) {
+        block = g_dec_block;
+        g_dec_reserved = 0;
+    } else {
+        block = port_mem_alloc_large(PORT_MEM_DECODER, HOST_DEC_BYTES);
+        if (block) g_dec_block = block;
+    }
+    if (!block) {
+        video_unlock();
+        port_video_release_reserved();
+        pf_strlcpy(g_host_video_err, "out of memory for the decoder block",
+                   sizeof(g_host_video_err));
+        return PF_E_MEM;
+    }
+    memset(&g_host_video, 0, sizeof(g_host_video));
+    g_host_video.active = 1;
+    g_host_video.stream = stream;
+    g_host_video.src_w = stream->width > 0 ? stream->width : 480;
+    g_host_video.src_h = stream->height > 0 ? stream->height : 272;
+    g_host_video.seek_ms = seek_ms > 0 ? seek_ms : 0;
+    g_host_video.position_ms = (uint32_t)g_host_video.seek_ms;
+    g_host_video.last_wall_ms = host_video_now();
+    g_host_video_err[0] = 0;
+    video_unlock();
+    pf_logf("video: host stream %dx%d, %u bytes window, seek %d ms",
+            g_host_video.src_w, g_host_video.src_h, (unsigned)len, seek_ms);
+    return PF_OK;
 }
+
 const void *port_video_frame(int *src_w, int *src_h)
 {
     if (src_w) *src_w = 0;
     if (src_h) *src_h = 0;
     return NULL;
 }
-void port_video_draw(int x, int y, int w, int h)
-{ (void)x; (void)y; (void)w; (void)h; }
-void port_video_pause(int paused) { (void)paused; }
-int port_video_position_ms(void) { return 0; }
 
-int port_video_frames(void) { return 0; }
-int port_video_finished(void) { return 0; }
-int port_video_failed(void) { return 0; }
-const char *port_video_error(void) { return ""; }
-void port_video_close(void) { g_video_reserved = 0; }
+void port_video_draw(int x, int y, int w, int h)
+{
+    (void)x; (void)y; (void)w; (void)h;
+}
+
+void port_video_pause(int paused)
+{
+    video_lock();
+    if (g_host_video.active) {
+        host_video_tick();
+        g_host_video.paused = paused ? 1 : 0;
+        g_host_video.last_wall_ms = host_video_now();
+    }
+    video_unlock();
+}
+
+int port_video_position_ms(void)
+{
+    int pos;
+    video_lock();
+    host_video_tick();
+    pos = g_host_video.active ? (int)g_host_video.position_ms : 0;
+    video_unlock();
+    return pos;
+}
+
+int port_video_frames(void)
+{
+    int frames;
+    video_lock();
+    host_video_tick();
+    frames = g_host_video.active ? g_host_video.frames : 0;
+    video_unlock();
+    return frames;
+}
+
+int port_video_finished(void)
+{
+    int finished;
+    video_lock();
+    host_video_tick();
+    finished = g_host_video.active ? g_host_video.finished : 0;
+    video_unlock();
+    return finished;
+}
+
+int port_video_failed(void)
+{
+    int failed;
+    video_lock();
+    host_video_tick();
+    failed = g_host_video.active ? g_host_video.failed : 0;
+    video_unlock();
+    return failed;
+}
+
+const char *port_video_error(void)
+{
+    const char *err;
+    video_lock();
+    err = g_host_video.active ? g_host_video.err : g_host_video_err;
+    video_unlock();
+    return err;
+}
+
+void port_video_close(void)
+{
+    host_close_active();
+    port_video_release_reserved();
+}
 
 /* ----------------------------------------------------------- deferred ports */
 static unsigned g_audio_calls, g_decode_calls;

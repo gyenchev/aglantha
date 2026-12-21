@@ -25,8 +25,10 @@ void host_net_set(int state);
 /* Simulated Wi-Fi SSID shown while connecting. */
 void host_net_set_name(const char *name);
 
-/* Test hook: whether port_video_reserve_decoder() is still held. */
+/* Test hook: whether the decoder block is still held (reserved or active). */
 int  host_video_reserved(void);
+/* Test/diagnostic hook: whether a host video stream is currently open. */
+int  host_video_active(void);
 
 /* Simulated console volume for the screenshot scripts.  -1 disables it. */
 void host_volume_enable(int value);

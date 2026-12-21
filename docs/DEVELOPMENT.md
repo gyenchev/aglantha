@@ -29,23 +29,50 @@ or ImageMagick elsewhere.
 
 `--mock-player <osd|skip|autoplay|seek>` raises the player with the fields a
 running stream would publish (chapters, segments, trickplay geometry and a
-synthetic preview). The host has no Media Engine, so this is the only way to
-capture the deck, chapter list, skip chip, autoplay countdown and seek preview.
-`tools/capture_playback_shots.sh` starts the fake server, drives those screens
-and refreshes `docs/screenshots/playback/*.png`.
+synthetic preview). Without `--mock-player`, the host has no Media Engine, but
+`AGLANTHA_HOST_VIDEO=1` enables a small host-only decoder stand-in that accepts
+a real `PfVideoStream` window from `nw_job_stream`, advances playback from wall
+time and reserves the same decoder large block as the PSP; the integration
+suite below uses it. `tools/capture_playback_shots.sh` starts the fake server,
+drives the mock screens and refreshes `docs/screenshots/playback/*.png`.
 
 Script commands (one per line):
 
 ```
 wait 180            # run N frames
+waitfor home.loaded=1 30000   # pump frames until a predicate, or fail
+assert playback=playing       # fail immediately unless true
+state state.txt     # dump App, connection, settings, decoder/memory/log state
+shot out.ppm
 tap cross           # press+release for one frame
 hold right 30       # hold for N frames (repeat logic in the app applies)
 analog 60 0 20      # push the nub for N frames
 osk night           # answer the next OSK with "night" (AGLANTHA_OSK_TEXT)
-shot out.ppm
 sleep 500           # milliseconds
+vol up|down
+mute on|off
+net up|down
 quit
 ```
+
+`--logging` enables `settings.logging` for the run and writes
+`<data>/aglantha.log`. A failed `waitfor`/`assert` or unwritable `state` file
+prints the failed predicate with the actual state summary and exits non-zero.
+
+Predicates are `key<op>value` with `=`, `!=`, `<`, `<=`, `>`, `>=` or `~`
+(substring); numeric comparisons can name another key on the right, for example
+`large.decoder<=limit.decoder`. Useful keys include `page`, `page.load`,
+`home.loaded`, `home.error`, `home.libraries`, `home.sections`,
+`library.loaded`, `library.items`, `detail.loaded`, `detail.tracks`,
+`detail.actions`, `playback` (`idle`/`buffering`/`playing`/`finished`/`failed`),
+`playback.error`, `player.page`, `player.item`, `player.session`,
+`player.paused`, `player.osd`, `player.frames`, `player.position_ms`,
+`decoder.reserved`, `decoder.active`, `large.decoder`, `large.video`,
+`large.total`, `limit.*`, `memory.free`, `memory.largest`,
+`memory.heap.current`, `memory.heap.peak`, `connection.host`,
+`connection.port`, `connection.user`, `connection.server`,
+`settings.tab`, `settings.focus`, `settings.logging`, `settings.bitrate` and
+`settings.video_buffer`.
 
 `osk` feeds the same OSK seam the headless tests use. An empty `osk` (no text)
 makes the next keyboard return an empty string, which is how the recent-search
@@ -88,6 +115,55 @@ Resume button and its Resume/Start over popup, then repeats for a movie with no
 saved position and for a season whose next-up episode is partly watched.
 `tools/capture_resume_shots.sh` starts the fake server and writes the PNGs under
 `build/shots/detail-resume` for attaching to the PR description.
+
+## Real Jellyfin integration suite
+
+`tools/real_jellyfin_integration.py` runs the host simulator against a real
+Jellyfin server. It builds `build/aglantha-sim`, uses a disposable data
+directory, enables logging, sets `AGLANTHA_HOST_VIDEO=1`, discovers server
+identity, libraries and a playable item through the Jellyfin API, then drives
+the app from sign-in through Home → library → detail → real stream playback
+(playing, OSD pause/resume, stop) → Settings → Diagnostics → Quit. It asserts
+the expected App states, real item/playback session, decoder/large-block
+reservation and release, heap accounting, settings defaults, Diagnostics memory
+summary, screenshots and absence of allocation/playback error strings.
+
+```sh
+JELLYFIN_HOST=192.168.1.10 JELLYFIN_PORT=8096 \
+JELLYFIN_USER=alice JELLYFIN_PASSWORD=secret \
+tools/real_jellyfin_integration.py --out /tmp/opencode/jellyfin-integration
+```
+
+`JELLYFIN_HOST` is a bare host, `host:port` or `http://host[:port][/path]`
+(`https` is not supported by the host TLS stub); `JELLYFIN_PORT` overrides the
+port. `JELLYFIN_URL` can supply the address instead, and
+`JELLYFIN_CONNECTION_FILE=...` or `--connection-file PATH` reads the same
+`jellyfin.txt` format (`host`, `port`, `user`, `password`). Missing settings
+print usage and exit non-zero. Never commit credentials, connection files or
+generated logs; keep temporary test files under `/tmp/opencode/`.
+
+For repeated local runs, put the credentials in the gitignored file
+`run/real-jellyfin.env`:
+
+```sh
+set -a
+. run/real-jellyfin.env
+set +a
+tools/real_jellyfin_integration.py --out /tmp/opencode/jellyfin-integration
+```
+
+The file uses the variables above (`JELLYFIN_HOST`, `JELLYFIN_PORT`,
+`JELLYFIN_USER`, `JELLYFIN_PASSWORD`). Coding agents must run the suite for
+every PR before requesting review; see `AGENTS.md`.
+
+`--data DIR` selects the data directory (a temporary one outside the repository
+is used by default and removed afterwards) and `--out DIR` selects where the
+script, state dumps, PPM screenshots, simulator output and `aglantha.log` are
+kept. Artifacts are preserved on failure, and the command exits `0` only when
+every check passes. The host simulator cannot decode video pixels, so the
+player screenshot is dark, but playback state, stream timestamps/frames and
+memory accounting are real. PPSSPP/real-hardware Media Engine playback still
+needs a manual console run (see `docs/HARDWARE-CHECKLIST.md`).
 
 ## Fake Jellyfin server
 
