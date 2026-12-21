@@ -20,15 +20,6 @@ typedef struct PspMemSlot {
 static PspMemSlot g_slots[PSP_MEM_SLOTS];
 static volatile int g_lock;
 
-/* Upper bounds the app can need in each role; requests over these are bugs. */
-static const size_t g_limits[PORT_MEM_KIND_COUNT] = {
-    4u * 1024u * 1024u,   /* video window */
-    2u * 1024u * 1024u,   /* decoder block */
-    1u * 1024u * 1024u,   /* SD feeder */
-    256u * 1024u,         /* subtitle fetch */
-    6u * 1024u * 1024u    /* music file */
-};
-
 static void mem_lock(void)
 {
     while (__sync_lock_test_and_set(&g_lock, 1))
@@ -67,7 +58,7 @@ static int slot_reserve(PortMemKind kind, size_t bytes, const char **why)
         *why = "invalid request";
         return -1;
     }
-    if (bytes > g_limits[kind]) {
+    if (bytes > port_mem_kind_limit(kind)) {
         *why = "over owner limit";
         return -1;
     }
@@ -78,7 +69,7 @@ static int slot_reserve(PortMemKind kind, size_t bytes, const char **why)
             used += g_slots[i].bytes;
         }
     }
-    if (used + bytes > g_limits[kind]) {
+    if (used + bytes > port_mem_kind_limit(kind)) {
         *why = "owner quota exceeded";
         return -1;
     }
@@ -261,4 +252,20 @@ void psp_mem_free(void *ptr)
     }
     mem_unlock();
     pf_logf("mem: free ignored unknown block %p", ptr);
+}
+
+int port_mem_blocks(PortMemUse *out, int cap)
+{
+    int i, count = 0;
+    mem_lock();
+    for (i = 0; i < PSP_MEM_SLOTS; i++) {
+        if (!g_slots[i].ptr) continue;
+        if (out && count < cap) {
+            out[count].kind = g_slots[i].kind;
+            out[count].bytes = (uint32_t)g_slots[i].bytes;
+        }
+        count++;
+    }
+    mem_unlock();
+    return count;
 }

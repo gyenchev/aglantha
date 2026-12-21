@@ -1115,12 +1115,89 @@ PfResult port_jpeg_decode(const uint8_t *data, size_t len,
 #endif
 
 /* ------------------------------------------------------------------- video */
+#define HOST_MEM_SLOTS 8
+typedef struct HostMemSlot {
+    void *ptr;
+    size_t bytes;
+    PortMemKind kind;
+} HostMemSlot;
+
+static HostMemSlot g_mem_slots[HOST_MEM_SLOTS];
+static volatile int g_mem_lock;
+
+static void host_mem_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_mem_lock, 1))
+        ;
+}
+
+static void host_mem_unlock(void) { __sync_lock_release(&g_mem_lock); }
+
 void *port_mem_alloc_large(PortMemKind kind, size_t bytes)
 {
-    (void)kind;
-    return malloc(bytes);
+    size_t used = 0;
+    int free_slot = -1;
+    int i;
+    void *p;
+    if (kind < 0 || kind >= PORT_MEM_KIND_COUNT || bytes == 0 ||
+        bytes > port_mem_kind_limit(kind))
+        return NULL;
+    host_mem_lock();
+    for (i = 0; i < HOST_MEM_SLOTS; i++) {
+        if (!g_mem_slots[i].ptr) {
+            if (free_slot < 0) free_slot = i;
+        } else if (g_mem_slots[i].kind == kind) {
+            used += g_mem_slots[i].bytes;
+        }
+    }
+    if (free_slot < 0 || used + bytes > port_mem_kind_limit(kind)) {
+        host_mem_unlock();
+        return NULL;
+    }
+    p = malloc(bytes);
+    if (!p) {
+        host_mem_unlock();
+        return NULL;
+    }
+    g_mem_slots[free_slot].ptr = p;
+    g_mem_slots[free_slot].bytes = bytes;
+    g_mem_slots[free_slot].kind = kind;
+    host_mem_unlock();
+    return p;
 }
-void port_mem_free_large(void *ptr) { free(ptr); }
+
+void port_mem_free_large(void *ptr)
+{
+    int i;
+    if (!ptr) return;
+    host_mem_lock();
+    for (i = 0; i < HOST_MEM_SLOTS; i++) {
+        if (g_mem_slots[i].ptr != ptr) continue;
+        free(g_mem_slots[i].ptr);
+        g_mem_slots[i].ptr = NULL;
+        g_mem_slots[i].bytes = 0;
+        break;
+    }
+    host_mem_unlock();
+}
+
+int port_mem_blocks(PortMemUse *out, int cap)
+{
+    int i, count = 0;
+    host_mem_lock();
+    for (i = 0; i < HOST_MEM_SLOTS; i++) {
+        if (!g_mem_slots[i].ptr) continue;
+        if (out && count < cap) {
+            out[count].kind = g_mem_slots[i].kind;
+            out[count].bytes = (uint32_t)g_mem_slots[i].bytes;
+        }
+        count++;
+    }
+    host_mem_unlock();
+    return count;
+}
+
+uint32_t port_mem_static_bytes(void) { return 0; }
 
 static volatile int g_video_reserved;
 int host_video_reserved(void) { return g_video_reserved; }

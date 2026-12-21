@@ -2141,8 +2141,10 @@ static void port_test_sleeper(void *arg)
 
 static void test_port(void)
 {
-    /* --- large blocks can coexist and are freed by their own pointer ---- */
+    /* --- large blocks are owner-tagged, bounded and reported ------------ */
     {
+        PortMemUse uses[PORT_MEM_KIND_COUNT];
+        char sum[160];
         uint8_t *a = (uint8_t *)port_mem_alloc_large(PORT_MEM_SUBTITLE, 1024);
         uint8_t *b = (uint8_t *)port_mem_alloc_large(PORT_MEM_SD_FEED, 2048);
         CHECK(a != NULL);
@@ -2154,8 +2156,19 @@ static void test_port(void)
             CHECK_INT(a[0], 0x11);
             CHECK_INT(b[2047], 0x22);
         }
+        CHECK(port_mem_alloc_large(PORT_MEM_SUBTITLE, 256u * 1024u) == NULL);
+        CHECK(port_mem_alloc_large(PORT_MEM_VIDEO_WINDOW,
+                                   4u * 1024u * 1024u + 1u) == NULL);
+        CHECK_INT(port_mem_blocks(uses, PORT_MEM_KIND_COUNT), 2);
+        CHECK_INT(uses[0].kind, PORT_MEM_SUBTITLE);
+        CHECK_INT(uses[0].bytes, 1024);
+        CHECK_INT(port_mem_summary(sum, sizeof(sum)) > 0, 1);
+        CHECK(strstr(sum, "large") != NULL);
+        CHECK(strstr(sum, "subtitle") != NULL);
+        CHECK(strstr(sum, "feed") != NULL);
         port_mem_free_large(a);
         port_mem_free_large(b);
+        CHECK_INT(port_mem_blocks(uses, PORT_MEM_KIND_COUNT), 0);
     }
 
     /* --- mkdir is idempotent ------------------------------------------- */
