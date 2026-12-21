@@ -10,6 +10,7 @@
 #include "page/page.h"
 #include "port/host_api.h"
 #include "port/port.h"
+#include "view/font.h"
 #include "view/text.h"
 
 #include <ctype.h>
@@ -388,6 +389,22 @@ static int state_value(App *a, const char *key, char *out, size_t cap)
         }
     }
     if (!strcmp(key, "settings.logging")) S("%d", a->cfg.logging);
+    if (!strcmp(key, "settings.ui_font")) S("%s", a->cfg.ui_font);
+    if (!strcmp(key, "font.selected")) S("%s", font_selected());
+    if (!strcmp(key, "font.default")) S("%s", font_default_name());
+    if (!strcmp(key, "font.ascii")) S("%d", font_has_glyph('A'));
+    if (!strcmp(key, "font.cyrillic")) S("%d", font_has_glyph(0x0416));
+    if (!strcmp(key, "font.choices"))
+        S("%d", page_settings_font_choice_count());
+    if (!strncmp(key, "font.choice.", 12)) {
+        int idx = -1;
+        const char *choice;
+        if (sscanf(key + 12, "%d", &idx) == 1 && idx >= 0 &&
+            idx < page_settings_font_choice_count()) {
+            choice = page_settings_font_choice(idx);
+            S("%s", choice ? choice : "");
+        }
+    }
     if (!strcmp(key, "settings.bitrate")) S("%d", a->cfg.bitrate_kbps);
     if (!strcmp(key, "settings.video_buffer"))
         S("%s", a->cfg.video_buffer == PF_BUFFER_SD ? "sd" : "ram");
@@ -590,8 +607,10 @@ static int write_state_file(App *a, const char *path)
         "connection.server", "connection.version", "connection.device",
         "connection.device_id", "connection.token",
         "settings.hidden_count", "settings.hidden_recent_count",
-        "settings.logging", "settings.bitrate",
-        "settings.video_buffer", "settings.video_cache", "settings.sub_render",
+        "settings.logging", "settings.ui_font", "font.selected",
+        "font.default", "font.ascii", "font.cyrillic", "font.choices",
+        "settings.bitrate", "settings.video_buffer", "settings.video_cache",
+        "settings.sub_render",
         "settings.autoplay", "settings.theme", "settings.ui_size",
         "settings.cpu", "settings.debug_overlay", "settings.tab",
         "settings.tab_focus", "settings.focus", "log.enabled", "log.dropped"
@@ -617,6 +636,12 @@ static int write_state_file(App *a, const char *path)
         fprintf(f, "settings.hidden.%d=%s\n", i, a->cfg.hidden_libraries[i]);
         fprintf(f, "settings.hidden_recent.%d=%s\n", i,
                 a->cfg.hidden_recent_libraries[i]);
+    }
+    {
+        int fc = page_settings_font_choice_count();
+        for (i = 0; i < fc; i++)
+            fprintf(f, "font.choice.%d=%s\n", i,
+                    page_settings_font_choice(i));
     }
     n = port_mem_blocks(uses, PORT_MEM_KIND_COUNT);
     for (i = 0; i < n && i < PORT_MEM_KIND_COUNT; i++)

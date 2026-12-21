@@ -42,6 +42,9 @@ void page_player_tick(App *a);
 void page_settings_enter(App *a);
 void page_settings_draw(App *a);
 void page_settings_input(App *a, PfKey key);
+/* Font picker rows: 0 is the bundled default, then optional faces. */
+int         page_settings_font_choice_count(void);
+const char *page_settings_font_choice(int index);
 
 void page_diag_enter(App *a);
 void page_diag_draw(App *a);

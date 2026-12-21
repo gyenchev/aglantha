@@ -82,8 +82,10 @@ Predicates are `key<op>value` with `=`, `!=`, `<`, `<=`, `>`, `>=` or `~`
 `player.buffer_start`/`player.buffer_end`, `cache.used`/`cache.cap`,
 `detail.resume_prompt`/`detail.position_ticks`, `volume.level`/`volume.boost`,
 `diag.follow`/`diag.scroll`/`diag.max_scroll`, `connection.device_id`,
-`home.section.N.label`/`count` and `settings.hidden.N`/`settings.hidden_count`
-(plus the matching `hidden_recent` keys).
+`home.section.N.label`/`count`, `settings.hidden.N`/`settings.hidden_count`
+(plus the matching `hidden_recent` keys), and `settings.ui_font`,
+`font.selected`/`font.default`/`font.ascii`/`font.cyrillic`/`font.choices`/
+`font.choice.N`.
 
 `osk` feeds the same OSK seam the headless tests use. An empty `osk` (no text)
 makes the next keyboard return an empty string, which is how the recent-search
@@ -203,10 +205,26 @@ The suite then runs these additional scripted passes against the same server:
   counts and stable loaded/selection state). It also returns Home twice to
   catch stale section-label state after repeated navigation.
 
-The full pass takes roughly 1–2 minutes on a LAN and prints all check counts,
-plus an explicit skip summary if the subtitle pass is unavailable. Do not
-commit credentials, connection files, generated logs, state dumps or
-screenshots; keep temporary test files under `/tmp/opencode/`.
+The integration runner lives in `tools/jellyfin_integration/` (`common.py`,
+`api.py`, `harness.py`, `cli.py`, and one module per scenario under
+`scenarios/`); `tools/real_jellyfin_integration.py` is the executable entry
+point. The full pass takes roughly 1–2 minutes on a LAN and prints all check
+counts, plus an explicit skip summary if the subtitle pass is unavailable.
+
+The suite also validates UI rendering and fonts:
+
+- Every main-pass page screenshot is checked in pixel regions (header title,
+  footer hints, body content, settings tabs, and the player OSD top/middle/
+  bottom bands).
+- An Extra small UI pass captures Home, every Settings tab, Diagnostics and the
+  player OSD, checking the scaled layout still renders in the expected bands.
+- Font passes verify the bundled DejaVu face renders with no `fonts/` directory,
+  a stale or case-variant default filename normalizes to the bundled row, the
+  font picker hides duplicate default/AppleDouble files, an optional face can
+  be selected and switched back, a missing selected face falls back to the
+  bundled default, and rendered text pixels are present throughout.
+- Do not commit credentials, connection files, generated logs, state dumps or
+  screenshots; keep temporary test files under `/tmp/opencode/`.
 
 ```sh
 JELLYFIN_HOST=192.168.1.10 JELLYFIN_PORT=8096 \
