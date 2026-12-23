@@ -1104,6 +1104,50 @@ static void test_app(void)
     CHECK_INT(nw_error_is_offline("Cannot reach 127.0.0.1:8096"), 0);
     CHECK_INT(nw_error_is_offline(NULL), 0);
 
+    /* An APCTL state stuck in "connecting" must be reset instead of waiting
+     * forever for a transition that never comes. */
+    {
+        int disconnects = host_net_disconnect_count();
+        host_net_set(PORT_NET_CONNECTING);
+        app.net_state_seen = 1;
+        app.net_state = PORT_NET_CONNECTING;
+        app.net_state_at = port_now_ms() - 20000u;
+        app.net_link_reset_at = 0;
+        app.last_net_poll = port_now_ms() - 5000u;
+        app_pump(&app, 1);
+        CHECK_INT(host_net_disconnect_count(), disconnects + 1);
+        CHECK_INT(port_net_state(), PORT_NET_DOWN);
+        host_net_set(PORT_NET_CONNECTED);
+        app.last_net_poll = port_now_ms() - 5000u;
+        app_pump(&app, 1);
+    }
+
+    /* A stream failing while APCTL still claims GOT_IP also resets the link. */
+    {
+        int disconnects = host_net_disconnect_count();
+        uint32_t now = port_now_ms();
+        host_net_set(PORT_NET_CONNECTED);
+        app.net_state_seen = 1;
+        app.net_state = PORT_NET_CONNECTED;
+        app.net_state_at = now;
+        app.net_link_reset_at = 0;
+        app.last_net_poll = now - 5000u;
+        nw_lock(app.worker);
+        app.worker->stream_fail_at = now - 11000u;
+        app.worker->stream_fail_count = 3;
+        nw_unlock(app.worker);
+        app_pump(&app, 1);
+        CHECK_INT(host_net_disconnect_count(), disconnects + 1);
+        CHECK_INT(port_net_state(), PORT_NET_DOWN);
+        nw_lock(app.worker);
+        app.worker->stream_fail_at = 0;
+        app.worker->stream_fail_count = 0;
+        nw_unlock(app.worker);
+        host_net_set(PORT_NET_CONNECTED);
+        app.last_net_poll = port_now_ms() - 5000u;
+        app_pump(&app, 1);
+    }
+
     /* Poster preload pages through the server's items and fills the pack.
      * It runs in batches behind browsing work, so pump the frame loop while
      * waiting for it to finish. */

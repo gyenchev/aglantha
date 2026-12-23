@@ -276,6 +276,8 @@ typedef struct NwStats {
     uint32_t cache_bytes;
     uint32_t cache_max;
     int  pending;
+    uint32_t stream_fail_age_ms; /* current stream failure streak age */
+    int  stream_fail_count;      /* consecutive stream transport failures */
 
     int  bw_running;
     int  bw_progress;       /* 0..99 while the worker samples the link */

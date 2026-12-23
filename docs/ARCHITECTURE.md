@@ -392,7 +392,10 @@ With no saved profile (`network_profile == 0`) the app opens the PSP network
 selection dialog on startup and saves the slot it connected. A browse request
 that fails while the link is down keeps the page's loader instead of showing a
 server error; "Cannot reach Jellyfin" is reserved for a reachable link with a
-wrong or down server.
+wrong or down server. During normal running, a connection state stuck in a
+transitional APCTL state for 15 seconds, or a stream that keeps failing for
+10 seconds while APCTL still reports `GOT_IP`, forces an APCTL reset so the
+normal reconnect path can run.
 
 ## Navigation and state
 

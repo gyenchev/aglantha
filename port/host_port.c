@@ -316,7 +316,14 @@ PfResult port_net_init(void) { return PF_OK; }
 void port_net_shutdown(void) {}
 /* Simulator: scripts can pull the link down to exercise the reconnect screen. */
 static PortNetState g_net_state = PORT_NET_CONNECTED;
-void host_net_set(int state) { g_net_state = (PortNetState)state; }
+static int g_net_disconnect_calls;
+static int g_net_app_disconnect;
+void host_net_set(int state)
+{
+    g_net_app_disconnect = 0;
+    g_net_state = (PortNetState)state;
+}
+int host_net_disconnect_count(void) { return g_net_disconnect_calls; }
 PortNetState port_net_state(void) { return g_net_state; }
 uint32_t port_net_generation(void) { return 0; }
 static PortWaitHook g_wait_hook;
@@ -368,7 +375,15 @@ void port_wait_hook(void)
     }
 }
 
-PfResult port_net_ensure(int timeout_ms) { (void)timeout_ms; return PF_OK; }
+PfResult port_net_ensure(int timeout_ms)
+{
+    (void)timeout_ms;
+    if (g_net_app_disconnect && g_net_state == PORT_NET_DOWN) {
+        g_net_app_disconnect = 0;
+        g_net_state = PORT_NET_CONNECTED;
+    }
+    return PF_OK;
+}
 void port_net_set_preferred_profile(int id) { (void)id; }
 
 static char g_net_name[64] = "Home Wi-Fi";
@@ -392,7 +407,15 @@ int port_net_current_profile(char *name, size_t cap)
     if (name && cap) name[0] = 0;
     return 0;
 }
-int port_net_disconnect(void) { return PF_E_UNSUPPORTED; }
+int port_net_disconnect(void)
+{
+    g_net_disconnect_calls++;
+    if (g_net_state != PORT_NET_DOWN) {
+        g_net_state = PORT_NET_DOWN;
+        g_net_app_disconnect = 1;
+    }
+    return PF_OK;
+}
 int port_net_connect_profile(int id) { (void)id; return PF_E_UNSUPPORTED; }
 int port_wlan_switch_on(void) { return 1; }
 void port_keep_awake(int active) { (void)active; }

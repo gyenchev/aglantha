@@ -66,6 +66,10 @@ void nw_stream_stage(NetWorker *w, int stage, int ms, const char *err)
     w->stream_stage = stage;
     w->stream_ms = ms;
     w->stream_target = NW_STREAM_TARGET_MS;
+    if (stage == 2 || stage == -1) {
+        w->stream_fail_at = 0;
+        w->stream_fail_count = 0;
+    }
     if (err) pf_strlcpy(w->stream_err, err, sizeof(w->stream_err));
     else w->stream_err[0] = 0;
     nw_unlock(w);

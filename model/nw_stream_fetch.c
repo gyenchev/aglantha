@@ -25,6 +25,26 @@ static int stream_error_is_transient(NetWorker *w, PfResult r)
     return 0;
 }
 
+static void stream_link_fail(NetWorker *w, PfResult r)
+{
+    uint32_t now;
+    if (!w || r == PF_E_HTTP) return;
+    now = port_now_ms();
+    nw_lock(w);
+    if (!w->stream_fail_at) w->stream_fail_at = now ? now : 1;
+    if (w->stream_fail_count < 100) w->stream_fail_count++;
+    nw_unlock(w);
+}
+
+static void stream_link_ok(NetWorker *w)
+{
+    if (!w) return;
+    nw_lock(w);
+    w->stream_fail_at = 0;
+    w->stream_fail_count = 0;
+    nw_unlock(w);
+}
+
 /* Fetches one segment while riding out Wi-Fi and VPN outages.  The ring keeps
  * playing what is already buffered; if it drains the decoder simply waits
  * here.  Returns PF_E_CANCEL when the user left, PF_E_NOTFOUND so the caller
@@ -44,7 +64,10 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
         PfResult r;
         PortNetState ns;
 
-        if (nw_job_cancelled(w)) return PF_E_CANCEL;
+        if (nw_job_cancelled(w)) {
+            stream_link_ok(w);
+            return PF_E_CANCEL;
+        }
         if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
@@ -60,11 +83,16 @@ PfResult nw_stream_fetch_window(NetWorker *w, const char *url,
             pf_hls_window_init(win, arena, cap, skip_index, skip_ms);
             r = api_fetch_playlist_window(&w->stream_api, url, win, err, errcap);
             if (r == PF_OK || r == PF_E_NOTFOUND) {
+                stream_link_ok(w);
                 if (r == PF_OK && announced)
                     pf_logf("stream: playlist fetch resumed");
                 return r;
             }
-            if (!stream_error_is_transient(w, r)) return r;
+            if (!stream_error_is_transient(w, r)) {
+                stream_link_ok(w);
+                return r;
+            }
+            stream_link_fail(w, r);
             if (!announced) {
                 pf_logf("stream: playlist paused: %s",
                         err[0] ? err : pf_result_str(r));
@@ -91,7 +119,10 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
         PortNetState ns;
         int buffered = stream ? (int)pf_vstream_buffered_ms(stream) : 0;
 
-        if (nw_job_cancelled(w)) return PF_E_CANCEL;
+        if (nw_job_cancelled(w)) {
+            stream_link_ok(w);
+            return PF_E_CANCEL;
+        }
         if (deadline_ms && pf_deadline_reached(began, port_now_ms(), deadline_ms))
             return PF_E_TIMEOUT;
         ns = port_net_state();
@@ -106,13 +137,18 @@ PfResult nw_stream_fetch_segment(NetWorker *w, PfVideoStream *stream,
             r = api_fetch_path(&w->stream_api, url, w->seg, NW_SEG_CAP, len, err,
                                errcap);
             if (r == PF_OK) {
+                stream_link_ok(w);
                 if (announced) {
                     pf_logf("stream: segment fetch resumed");
                     pf_log_flush();
                 }
                 return r;
             }
-            if (!stream_error_is_transient(w, r)) return r;
+            if (!stream_error_is_transient(w, r)) {
+                stream_link_ok(w);
+                return r;
+            }
+            stream_link_fail(w, r);
             if (!announced) {
                 pf_logf("stream: paused: %s", err[0] ? err : pf_result_str(r));
                 announced = 1;
