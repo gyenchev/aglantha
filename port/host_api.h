@@ -22,6 +22,8 @@ void host_set_fake_server(const char *host, int port);
 
 /* Simulated APCTL state (PORT_NET_*) for the reconnect-screen scripts. */
 void host_net_set(int state);
+/* Number of forced APCTL disconnects requested by the app. */
+int  host_net_disconnect_count(void);
 /* Simulated Wi-Fi SSID shown while connecting. */
 void host_net_set_name(const char *name);
 

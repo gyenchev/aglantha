@@ -220,6 +220,8 @@ struct NetWorker {
     int stream_stage;       /* 0 playlist/init, 1 segments, 2 done, -1 error */
     int stream_ms;
     int stream_target;
+    uint32_t stream_fail_at; /* first transport failure in the current streak */
+    int stream_fail_count;   /* consecutive stream transport failures */
     char stream_err[API_ERR_MAX];
     volatile int stream_abort;      /* pf_atomic_*: player closed the stream */
     int stream_busy;        /* stream lane owns stream scratch */

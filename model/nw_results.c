@@ -36,6 +36,7 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     WgStats live;
     int cache_entries = 0, cache_hits = 0, cache_misses = 0;
     uint32_t cache_bytes = 0, cache_max = 0;
+    uint32_t now = port_now_ms();
     if (!w || !out) return;
     /* vpn_get_stats copies a lock-protected snapshot; it never touches the
      * engine, so the UI can read it while a request is blocked in the worker. */
@@ -51,6 +52,9 @@ void nw_get_stats(NetWorker *w, NwStats *out)
     out->running = w->running;
     out->jobs_done = w->jobs_done;
     out->pending = 0;
+    out->stream_fail_age_ms = w->stream_fail_at
+        ? pf_elapsed_ms(w->stream_fail_at, now ? now : 1) : 0;
+    out->stream_fail_count = w->stream_fail_count;
     {
         int li;
         for (li = 0; li < NW_LANE_COUNT; li++)

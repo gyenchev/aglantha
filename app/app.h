@@ -393,6 +393,10 @@ typedef struct App {
     int  net_waiting;
     uint32_t net_wait_since;   /* start of the wait; 15 s then show the help */
     uint32_t net_wait_at;      /* last fast APCTL sample while waiting */
+    PortNetState net_state;    /* last APCTL state sampled by app_net_poll */
+    uint32_t net_state_at;     /* when net_state last changed */
+    uint32_t net_link_reset_at; /* last forced APCTL reset */
+    int  net_state_seen;
     int  vpn_enabled;
     int  vpn_up;
     int  vpn_error;

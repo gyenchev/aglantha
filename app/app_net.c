@@ -13,6 +13,40 @@
  * restarts the association, and with it the VPN session, so wait for a real
  * outage before touching the link. */
 #define NET_LOSS_GRACE_MS 3000
+/* Keep a stuck connection state from lasting forever without a reconnect. */
+#define NET_CONNECT_STUCK_MS 15000
+/* A stream that keeps failing while APCTL still claims GOT_IP means the
+ * firmware missed the link-loss event; reset APCTL so it can connect again. */
+#define NET_STREAM_STALL_MS 10000
+#define NET_STREAM_FAIL_COUNT 3
+#define NET_LINK_RESET_MS 5000
+
+static void app_net_reset_link(App *a, const char *why, uint32_t now)
+{
+    uint32_t t = now ? now : 1;
+    if (a->net_link_reset_at &&
+        !pf_elapsed_ms_at_least(a->net_link_reset_at, t, NET_LINK_RESET_MS))
+        return;
+    a->net_link_reset_at = t;
+    pf_logf("net: resetting the link (%s)", why);
+    port_net_disconnect();
+}
+
+static void app_net_observe_state(App *a, PortNetState ns, uint32_t now)
+{
+    uint32_t t = now ? now : 1;
+    if (!a->net_state_seen || a->net_state != ns) {
+        a->net_state = ns;
+        a->net_state_at = t;
+        a->net_state_seen = 1;
+        return;
+    }
+    if (ns == PORT_NET_CONNECTING &&
+        pf_elapsed_ms_at_least(a->net_state_at, t, NET_CONNECT_STUCK_MS)) {
+        a->net_state_at = t;
+        app_net_reset_link(a, "APCTL stuck connecting", t);
+    }
+}
 
 /* The dialog was opened only after dropping the old link, so put the user
  * back on the profile that was active before unless the dialog connected
@@ -81,6 +115,8 @@ void app_net_poll(App *a)
 {
     uint32_t now = port_now_ms();
     PortNetState ns;
+    uint32_t stream_fail_age = 0;
+    int stream_fail_count = 0;
     int was_vpn_up = a->vpn_up;
     if (a->startup_wifi_pending || a->startup_wifi_waiting) return;
     /* The system Wi-Fi dialog owns APCTL while it is open.  Do not reconnect
@@ -98,6 +134,7 @@ void app_net_poll(App *a)
         if (!pf_deadline_reached(a->net_wait_at, now, NET_WAIT_POLL_MS)) return;
         a->net_wait_at = now;
         ns = port_net_state();
+        app_net_observe_state(a, ns, now);
         if (ns == PORT_NET_DOWN && port_wlan_switch_on() &&
             pf_deadline_reached(a->last_net_retry, now, 2000)) {
             a->last_net_retry = now;
@@ -122,6 +159,8 @@ void app_net_poll(App *a)
         a->vpn_enabled = st.vpn_enabled;
         a->vpn_up = st.vpn_up;
         a->vpn_error = st.vpn_error[0] && !st.vpn_up;
+        stream_fail_age = st.stream_fail_age_ms;
+        stream_fail_count = st.stream_fail_count;
     }
     if (!a->vpn_enabled || !a->vpn_up) {
         a->vpn_home_retry_pending = 0;
@@ -140,6 +179,11 @@ void app_net_poll(App *a)
         }
     }
     ns = port_net_state();
+    app_net_observe_state(a, ns, now);
+    if (ns == PORT_NET_CONNECTED &&
+        stream_fail_count >= NET_STREAM_FAIL_COUNT &&
+        stream_fail_age >= NET_STREAM_STALL_MS)
+        app_net_reset_link(a, "stream stalled while connected", now);
     if (ns == PORT_NET_CONNECTED) {
         a->net_loss_at = 0;
     } else {
