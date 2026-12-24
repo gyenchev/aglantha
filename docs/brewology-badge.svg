@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="54" viewBox="0 0 188 54" role="img" aria-label="Get it on Brewology">
+  <title>Get it on Brewology</title>
+  <rect x="0.5" y="0.5" width="187" height="53" rx="10" fill="#04090f" stroke="#2c3a4c"/>
+  <g transform="translate(12 11)">
+    <rect width="32" height="32" rx="8" fill="#2e5cbd"/>
+    <path d="M16 8v11m0 0l-4.5-4.5M16 19l4.5-4.5M9 21.5V24h14v-2.5" stroke="#eef3f8" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="56" y="22" fill="#a3b4c8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="11">Get it on</text>
+  <text x="55" y="41" fill="#eef3f8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" font-size="20" font-weight="bold">Brewology</text>
+</svg>
