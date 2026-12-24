@@ -1,6 +1,6 @@
 # Aglantha
 
-[![Get it on PSPStore](https://pspstore.baboonlabs.io/badge.svg)](https://pspstore.baboonlabs.io/app/aglantha)
+[![Get it on PSPStore](https://pspstore.baboonlabs.io/badge.svg)](https://pspstore.baboonlabs.io/app/aglantha) [![Get it on Brewology](docs/brewology-badge.svg)](https://store.brewology.com/psp/aglantha/)
 
 A Jellyfin client for the PlayStation Portable, written from scratch in C99.
 
