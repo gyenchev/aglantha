@@ -56,13 +56,14 @@ static void io_close(HttpIo *io)
 #define HTTP_KEEP_SLOTS 8
 #define HTTP_KEEP_IDLE_MS 30000
 
+/* Connections routed through WireGuard are not pooled: the tunnel has only
+ * four lwIP connection slots and vpn_stop() invalidates open slots. */
 typedef struct HttpKeepSlot {
     int      used;
     int      fd;
     PfTls   *tls;
     int      port;
     int      tls_on;
-    int      vpn;
     uint32_t idle_at;
     char     host[128];
 } HttpKeepSlot;
@@ -87,8 +88,7 @@ static void keep_close(int fd, PfTls *tls)
     if (fd >= 0) pf_net_close(fd);
 }
 
-static int keep_take(const PfConnConfig *conn, int vpn, uint32_t recv_ms,
-                     HttpIo *out)
+static int keep_take(const PfConnConfig *conn, uint32_t recv_ms, HttpIo *out)
 {
     int stale_fd[HTTP_KEEP_SLOTS];
     PfTls *stale_tls[HTTP_KEEP_SLOTS];
@@ -108,7 +108,7 @@ static int keep_take(const PfConnConfig *conn, int vpn, uint32_t recv_ms,
             continue;
         }
         if (!found && s->port == conn->port && s->tls_on == conn->tls &&
-            s->vpn == vpn && !strcasecmp(s->host, conn->host)) {
+            !strcasecmp(s->host, conn->host)) {
             out->fd = s->fd;
             out->tls = s->tls;
             out->recv_ms = recv_ms;
@@ -123,7 +123,7 @@ static int keep_take(const PfConnConfig *conn, int vpn, uint32_t recv_ms,
     return found;
 }
 
-static int keep_put(HttpIo *io, const PfConnConfig *conn, int vpn)
+static int keep_put(HttpIo *io, const PfConnConfig *conn)
 {
     int i, stored = 0;
     uint32_t now = port_now_ms();
@@ -136,7 +136,6 @@ static int keep_put(HttpIo *io, const PfConnConfig *conn, int vpn)
         s->tls = io->tls;
         s->port = conn->port;
         s->tls_on = conn->tls;
-        s->vpn = vpn;
         pf_strlcpy(s->host, conn->host, sizeof(s->host));
         s->idle_at = now ? now : 1;
         io->fd = -1;
@@ -148,9 +147,9 @@ static int keep_put(HttpIo *io, const PfConnConfig *conn, int vpn)
     return stored;
 }
 
-static void io_release(HttpIo *io, const PfConnConfig *conn, int vpn, int keep)
+static void io_release(HttpIo *io, const PfConnConfig *conn, int keep)
 {
-    if (keep && keep_put(io, conn, vpn)) return;
+    if (keep && keep_put(io, conn)) return;
     io_close(io);
 }
 
@@ -600,7 +599,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         hio.fd = -1;
         hio.tls = NULL;
         hio.recv_ms = recv_ms;
-        if (attempt == 0 && keep_take(conn, vpn, recv_ms, &hio)) {
+        if (attempt == 0 && !vpn && keep_take(conn, recv_ms, &hio)) {
             reused = 1;
         } else {
             int fd = pf_net_connect(conn->host, conn->port, (int)connect_ms,
@@ -727,7 +726,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         int keep_response = can_keep;
         unsigned long want = 0;
         if (res->status == 204 || res->status == 304) {
-            io_release(&hio, conn, vpn, can_keep);
+            io_release(&hio, conn, !vpn && can_keep);
             return res->status >= 400 ? PF_E_HTTP : PF_OK;
         }
         chunked = header_value(headers, "Transfer-Encoding", te, sizeof(te)) &&
@@ -764,8 +763,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                                          &sink);
             else
                 status = read_lines_feed(&hio, 0, 1, body_deadline, &sink);
-            io_release(&hio, conn, vpn,
-                       can_keep && status == PF_OK && !sink.stopped &&
+            io_release(&hio, conn,
+                       !vpn && can_keep && status == PF_OK && !sink.stopped &&
                            (chunked || have_len));
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
@@ -798,8 +797,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                                         &sink);
                 if (sink.stopped) res->truncated = 1;
             }
-            io_release(&hio, conn, vpn,
-                       can_keep && status == PF_OK && !sink.stopped &&
+            io_release(&hio, conn,
+                       !vpn && can_keep && status == PF_OK && !sink.stopped &&
                            (chunked || have_len));
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
@@ -851,8 +850,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 res->body_len += (size_t)n;
             }
         }
-        io_release(&hio, conn, vpn,
-                   keep_response && status == PF_OK && !res->truncated);
+        io_release(&hio, conn,
+                   !vpn && keep_response && status == PF_OK &&
+                       !res->truncated);
     }
     if (out && res->body_len < cap) out[res->body_len] = 0;
     if (status != PF_OK) {

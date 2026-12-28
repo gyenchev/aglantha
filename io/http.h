@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Minimal HTTP/1.1 client for the PSP.  Plain HTTP only; reuses idle
+/* Minimal HTTP/1.1 client for the PSP.  Plain HTTP only; reuses idle direct
  * keep-alive connections, hard timeouts, Content-Length/chunked bodies, one
  * redirect. */
 #ifndef IO_HTTP_H

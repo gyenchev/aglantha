@@ -49,9 +49,11 @@ ownership, GU channel order, the PSP JPEG hardware reset, and the
   own `ApiCtx`, while the public lane reuses the control context. A blocked
   request only stalls that lane.
   The API lane owns the shared JSON scratch; poster preload dispatches its image
-  fetches to the image lane. Idle HTTP/1.1 connections are pooled by origin
-  (`host`, port, TLS and VPN state) and reused for sequential requests, so HLS
-  segment fetches do not open a new TCP connection for every segment.
+  fetches to the image lane. Idle direct HTTP/1.1 connections are pooled by
+  origin (`host`, port and TLS) and reused for sequential requests, so HLS
+  segment fetches do not open a new TCP connection for every segment. WireGuard
+  connections stay one-request-per-socket because the tunnel has only four
+  lwIP slots and restart invalidates them.
   Navigation jobs keep FIFO order ahead of image and preload work. A link loss
   aborts an in-flight socket after 500 ms instead of waiting for the request
   timeout. A dedicated **WireGuard pump** thread owns the
