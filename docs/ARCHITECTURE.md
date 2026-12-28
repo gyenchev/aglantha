@@ -379,17 +379,18 @@ arrays and request-id rules as the library list; it never allocates.
 
 ## Startup and Wi-Fi
 
-A cold boot starts with APCTL disconnected. With a saved profile
-(`network_profile > 0`) the app does not send the first Jellyfin request
-immediately: it enters `net_waiting`, shows the reconnect screen and samples
-APCTL every 250 ms (`NET_WAIT_POLL_MS`), starting `port_net_ensure()` on the
-first frame. When the link comes up it clears the wait and retries the current
-page. After 15 seconds, or immediately when the WLAN switch is off, the screen
-adds the instructions and the X (Wi-Fi dialog), Square (retry) and Select
-(Settings) actions.
+A cold boot starts with APCTL disconnected. When the PSP reports a last
+connected profile (`sceUtilityGetNetParamLatestID`), the app does not send the
+first Jellyfin request immediately: it enters `net_waiting`, shows the reconnect
+screen and samples APCTL every 250 ms (`NET_WAIT_POLL_MS`), starting
+`port_net_ensure()` on the first frame to connect that profile. When the link
+comes up it clears the wait and retries the current page. After 15 seconds, or
+immediately when the WLAN switch is off, the screen adds the instructions and
+the X (Wi-Fi dialog), Square (retry) and Select (Settings) actions.
 
-With no saved profile (`network_profile == 0`) the app opens the PSP network
-selection dialog on startup and saves the slot it connected. A browse request
+With no last PSP profile the app opens the PSP network selection dialog on
+startup; the firmware records the chosen network, so the next boot connects it
+directly without the app saving a profile in settings. A browse request
 that fails while the link is down keeps the page's loader instead of showing a
 server error; "Cannot reach Jellyfin" is reserved for a reachable link with a
 wrong or down server. During normal running, a connection state stuck in a
@@ -424,11 +425,11 @@ WireGuard protocol:
 
 The VPN screens live in `page/page_vpn.c`: status, peers, traffic and config.
 
-A configured `network_profile` connects the matching PSP APCTL profile on
-startup instead of opening the network-selection dialog. When the dialog is
-used (`network_profile=0`), the active connection is matched back to its slot
-with `sceUtilityGetNetParam` (profile name, then SSID) and that slot is saved,
-so the next launch connects it directly.
+On startup the app asks the PSP for the last connected profile with
+`sceUtilityGetNetParamLatestID` and connects that APCTL slot instead of opening
+the network-selection dialog. When the dialog is used, the active connection
+can still be matched back to its slot with `sceUtilityGetNetParam` (profile
+name, then SSID) for reconnecting after a cancelled dialog.
 
 `sceUtilityNetconfInitStart` fails while APCTL is connected, so the Network
 entries ask before opening it and drop the link first. The slot that was

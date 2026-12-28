@@ -446,7 +446,6 @@ typedef struct App {
     char osk_out[256];
     int  netconf_active;
     int  netconf_prompt;   /* open the Wi-Fi dialog once the connect page shows */
-    int  netconf_save_profile; /* remember the slot picked in the PSP dialog */
     int  netconf_prev_profile; /* slot to reconnect if the dialog changes nothing */
     int  netconf_disconnect_pending;
     uint32_t netconf_disconnect_at;

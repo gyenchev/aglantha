@@ -34,7 +34,8 @@ include $(ROOT)/mk/core.mk
 OBJDIR := $(ROOT)/build/$(CONFIG)/obj
 PSP_SRC := $(PORTABLE_SRC) $(THIRD_PARTY_SRC) $(PLATFORM_SRC_PSP) \
            shell/main_psp.c
-OBJS := $(addprefix $(OBJDIR)/,$(PSP_SRC:.c=.o)) $(OBJDIR)/sceMpegNal.o
+OBJS := $(addprefix $(OBJDIR)/,$(PSP_SRC:.c=.o)) $(OBJDIR)/sceMpegNal.o \
+        $(OBJDIR)/sceUtilityLatest.o
 
 ifneq ($(wildcard $(PSPSDK)/lib/build.mak),)
 include $(PSPSDK)/lib/build.mak
@@ -52,6 +53,10 @@ $(OBJDIR)/%.o: $(ROOT)/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(OBJDIR)/sceMpegNal.o: sceMpegNal.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c -o $@ $<
+
+$(OBJDIR)/sceUtilityLatest.o: sceUtilityLatest.S
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c -o $@ $<
 

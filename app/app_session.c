@@ -98,27 +98,6 @@ void app_go_connect(App *a, const char *msg)
     pf_logf("nav: connect (%s)", msg ? msg : "manual");
 }
 
-void app_save_connected_profile(App *a)
-{
-    char name[64];
-    int slot;
-
-    if (!a) return;
-    slot = port_net_current_profile(name, sizeof(name));
-    if (slot <= 0) {
-        pf_logf("net: connected, but no Wi-Fi profile slot matched");
-        return;
-    }
-    if (slot == a->cfg.network_profile) return;
-    a->cfg.network_profile = slot;
-    a->cfg.dirty = 1;
-    app_save_settings(a);
-    if (name[0])
-        pf_logf("net: saved Wi-Fi profile %d (%s)", slot, name);
-    else
-        pf_logf("net: saved Wi-Fi profile %d", slot);
-}
-
 void app_startup_wifi_tick(App *a)
 {
     if (!a->startup_wifi_waiting || !a->startup_wifi_selected ||
@@ -126,10 +105,6 @@ void app_startup_wifi_tick(App *a)
         return;
     a->startup_wifi_waiting = 0;
     a->startup_wifi_selected = 0;
-    if (a->netconf_save_profile) {
-        a->netconf_save_profile = 0;
-        app_save_connected_profile(a);
-    }
     app_toast(a, "Wi-Fi connected", 0);
     if (a->cfg.conn.host[0]) {
         if (a->cfg.token[0]) app_load_home(a);

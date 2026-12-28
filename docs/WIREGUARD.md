@@ -19,9 +19,8 @@ tunnel; the rest of the console is unaffected.
    WireGuard client and change its keys.
 2. Save the config as `ms0:/PSP/GAME/AGLANTHA/wireguard.conf`. On the host,
    set `WIREGUARD_CONFIG` instead. Never commit the real file.
-3. Connect Wi-Fi once. The app remembers the access point and its PSP profile
-   number; later boots connect it directly. If you want to force a profile, set
-   `network_profile=<number>` in `settings.txt` (0 means “ask/remember”).
+3. Connect Wi-Fi once. Later boots connect the last network the PSP connected
+   to automatically.
 4. Open **Settings → Network → VPN (WireGuard)** and turn it **On**.
 5. Open **VPN details** and check the public key. Add that key to the server
    peer, with the same preshared key if you use one.

@@ -123,14 +123,9 @@ void app_net_poll(App *a)
      * or ping underneath it: an external sceNetApctlConnect can make the
      * dialog close itself before the user picks a network. */
     if (a->netconf_active || a->netconf_disconnect_pending) return;
-    if (a->netconf_save_profile && !a->netconf_active &&
-        port_net_state() == PORT_NET_CONNECTED) {
-        a->netconf_save_profile = 0;
-        app_save_connected_profile(a);
-    }
     if (a->net_waiting) {
         /* Sample fast and start APCTL without the outage grace: at boot the
-         * first frame is what brings the saved profile up. */
+         * first frame is what brings the last PSP profile up. */
         if (!pf_deadline_reached(a->net_wait_at, now, NET_WAIT_POLL_MS)) return;
         a->net_wait_at = now;
         ns = port_net_state();
@@ -189,7 +184,7 @@ void app_net_poll(App *a)
     } else {
         /* Also on a cold start: the worker no longer runs port_net_ensure()
          * before its jobs, so this poll is what loads the network modules and
-         * starts the saved profile. */
+         * starts the last PSP profile. */
         if (!a->net_loss_at) a->net_loss_at = now ? now : 1;
         if (a->net_down ||
             pf_elapsed_ms_at_least(a->net_loss_at, now, NET_LOSS_GRACE_MS)) {

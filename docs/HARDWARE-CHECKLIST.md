@@ -16,12 +16,12 @@ the `aglantha.log` (enable logging first) and a framebuffer capture where useful
 
 ## Network
 
-- [ ] First boot with no saved Wi-Fi profile opens PSP network selection
-- [ ] Cold boot with a saved profile shows “Connecting to Wi-Fi...” and reaches
+- [ ] First boot with no last PSP Wi-Fi connection opens PSP network selection
+- [ ] Cold boot with a last PSP connection shows “Connecting to Wi-Fi...” and reaches
       Home without a “Cannot reach Jellyfin” error
 - [ ] WLAN switch off shows the instructions immediately, not after 15 s
 - [ ] A network picked in the startup dialog is remembered: the log shows
-      `net: saved Wi-Fi profile N` and the next boot skips the dialog
+      `net: startup profile N from last PSP connection` and the next boot skips the dialog
 - [ ] WLAN switch off shows a prompt and makes no background connection attempt
 - [ ] Saved WPA2 access point connects via the PSP network settings dialog
 - [ ] WEP/TKIP access point works on stock firmware

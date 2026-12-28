@@ -24,7 +24,9 @@ PfResult     port_net_ensure(int timeout_ms);   /* may open APCTL dialog? no */
 typedef void (*PortWaitHook)(void *ctx);
 void         port_set_wait_hook(PortWaitHook fn, void *ctx);
 void         port_wait_hook(void);
-void         port_net_set_preferred_profile(int id);
+/* Returns the last PSP network profile (1..8) the console connected to,
+ * or 0 when the firmware has no last connection. */
+int          port_net_last_profile(void);
 /* Maps the active PSP connection to its stored infrastructure profile
  * (1..8) and optionally copies the profile name.  Returns 0 when the
  * console is disconnected or the slot cannot be identified. */

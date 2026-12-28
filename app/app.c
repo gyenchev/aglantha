@@ -150,7 +150,6 @@ PfResult app_init(App *a, const char *data_dir)
     if (!a->cfg.conn.device_name[0]) pf_strlcpy(a->cfg.conn.device_name, "PSP",
                                                 sizeof(a->cfg.conn.device_name));
     app_apply_ui_scale(a);
-    port_net_set_preferred_profile(a->cfg.network_profile);
     {
         const char *wg = getenv("WIREGUARD_CONFIG");
         if (wg && *wg)
@@ -204,12 +203,15 @@ PfResult app_init(App *a, const char *data_dir)
         a->cfg.dirty = 1;
     }
     ui_icons_init();
-    a->startup_wifi_pending = port_on_psp() && a->cfg.network_profile == 0;
-    a->startup_wifi_waiting = a->startup_wifi_pending;
-    a->startup_wifi_at = port_now_ms() + 500u;
-    if (a->cfg.network_profile > 0)
-        pf_logf("net: startup profile %d (network dialog skipped)",
-                a->cfg.network_profile);
+    {
+        int last = port_on_psp() ? port_net_last_profile() : 0;
+        a->startup_wifi_pending = port_on_psp() && last == 0;
+        a->startup_wifi_waiting = a->startup_wifi_pending;
+        a->startup_wifi_at = port_now_ms() + 500u;
+        if (last > 0)
+            pf_logf("net: startup profile %d from last PSP connection",
+                    last);
+    }
     app_issue_import_token(a);
     if (!pf_log_enabled() && app_issue_token_configured(a)) {
         pf_log_set_enabled(1);
@@ -434,9 +436,7 @@ void app_frame(App *a, const PortInput *in)
         if (r != 0) {
             a->netconf_active = 0;
             if (r == 1) {
-                int restored;
-                a->netconf_save_profile = 1;
-                restored = app_netconf_restore(a);
+                int restored = app_netconf_restore(a);
                 if (restored) {
                     /* The old link is coming back; app_net_poll retries. */
                 } else if (a->startup_wifi_waiting) {

@@ -151,7 +151,6 @@ typedef struct Settings {
     int  ui_size;
     char ui_font[64];        /* file name in <data>/fonts, "" = default */
     int  vpn_enabled;
-    int  network_profile;      /* 0 = auto, otherwise 1-based APCTL profile */
     char vpn_config_path[200];
 
     char audio_lang[12];
