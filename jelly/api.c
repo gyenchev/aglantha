@@ -1001,6 +1001,20 @@ PfResult api_playback_info(ApiCtx *ctx, const Item *item, int bitrate_kbps,
     out->start_ticks = start_ticks;
     out->audio_stream = audio_stream;
     out->sub_stream = sub_stream;
+    if (!out->direct) {
+        /* Every HLS segment has to fit the 1 MB download/feed buffer.  Ask
+         * Jellyfin for roughly 512 KB of video per segment so the audio and
+         * muxing overhead still fit even at the highest bitrate setting. */
+        int kbps = profile.max_bitrate / 1000;
+        int seg_len = kbps > 0 ? 4096 / kbps : 6;
+        seg_len = PF_CLAMP(seg_len, 1, 6);
+        if (!pf_strcasestr(out->url, "SegmentLength=") &&
+            pf_url_add_int(out->url, sizeof(out->url), "SegmentLength",
+                           seg_len) != PF_OK) {
+            if (err && errcap) snprintf(err, errcap, "Playback URL is too long");
+            return PF_E_MEM;
+        }
+    }
     {
         out->audio_stream = pf_url_get_int(out->url, "AudioStreamIndex",
                                            out->audio_stream);
