@@ -103,6 +103,9 @@ static int wait_marks(int baseline, int timeout_ms)
     }
     return 0;
 }
+static int pred_detail_played(App *a) { return a->detail.item.played == 1; }
+static int pred_detail_unplayed(App *a) { return a->detail.item.played == 0; }
+static int pred_detail_favorite(App *a) { return a->detail.item.favorite == 1; }
 
 /* Drains queued reports and waits for the server's stop counter to stop
  * moving, so a late stop from earlier playback cannot land between a
@@ -1311,16 +1314,13 @@ static void test_app(void)
     /* Watched and favourite marks (fake server only). */
     app_tap(&app, PFK_SQUARE);
     CHECK(wait_marks(marks0, 4000));
-    app_pump(&app, 3);
-    CHECK_INT(app.detail.item.played, 1);
+    CHECK(app_wait(&app, pred_detail_played, 4000));
     app_tap(&app, PFK_SQUARE);
     CHECK(wait_marks(marks0 + 1, 4000));
-    app_pump(&app, 3);
-    CHECK_INT(app.detail.item.played, 0);
+    CHECK(app_wait(&app, pred_detail_unplayed, 4000));
     app_tap(&app, PFK_TRIANGLE);
     CHECK(wait_marks(marks0 + 2, 4000));
-    app_pump(&app, 3);
-    CHECK_INT(app.detail.item.favorite, 1);
+    CHECK(app_wait(&app, pred_detail_favorite, 4000));
     app_tap(&app, PFK_TRIANGLE);
     CHECK(wait_marks(marks0 + 3, 4000));
 
