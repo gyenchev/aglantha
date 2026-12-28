@@ -399,6 +399,8 @@ static void test_api(void)
                                     sizeof(err)), PF_OK);
         CHECK_INT(pb.direct, 0);
         CHECK(strstr(pb.url, "/stream.mp4") != NULL);
+        /* 1 MB segment buffer: cap each HLS segment near 512 KB. */
+        CHECK(strstr(pb.url, "SegmentLength=2") != NULL);
         CHECK_STR(pb.play_session_id, "session-1");
         CHECK_INT(pb.bitrate, 1500000);
         CHECK_INT(pb.width, 480);
@@ -432,6 +434,10 @@ static void test_api(void)
         CHECK_INT(pf_direct_play_supported("mp4", "hevc", "aac"), 0);
         CHECK_INT(pf_direct_play_supported("mp4", "h264", "ac3"), 0);
         CHECK_INT(pf_direct_play_supported("mkv", "h264", "aac"), 0);
+        /* At the top bitrate a one-second segment still fits the buffer. */
+        CHECK_INT(api_playback_info(&ctx, &item, 3500, 0, -2, -2, NULL, &pb, err,
+                                    sizeof(err)), PF_OK);
+        CHECK(strstr(pb.url, "SegmentLength=1") != NULL);
     }
 
     /* Media segments and chapters for the player extras job (PLY-2/3/4). */
