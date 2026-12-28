@@ -1297,6 +1297,8 @@ static void test_app(void)
     app_tap(&app, PFK_CIRCLE);
     app_pump(&app, 3);
     CHECK_INT(app_page(&app)->id, PAGE_DETAIL);
+    /* Returning from the player refreshes the detail asynchronously. */
+    CHECK(app_wait(&app, pred_detail_loaded, 12000));
 
     /* There is a single Play button; a saved position moves the choice into
      * its popup, so Right goes straight to Watched. */
