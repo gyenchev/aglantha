@@ -1,12 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Minimal HTTP/1.1 client for the PSP.  Plain HTTP only; one connection per
- * request, hard timeouts, Content-Length/chunked bodies, one redirect. */
+/* Minimal HTTP/1.1 client for the PSP.  Plain HTTP only; reuses idle
+ * keep-alive connections, hard timeouts, Content-Length/chunked bodies, one
+ * redirect. */
 #ifndef IO_HTTP_H
 #define IO_HTTP_H
 
 #include "base/config.h"
 
 #define PF_HTTP_MAX_HEADER 8192
+
+/* Closes every idle pooled connection.  Call before tearing down the network,
+ * VPN or TLS state, or between test servers. */
+void pf_http_close_idle(void);
 
 typedef struct PfHttpResult {
     int    status;

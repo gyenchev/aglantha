@@ -49,6 +49,130 @@ static void io_close(HttpIo *io)
     }
 }
 
+/* A few idle HTTP/1.1 connections, shared by the worker lanes.  The stream
+ * lane fetches one HLS segment after another; reusing its socket stops a
+ * fresh TCP handshake and connection teardown on every segment.  A slot is
+ * only held while idle, never during a request, so the lock is tiny. */
+#define HTTP_KEEP_SLOTS 8
+#define HTTP_KEEP_IDLE_MS 30000
+
+typedef struct HttpKeepSlot {
+    int      used;
+    int      fd;
+    PfTls   *tls;
+    int      port;
+    int      tls_on;
+    int      vpn;
+    uint32_t idle_at;
+    char     host[128];
+} HttpKeepSlot;
+
+static HttpKeepSlot g_keep[HTTP_KEEP_SLOTS];
+static volatile int g_keep_lock;
+
+static void keep_lock(void)
+{
+    while (__sync_lock_test_and_set(&g_keep_lock, 1))
+        port_sleep_ms(1);
+}
+
+static void keep_unlock(void)
+{
+    __sync_lock_release(&g_keep_lock);
+}
+
+static void keep_close(int fd, PfTls *tls)
+{
+    if (tls) pf_tls_close(tls);
+    if (fd >= 0) pf_net_close(fd);
+}
+
+static int keep_take(const PfConnConfig *conn, int vpn, uint32_t recv_ms,
+                     HttpIo *out)
+{
+    int stale_fd[HTTP_KEEP_SLOTS];
+    PfTls *stale_tls[HTTP_KEEP_SLOTS];
+    int nstale = 0, found = 0, i;
+    uint32_t now = port_now_ms();
+    keep_lock();
+    for (i = 0; i < HTTP_KEEP_SLOTS; i++) {
+        HttpKeepSlot *s = &g_keep[i];
+        if (!s->used) continue;
+        if ((uint32_t)(now - s->idle_at) >= HTTP_KEEP_IDLE_MS) {
+            stale_fd[nstale] = s->fd;
+            stale_tls[nstale] = s->tls;
+            nstale++;
+            s->used = 0;
+            s->fd = -1;
+            s->tls = NULL;
+            continue;
+        }
+        if (!found && s->port == conn->port && s->tls_on == conn->tls &&
+            s->vpn == vpn && !strcasecmp(s->host, conn->host)) {
+            out->fd = s->fd;
+            out->tls = s->tls;
+            out->recv_ms = recv_ms;
+            found = 1;
+            s->used = 0;
+            s->fd = -1;
+            s->tls = NULL;
+        }
+    }
+    keep_unlock();
+    for (i = 0; i < nstale; i++) keep_close(stale_fd[i], stale_tls[i]);
+    return found;
+}
+
+static int keep_put(HttpIo *io, const PfConnConfig *conn, int vpn)
+{
+    int i, stored = 0;
+    uint32_t now = port_now_ms();
+    keep_lock();
+    for (i = 0; i < HTTP_KEEP_SLOTS; i++) {
+        HttpKeepSlot *s = &g_keep[i];
+        if (s->used) continue;
+        s->used = 1;
+        s->fd = io->fd;
+        s->tls = io->tls;
+        s->port = conn->port;
+        s->tls_on = conn->tls;
+        s->vpn = vpn;
+        pf_strlcpy(s->host, conn->host, sizeof(s->host));
+        s->idle_at = now ? now : 1;
+        io->fd = -1;
+        io->tls = NULL;
+        stored = 1;
+        break;
+    }
+    keep_unlock();
+    return stored;
+}
+
+static void io_release(HttpIo *io, const PfConnConfig *conn, int vpn, int keep)
+{
+    if (keep && keep_put(io, conn, vpn)) return;
+    io_close(io);
+}
+
+void pf_http_close_idle(void)
+{
+    int fds[HTTP_KEEP_SLOTS], i, n = 0;
+    PfTls *tlss[HTTP_KEEP_SLOTS];
+    keep_lock();
+    for (i = 0; i < HTTP_KEEP_SLOTS; i++) {
+        HttpKeepSlot *s = &g_keep[i];
+        if (!s->used) continue;
+        fds[n] = s->fd;
+        tlss[n] = s->tls;
+        n++;
+        s->used = 0;
+        s->fd = -1;
+        s->tls = NULL;
+    }
+    keep_unlock();
+    for (i = 0; i < n; i++) keep_close(fds[i], tlss[i]);
+}
+
 static int deadline_passed(uint32_t deadline)
 {
     return (int32_t)(port_now_us() - deadline) >= 0;
@@ -118,6 +242,51 @@ static PfResult read_line(HttpIo *io, char *buf, size_t cap, uint32_t deadline)
         buf[n++] = c;
     }
     return PF_E_PARSE;
+}
+
+static PfResult read_response_headers(HttpIo *io, char *headers, size_t cap,
+                                      uint32_t deadline, char *err,
+                                      size_t errcap)
+{
+    size_t hn = 0;
+    for (;;) {
+        char line[6144];
+        size_t len;
+        PfResult r = read_line(io, line, sizeof(line), deadline);
+        if (r != PF_OK) {
+            if (r == PF_E_TIMEOUT)
+                snprintf(err, errcap, "server timed out");
+            else if (r == PF_E_NET)
+                snprintf(err, errcap, "connection closed during response");
+            else
+                snprintf(err, errcap, "malformed response");
+            return r;
+        }
+        if (!line[0]) {
+            headers[hn] = 0;
+            return PF_OK;
+        }
+        len = strlen(line);
+        if (hn + len + 2 >= cap) {
+            snprintf(err, errcap, "response headers too large");
+            return PF_E_PARSE;
+        }
+        memcpy(headers + hn, line, len);
+        hn += len;
+        headers[hn++] = '\r';
+        headers[hn++] = '\n';
+        headers[hn] = 0;
+    }
+}
+
+static int response_keep_alive(const char *headers)
+{
+    char conn[128];
+    if (strncmp(headers, "HTTP/1.1", 8) != 0) return 0;
+    if (header_value(headers, "Connection", conn, sizeof(conn)) &&
+        pf_strcasestr(conn, "close"))
+        return 0;
+    return 1;
 }
 
 static int parse_size(const char *s, int base, unsigned long *out)
@@ -374,12 +543,10 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                           char *err, size_t errcap, int depth,
                           uint32_t timeout_ms)
 {
-    int fd;
     HttpIo hio;
     PfStr req;
     char req_buf[8192];
     char headers[PF_HTTP_MAX_HEADER];
-    size_t hn = 0;
     uint32_t deadline;
     uint32_t body_deadline;
     uint32_t recv_ms = timeout_ms ? timeout_ms : RECV_TIMEOUT_MS;
@@ -393,8 +560,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                                                            : 30000u)
                                : TOTAL_TIMEOUT_MS;
     uint32_t stream_budget = timeout_ms ? body_budget : 240000u;
-    int r;
-    int header_done = 0;
+    int r, attempt, retryable, vpn;
     PfResult status;
 
     memset(res, 0, sizeof(*res));
@@ -402,11 +568,8 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
     if (out && cap > 0) out[0] = 0;
     if (!out && cap > 0) return PF_E_ARG;
     if (!conn || !conn->host[0] || !method || !path) return PF_E_ARG;
-    /* The header budget covers connect, TLS handshake and the response
-     * headers from request start.  A streamed playlist or EBOOT may be
-     * several megabytes; the per-receive timeout still catches a dead
-     * connection. */
-    deadline = port_now_us() + header_budget * 1000u;
+    vpn = !conn->no_vpn && pf_net_is_vpn();
+    retryable = !strcmp(method, "GET") || !strcmp(method, "HEAD");
 
     pf_str_init(&req, req_buf, sizeof(req_buf));
     pf_str_printf(&req,
@@ -414,7 +577,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                   "Host: %s:%d\r\n"
                   "User-Agent: aglantha/%s\r\n"
                   "Accept: */*\r\n"
-                  "Connection: close\r\n"
+                  "Connection: keep-alive\r\n"
                   "%s",
                   method, path, conn->host, conn->port, PF_VERSION,
                   extra_headers ? extra_headers : "");
@@ -427,88 +590,66 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         return PF_E_MEM;
     }
 
-    fd = pf_net_connect(conn->host, conn->port, (int)connect_ms,
-                        !conn->no_vpn && pf_net_is_vpn(), err, errcap);
-    if (fd < 0) return (PfResult)fd;
-
-    hio.fd = fd;
-    hio.tls = NULL;
-    hio.recv_ms = recv_ms;
-    if (conn->tls) {
-        PfResult tr = pf_tls_open(fd, conn->host, hio.recv_ms, &hio.tls,
-                                  err, errcap);
-        if (tr != PF_OK) {
-            pf_net_close(fd);
-            return tr;
+    /* The header budget covers connect, TLS handshake and the response
+     * headers from request start.  A streamed playlist or EBOOT may be
+     * several megabytes; the per-receive timeout still catches a dead
+     * connection. */
+    for (attempt = 0;; attempt++) {
+        int reused = 0;
+        deadline = port_now_us() + header_budget * 1000u;
+        hio.fd = -1;
+        hio.tls = NULL;
+        hio.recv_ms = recv_ms;
+        if (attempt == 0 && keep_take(conn, vpn, recv_ms, &hio)) {
+            reused = 1;
+        } else {
+            int fd = pf_net_connect(conn->host, conn->port, (int)connect_ms,
+                                    vpn, err, errcap);
+            if (fd < 0) return (PfResult)fd;
+            hio.fd = fd;
+            if (conn->tls) {
+                PfResult tr = pf_tls_open(fd, conn->host, hio.recv_ms,
+                                          &hio.tls, err, errcap);
+                if (tr != PF_OK) {
+                    pf_net_close(fd);
+                    return tr;
+                }
+            }
         }
-    }
-
-    r = io_send(&hio, req_buf, req.len, 6000);
-    if (r < 0) {
-        io_close(&hio);
-        snprintf(err, errcap, "could not send request");
-        return PF_E_NET;
-    }
-    if (body_len > 0) {
-        r = io_send(&hio, body, body_len, 8000);
+        r = io_send(&hio, req_buf, req.len, 6000);
         if (r < 0) {
             io_close(&hio);
-            snprintf(err, errcap, "could not send request body");
+            if (reused && retryable && r == PF_E_NET) {
+                if (errcap) err[0] = 0;
+                continue;
+            }
+            snprintf(err, errcap, "could not send request");
             return PF_E_NET;
         }
-    }
-
-    /* Read header block one line at a time.  GitHub's signed asset redirect
-     * is ~1.5 KB, so a header line can be much longer than a Jellyfin one. */
-    for (;;) {
-        char line[6144];
-        size_t ln = 0;
-        for (;;) {
-            char c;
-            if (deadline_passed(deadline)) {
+        if (body_len > 0) {
+            r = io_send(&hio, body, body_len, 8000);
+            if (r < 0) {
                 io_close(&hio);
-                snprintf(err, errcap, "server timed out");
-                return PF_E_TIMEOUT;
-            }
-            r = io_recv(&hio, &c, 1, hio.recv_ms);
-            if (r == PF_E_TIMEOUT) {
-                io_close(&hio);
-                snprintf(err, errcap, "server timed out");
-                return PF_E_TIMEOUT;
-            }
-            if (r <= 0) {
-                io_close(&hio);
-                snprintf(err, errcap, "connection closed during response");
+                if (reused && retryable && r == PF_E_NET) {
+                    if (errcap) err[0] = 0;
+                    continue;
+                }
+                snprintf(err, errcap, "could not send request body");
                 return PF_E_NET;
             }
-            if (c == '\n') {
-                size_t m = ln;
-                if (m > 0 && line[m - 1] == '\r') m--;
-                line[m] = 0;
-                break;
-            }
-            if (ln + 2 >= sizeof(line)) {
-                io_close(&hio);
-                snprintf(err, errcap, "malformed response");
-                return PF_E_PARSE;
-            }
-            line[ln++] = c;
         }
-        if (!line[0]) { header_done = 1; break; }
-        if (hn + strlen(line) + 2 >= sizeof(headers)) {
+        headers[0] = 0;
+        status = read_response_headers(&hio, headers, sizeof(headers),
+                                       deadline, err, errcap);
+        if (status != PF_OK) {
             io_close(&hio);
-            snprintf(err, errcap, "response headers too large");
-            return PF_E_PARSE;
+            if (reused && retryable && status == PF_E_NET) {
+                if (errcap) err[0] = 0;
+                continue;
+            }
+            return status;
         }
-        memcpy(headers + hn, line, strlen(line));
-        hn += strlen(line);
-        headers[hn++] = '\r';
-        headers[hn++] = '\n';
-        headers[hn] = 0;
-    }
-    if (!header_done) {
-        io_close(&hio);
-        return PF_E_PARSE;
+        break;
     }
 
     /* Body budget starts once the headers are in, so a slow handshake cannot
@@ -582,9 +723,11 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
         char cl[64];
         int chunked;
         int have_len;
+        int can_keep = response_keep_alive(headers);
+        int keep_response = can_keep;
         unsigned long want = 0;
         if (res->status == 204 || res->status == 304) {
-            io_close(&hio);
+            io_release(&hio, conn, vpn, can_keep);
             return res->status >= 400 ? PF_E_HTTP : PF_OK;
         }
         chunked = header_value(headers, "Transfer-Encoding", te, sizeof(te)) &&
@@ -595,6 +738,7 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
             snprintf(err, errcap, "bad Content-Length");
             return PF_E_PARSE;
         }
+        if (!chunked && !have_len) keep_response = 0;
 
         if (line_fn) {
             LineSink sink;
@@ -620,7 +764,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                                          &sink);
             else
                 status = read_lines_feed(&hio, 0, 1, body_deadline, &sink);
-            io_close(&hio);
+            io_release(&hio, conn, vpn,
+                       can_keep && status == PF_OK && !sink.stopped &&
+                           (chunked || have_len));
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
                 return status;
@@ -652,7 +798,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                                         &sink);
                 if (sink.stopped) res->truncated = 1;
             }
-            io_close(&hio);
+            io_release(&hio, conn, vpn,
+                       can_keep && status == PF_OK && !sink.stopped &&
+                           (chunked || have_len));
             if (status != PF_OK) {
                 snprintf(err, errcap, "%s", pf_result_str(status));
                 return status;
@@ -703,8 +851,9 @@ static PfResult http_once(const PfConnConfig *conn, const char *method, const ch
                 res->body_len += (size_t)n;
             }
         }
+        io_release(&hio, conn, vpn,
+                   keep_response && status == PF_OK && !res->truncated);
     }
-    io_close(&hio);
     if (out && res->body_len < cap) out[res->body_len] = 0;
     if (status != PF_OK) {
         if (res->truncated) snprintf(err, errcap, "response too large");

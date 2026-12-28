@@ -61,6 +61,7 @@ class State:
         self.tokens = {}
         self.next_token = 1
         self.requests = 0
+        self.connections = 0
         self.auths = 0
         self.auth_failures = 0
         self.marks = 0
@@ -430,6 +431,10 @@ def github_releases(port):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    def setup(self):
+        super().setup()
+        with STATE.lock:
+            STATE.connections += 1
     def log_message(self, fmt, *args):
         with open(os.path.join(DATA_DIR, "fake_requests.log"), "a") as f:
             f.write((fmt % args) + "\n")
@@ -556,7 +561,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/__stats":
             with STATE.lock:
-                self.send_json({"requests": STATE.requests, "auths": STATE.auths,
+                self.send_json({"requests": STATE.requests,
+                                "connections": STATE.connections,
+                                "auths": STATE.auths,
                                 "auth_failures": STATE.auth_failures,
                                 "marks": STATE.marks,
                                 "bw_requests": STATE.bw_requests,
@@ -583,6 +590,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/__chunked":
             self.send_json({"chunked": True, "items": [1, 2, 3]}, chunked=True)
+            return
+        if path == "/__conn_close":
+            data = b'{"close": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data)
+            self.close_connection = True
+            return
+        if path == "/__drop_after":
+            data = b'{"drop": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            self.wfile.flush()
+            self.close_connection = True
             return
         if path == "/__redirect":
             self.send_response(302)

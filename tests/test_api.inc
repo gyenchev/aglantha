@@ -27,6 +27,7 @@ static int fake_port(void)
 
 static void fake_stop(void)
 {
+    pf_http_close_idle();
     if (g_fake_pid <= 0) return;
     {
         PfConnConfig c;
@@ -163,6 +164,18 @@ static void test_http(void)
     }
     fake_conn(&c, g_fake_actual_port ? g_fake_actual_port : fake_port());
 
+    /* Sequential responses reuse one keep-alive connection, including a
+     * chunked body. */
+    {
+        int conns = fake_stat("connections", 0);
+        CHECK_INT(pf_http_request(&c, "GET", "/System/Info/Public", NULL, NULL, 0,
+                                  buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
+        CHECK_INT(pf_http_request(&c, "GET", "/__chunked", NULL, NULL, 0,
+                                  buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
+        CHECK_INT(fake_stat("connections", 0), conns);
+    }
+
+    memset(buf, 0, sizeof(buf));
     CHECK_INT(pf_http_request(&c, "GET", "/System/Info/Public", NULL, NULL, 0,
                               buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
     CHECK_INT(hr.status, 200);
@@ -199,6 +212,26 @@ static void test_http(void)
     CHECK_INT(pf_http_request(&c, "GET", "/__chunked", NULL, NULL, 0,
                               buf, 10, &hr, err, sizeof(err)), PF_E_MEM);
     CHECK_INT(hr.truncated, 1);
+
+    /* A silently dropped idle socket is replaced once for a GET. */
+    {
+        int conns = fake_stat("connections", 0);
+        CHECK_INT(pf_http_request(&c, "GET", "/__drop_after", NULL, NULL, 0,
+                                  buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
+        memset(buf, 0, sizeof(buf));
+        CHECK_INT(pf_http_request(&c, "GET", "/System/Info/Public", NULL, NULL, 0,
+                                  buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
+        CHECK(strstr((char *)buf, "Test Jellyfin") != NULL);
+        CHECK_INT(fake_stat("connections", 0), conns + 1);
+    }
+
+    /* A Connection: close response must not go back into the pool. */
+    {
+        int conns = fake_stat("connections", 0);
+        CHECK_INT(pf_http_request(&c, "GET", "/__conn_close", NULL, NULL, 0,
+                                  buf, sizeof(buf), &hr, err, sizeof(err)), PF_OK);
+        CHECK_INT(fake_stat("connections", 0), conns + 1);
+    }
 
     c.port = 1;
     CHECK(pf_http_request(&c, "GET", "/x", NULL, NULL, 0, buf, sizeof(buf), &hr,
