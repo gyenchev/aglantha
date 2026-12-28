@@ -43,6 +43,9 @@
 #include <string.h>
 #include <time.h>
 
+/* Not in PSPSDK's headers or import library; imported in sceUtilityLatest.S. */
+int sceUtilityGetNetParamLatestID(unsigned int *id);
+
 #define PSP_DATA_DIR  "ms0:/PSP/GAME/AGLANTHA"
 #define PSP_CACHE_DIR "ms0:/PSP/GAME/AGLANTHA/cache"
 
@@ -926,7 +929,6 @@ static int g_net_inited;
 static int g_net_state;
 static volatile uint32_t g_net_generation;
 static int g_saved_wlan_power_save = -1;
-static int g_pref_profile;
 /* The UI kicks the link every couple of seconds while the worker may already
  * be waiting on the same connect; two threads issuing sceNetApctlConnect
  * restarts the association. */
@@ -1080,9 +1082,13 @@ static void log_ap_info(void)
         pf_logf("net: DNS2 %s", info.secondaryDns);
 }
 
-void port_net_set_preferred_profile(int id)
+int port_net_last_profile(void)
 {
-    g_pref_profile = (id > 0 && id <= 8) ? id : 0;
+    unsigned int id = 0;
+    if (sceUtilityGetNetParamLatestID(&id) < 0) return 0;
+    if (id < 1 || id > PF_NETPROFILE_SLOTS) return 0;
+    if (sceUtilityCheckNetParam((int)id) != 0) return 0;
+    return (int)id;
 }
 
 static int psp_name_copy(char *dst, size_t cap, const unsigned char *src,
@@ -1173,8 +1179,10 @@ int port_net_connection_name(char *name, size_t cap)
         }
     }
 
-    if (g_pref_profile > 0 && psp_slot_network_name(g_pref_profile, name, cap))
-        return 1;
+    {
+        int last = port_net_last_profile();
+        if (last > 0 && psp_slot_network_name(last, name, cap)) return 1;
+    }
     return 0;
 }
 
@@ -1275,14 +1283,14 @@ PfResult port_net_ensure(int timeout_ms)
          pf_elapsed_ms_at_least(g_net_connect_ms, port_now_ms(), 5000u))) {
         int ids[PF_NETPROFILE_SLOTS];
         int cr = -1;
-        int n = pf_netprofile_candidates(g_pref_profile, ids,
-                                         PF_NETPROFILE_SLOTS);
+        int last = port_net_last_profile();
+        int n = pf_netprofile_candidates(last, ids, PF_NETPROFILE_SLOTS);
         int i;
         g_net_connect_ms = port_now_ms();
         for (i = 0; i < n; i++) {
             cr = sceNetApctlConnect(ids[i]);
-            if (g_pref_profile > 0)
-                pf_logf("net: preferred profile %d -> %d", ids[i], cr);
+            if (last > 0)
+                pf_logf("net: last profile %d -> %d", ids[i], cr);
             else
                 pf_logf("net: apctl connect %d -> %d", ids[i], cr);
             if (cr >= 0) break;

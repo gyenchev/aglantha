@@ -63,12 +63,12 @@ plain text, so keep it off shared cards. Host builds also accept
 
 ## Startup and Wi-Fi
 
-The PSP does not connect to Wi-Fi by itself, so the app waits for the saved
-network before asking Jellyfin. It shows **Connecting to `<Wi-Fi name>`...**
-when the console reports the SSID/profile name (otherwise **Connecting to
-Wi-Fi...**) and loads Home as soon as the link is up. The first launch, with no
-saved Wi-Fi profile, opens the PSP network selection dialog and remembers the
-profile you pick.
+The PSP does not connect to Wi-Fi by itself, so the app connects the last
+network the console was connected to and waits for it before asking Jellyfin.
+It shows **Connecting to `<Wi-Fi name>`...** when the console reports the
+SSID/profile name (otherwise **Connecting to Wi-Fi...**) and loads Home as soon
+as the link is up. If the PSP has no last connection, the app opens the PSP
+network selection dialog; the console remembers the network you pick.
 
 If the link is still down after 15 seconds, or the WLAN switch is off, the same
 screen explains what to do:

@@ -384,7 +384,7 @@ PfResult port_net_ensure(int timeout_ms)
     }
     return PF_OK;
 }
-void port_net_set_preferred_profile(int id) { (void)id; }
+int port_net_last_profile(void) { return 0; }
 
 static char g_net_name[64] = "Home Wi-Fi";
 

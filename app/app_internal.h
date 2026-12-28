@@ -32,7 +32,6 @@ void app_take_errors(App *a);
 /* app_session.c */
 void app_take_session(App *a);
 void app_take_vpn_test(App *a);
-void app_save_connected_profile(App *a);
 void app_startup_wifi_tick(App *a);
 
 /* app_playback.c */

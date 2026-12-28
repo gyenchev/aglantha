@@ -236,7 +236,6 @@ static const SettingsField settings_fields[] = {
     SETTINGS_INT("ui_size",          ui_size,           0),
     SETTINGS_TEXT("ui_font",         ui_font,           ""),
     SETTINGS_INT("vpn_enabled",      vpn_enabled,       0),
-    SETTINGS_INT("network_profile",  network_profile,   0),
     SETTINGS_TEXT("audio_lang",      audio_lang,        ""),
     SETTINGS_TEXT("sub_lang",        sub_lang,          "off"),
     SETTINGS_TEXT("search_recent_0", recent_searches[0], ""),
@@ -638,8 +637,6 @@ void settings_sanitize(Settings *s)
     s->autoplay_next = s->autoplay_next ? 1 : 0;
     s->ui_size       = sanitize_option(&settings_ui_sizes, s->ui_size);
     s->vpn_enabled   = s->vpn_enabled ? 1 : 0;
-    if (s->network_profile < 0 || s->network_profile > 8)
-        s->network_profile = 0;
     s->setup_done    = s->setup_done ? 1 : 0;
 
     if (s->conn.port <= 0 || s->conn.port > 65535) s->conn.port = 8096;

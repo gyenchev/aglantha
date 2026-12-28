@@ -29,7 +29,6 @@ void app_apply_settings(App *a, int clear_auth)
     settings_ensure_device_id(&a->cfg);
     a->cfg.dirty = 1;
     port_cpu_set(a->cfg.cpu_mhz);
-    port_net_set_preferred_profile(a->cfg.network_profile);
     pf_log_set_enabled(a->cfg.logging);
     if (a->worker) nw_set_config(a->worker, &a->cfg, clear_auth);
 }
