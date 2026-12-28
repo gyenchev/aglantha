@@ -391,6 +391,7 @@ NetWorker *nw_start(const Settings *settings,
     return w;
 
 fail:
+    pf_http_close_idle();
     vpn_pump_stop();
     pf_net_lock_shutdown();
     pf_tls_lock_shutdown();
@@ -450,6 +451,7 @@ void nw_stop(NetWorker *w)
         vpn_pump_stop();
         return;
     }
+    pf_http_close_idle();
     pf_net_use_vpn(0);
     vpn_pump_stop();
     vpn_stop();
